@@ -405,3 +405,234 @@ test('application with only clean documents is clean and documents without code 
 test('empty application is clean', () => {
     assert.deepEqual(evaluateApplicationPreReview([], ctx), { overallLevel: 'clean', byCode: {}, duplicateGroups: [] });
 });
+
+// Photographs (Section 3)
+
+test('photograph with no detected face is a warning', () => {
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'photographs', faceCount: 0 }, ctx), {
+        level: 'warning',
+        flags: [{ code: 'photo_face_not_detected', level: 'warning', message: 'Fotoğrafta yüz net algılanamadı; gözle kontrol edin.' }]
+    });
+});
+
+test('photograph with more than one face is a warning', () => {
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'photographs', faceCount: 2 }, ctx), {
+        level: 'warning',
+        flags: [{ code: 'photo_multiple_faces', level: 'warning', message: 'Fotoğrafta birden fazla yüz algılandı.' }]
+    });
+    assert.equal(evaluateDocumentPreReview({ code: 'photographs', faceCount: 3 }, ctx).level, 'warning');
+});
+
+test('normal single-face biometric photograph is clean, whether faceCount is 1 or omitted', () => {
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'photographs', faceCount: 1 }, ctx), { level: 'clean', flags: [] });
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'photographs' }, ctx), { level: 'clean', flags: [] });
+});
+
+test('photograph face count that is not a number is ignored by the multiple-face rule', () => {
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'photographs', faceCount: '2' }, ctx), { level: 'clean', flags: [] });
+});
+
+// Residence permit fee receipt (Section 6)
+
+const REAL_GIB_RECEIPT = 'İNTERNET VERGİ DAİRESİ ÖDEME ALINDISI INTERNET TAX OFFICE PAYMENT RECEIPT '
+    + '9207-İKM.TEZDEF.B Toplam Ödenen 1.234,00 TL Ödenen (Paid) Tahsilat şekli Kredi Kartı '
+    + 'dijital.gib.gov.tr/dogrulamalar/alindiBelgesiDogrulama';
+const UNPAID_TAHAKKUK = 'VERGİ DAİRESİ TAHAKKUK FİŞİ Harç tutarı 1.234,00 TL Ödeme süresi 30 gün';
+
+test('real GİB payment receipt is clean', () => {
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'residence_permit_fee', extractedText: REAL_GIB_RECEIPT, receiptDate: '2026-11-20' }, ctx),
+        { level: 'clean', flags: [] });
+});
+
+test('unpaid tahakkuk fişi without any paid marker is high risk and also unverified', () => {
+    const result = evaluateDocumentPreReview({ code: 'residence_permit_fee', extractedText: UNPAID_TAHAKKUK }, ctx);
+    assert.equal(result.level, 'high_risk');
+    assert.deepEqual(result.flags, [
+        { code: 'fee_unpaid_assessment', level: 'high_risk', message: 'Ödenmemiş tahakkuk fişi görünüyor; ödeme alındısı gerekli.' },
+        { code: 'fee_receipt_unverified', level: 'warning', message: 'Harç ödeme alındısı ibaresi doğrulanamadı.' }
+    ]);
+});
+
+test('unpaid tahakkuk carrying GİB confirmation markers is high risk only (no unverified warning)', () => {
+    const result = evaluateDocumentPreReview({
+        code: 'residence_permit_fee',
+        extractedText: 'Tahakkuk fişi 9207-İKM.TEZDEF.B dijital.gib.gov.tr/dogrulamalar'
+    }, ctx);
+    assert.deepEqual(codesOf(result), ['fee_unpaid_assessment']);
+    assert.equal(result.level, 'high_risk');
+});
+
+test('the word "unpaid" does not count as a paid marker', () => {
+    const result = evaluateDocumentPreReview({ code: 'residence_permit_fee', extractedText: 'Tahakkuk fişi Ödenmemiş (Unpaid) 9207' }, ctx);
+    assert.equal(result.level, 'high_risk');
+    assert.deepEqual(codesOf(result), ['fee_unpaid_assessment']);
+});
+
+test('tahakkuk text that also carries a paid marker is not an unpaid assessment', () => {
+    const result = evaluateDocumentPreReview({ code: 'residence_permit_fee', extractedText: 'Tahakkuk No 77. Toplam Ödenen 1.234,00 TL' }, ctx);
+    assert.deepEqual(result, { level: 'clean', flags: [] });
+    const paidWord = evaluateDocumentPreReview({ code: 'residence_permit_fee', extractedText: 'Tahakkuk fişi 9207 Ödenen (Paid)' }, ctx);
+    assert.ok(!codesOf(paidWord).includes('fee_unpaid_assessment'));
+});
+
+test('receipt text without any payment confirmation marker is a warning', () => {
+    const result = evaluateDocumentPreReview({ code: 'residence_permit_fee', extractedText: 'Harç bilgileri: 1.234,00 TL' }, ctx);
+    assert.equal(result.level, 'warning');
+    assert.deepEqual(result.flags, [{ code: 'fee_receipt_unverified', level: 'warning', message: 'Harç ödeme alındısı ibaresi doğrulanamadı.' }]);
+});
+
+test('each payment confirmation marker alone satisfies the receipt wording check', () => {
+    for (const extractedText of ['Dekont no 5', 'Makbuz 42', 'Harçlar Vergi Dairesi', 'Ödendi', 'Tahsilat tarihi 12.11.2026', 'Kod 9207', 'gib.gov.tr']) {
+        assert.deepEqual(evaluateDocumentPreReview({ code: 'residence_permit_fee', extractedText }, ctx), { level: 'clean', flags: [] }, extractedText);
+    }
+});
+
+test('receipt older than 180 days is a warning, exactly 180 days is clean', () => {
+    const old = evaluateDocumentPreReview({ code: 'residence_permit_fee', extractedText: REAL_GIB_RECEIPT, receiptDate: isoDaysBefore(REF, 181) }, ctx);
+    assert.equal(old.level, 'warning');
+    assert.deepEqual(old.flags, [{ code: 'fee_receipt_old', level: 'warning', message: 'Harç makbuzu tarihi eski görünüyor.' }]);
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'residence_permit_fee', extractedText: REAL_GIB_RECEIPT, receiptDate: isoDaysBefore(REF, 180) }, ctx),
+        { level: 'clean', flags: [] });
+});
+
+test('scanned receipt without a text layer is judged on its date only', () => {
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'residence_permit_fee', receiptDate: REF }, ctx), { level: 'clean', flags: [] });
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'residence_permit_fee', receiptDate: isoDaysBefore(REF, 200) }, ctx).flags.map((flag) => flag.code), ['fee_receipt_old']);
+});
+
+// UETS (Section 7)
+
+test('UETS document without UETS, PTT or electronic notification wording is a warning', () => {
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'uets', extractedText: 'Elektronik belge' }, ctx), {
+        level: 'warning',
+        flags: [{ code: 'uets_unverified', level: 'warning', message: 'Belgede UETS / PTT elektronik tebligat bilgisi doğrulanamadı.' }]
+    });
+});
+
+test('UETS document with any accepted wording is clean', () => {
+    for (const extractedText of ['UETS adresi: 1234', 'PTT Kargo teslim', 'Elektronik tebligat kabul edildi', 'Ulusal Elektronik Tebligat Adresi']) {
+        assert.deepEqual(evaluateDocumentPreReview({ code: 'uets', extractedText }, ctx), { level: 'clean', flags: [] }, extractedText);
+    }
+});
+
+test('UETS document without a text layer is not checked for wording', () => {
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'uets' }, ctx), { level: 'clean', flags: [] });
+});
+
+// Address documents (Section 8)
+
+test('address_rental_contract: notary wording missing is a warning; notary wording present is clean', () => {
+    const missing = evaluateDocumentPreReview({ code: 'address_rental_contract', extractedText: 'Kira sözleşmesi. Kiracı ve kiraya veren.', contractEndDate: '2027-06-30' }, ctx);
+    assert.deepEqual(missing, {
+        level: 'warning',
+        flags: [{ code: 'rental_notary_unverified', level: 'warning', message: 'Kira sözleşmesinde noter onayı doğrulanamadı.' }]
+    });
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'address_rental_contract', extractedText: 'Noter onaylı kira sözleşmesi', contractEndDate: '2027-06-30' }, ctx),
+        { level: 'clean', flags: [] });
+});
+
+test('address_rental_contract: a contract whose end date is in the past is high risk; ending today is clean', () => {
+    const expired = evaluateDocumentPreReview({ code: 'address_rental_contract', contractEndDate: '2026-11-29' }, ctx);
+    assert.deepEqual(expired, {
+        level: 'high_risk',
+        flags: [{ code: 'rental_expired', level: 'high_risk', message: 'Kira sözleşmesi süresi dolmuş.' }]
+    });
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'address_rental_contract', contractEndDate: REF }, ctx), { level: 'clean', flags: [] });
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'address_rental_contract' }, ctx), { level: 'clean', flags: [] });
+});
+
+test('address_rental_contract: missing notary and an expired end date both flag, high risk wins', () => {
+    const result = evaluateDocumentPreReview({ code: 'address_rental_contract', extractedText: 'Kira sözleşmesi', contractEndDate: '2025-01-01' }, ctx);
+    assert.equal(result.level, 'high_risk');
+    assert.deepEqual(codesOf(result), ['rental_notary_unverified', 'rental_expired']);
+});
+
+test('e-Devlet address documents over 30 days old are high risk for all three codes', () => {
+    const codes = ['address_residence_certificate', 'host_residence_certificate', 'host_population_record'];
+    for (const code of codes) {
+        const stale = evaluateDocumentPreReview({ code, documentDate: isoDaysBefore(REF, 31) }, ctx);
+        assert.deepEqual(stale, {
+            level: 'high_risk',
+            flags: [{ code: 'e_devlet_stale', level: 'high_risk', message: 'e-Devlet belgesi 1 aydan eski görünüyor (son 1 ay içinde alınmalı).' }]
+        }, code);
+        assert.deepEqual(evaluateDocumentPreReview({ code, documentDate: isoDaysBefore(REF, 30) }, ctx), { level: 'clean', flags: [] }, code);
+        assert.deepEqual(evaluateDocumentPreReview({ code, documentDate: REF }, ctx), { level: 'clean', flags: [] }, code);
+        assert.deepEqual(evaluateDocumentPreReview({ code }, ctx), { level: 'clean', flags: [] }, code);
+    }
+});
+
+test('address_undertaking: notary wording missing is a warning', () => {
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'address_undertaking', extractedText: 'Taahhütname. Ev sahibi.' }, ctx), {
+        level: 'warning',
+        flags: [{ code: 'undertaking_notary_unverified', level: 'warning', message: 'Taahhütnamede noter onayı doğrulanamadı.' }]
+    });
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'address_undertaking', extractedText: 'Noter tasdikli taahhütname' }, ctx), { level: 'clean', flags: [] });
+});
+
+test('address_undertaking: married host without spouse signature is high risk; signed or unmarried is clean', () => {
+    const married = { ...ctx, hostIsMarried: 'yes' };
+    const unsigned = evaluateDocumentPreReview({ code: 'address_undertaking', extractedText: 'Noter onaylı', hasSpouseSignature: false }, married);
+    assert.deepEqual(unsigned, {
+        level: 'high_risk',
+        flags: [{ code: 'undertaking_spouse_missing', level: 'high_risk', message: 'Taahhüt veren evli; eşinin adı ve imzası eksik görünüyor.' }]
+    });
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'address_undertaking', extractedText: 'Noter onaylı', hasSpouseSignature: true }, married),
+        { level: 'clean', flags: [] });
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'address_undertaking', extractedText: 'Noter onaylı', hasSpouseSignature: false }, { ...ctx, hostIsMarried: 'no' }),
+        { level: 'clean', flags: [] });
+    // Only an explicit false triggers the rule: an omitted signature flag does not.
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'address_undertaking', extractedText: 'Noter onaylı' }, married), { level: 'clean', flags: [] });
+});
+
+test('home_utility_bill: older than 90 days is a warning, exactly 90 days is clean', () => {
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'home_utility_bill', documentDate: isoDaysBefore(REF, 91) }, ctx), {
+        level: 'warning',
+        flags: [{ code: 'utility_bill_old', level: 'warning', message: 'Fatura 3 aydan eski görünüyor.' }]
+    });
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'home_utility_bill', documentDate: isoDaysBefore(REF, 90) }, ctx), { level: 'clean', flags: [] });
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'home_utility_bill' }, ctx), { level: 'clean', flags: [] });
+});
+
+test('address_hotel: a stay that ended before the reference date is high risk; ending today is clean', () => {
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'address_hotel', hotelStayEndDate: '2026-11-29' }, ctx), {
+        level: 'high_risk',
+        flags: [{ code: 'hotel_stay_expired', level: 'high_risk', message: 'Otel konaklama süresi geçmiş.' }]
+    });
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'address_hotel', hotelStayEndDate: REF }, ctx), { level: 'clean', flags: [] });
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'address_hotel', hotelStayEndDate: '2027-01-15' }, ctx), { level: 'clean', flags: [] });
+});
+
+// Minor consent (Section 9)
+
+test('minor consent without any consent or birth wording is a warning', () => {
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'minor_consent', extractedText: 'Okul karnesi 2026 Sınıf 5' }, ctx), {
+        level: 'warning',
+        flags: [{ code: 'minor_consent_unverified', level: 'warning', message: '18 yaş altı muvafakatname / doğum belgesi içeriği doğrulanamadı.' }]
+    });
+});
+
+test('minor consent accepts each listed wording term', () => {
+    for (const extractedText of ['Muvafakatname', 'Doğum belgesi', 'Birth certificate', 'Apostil', 'Noter onaylı', 'Veli: Ayşe', 'Anne adı: Fatma', 'Baba adı: Ali']) {
+        assert.deepEqual(evaluateDocumentPreReview({ code: 'minor_consent', extractedText }, ctx), { level: 'clean', flags: [] }, extractedText);
+    }
+});
+
+test('minor consent without a text layer is not checked for wording', () => {
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'minor_consent' }, ctx), { level: 'clean', flags: [] });
+});
+
+// Application-level: new codes flow through the same aggregation
+
+test('application aggregates new-section documents by code with the worst level overall', () => {
+    const result = evaluateApplicationPreReview([
+        { code: 'residence_permit_fee', extractedText: UNPAID_TAHAKKUK, receiptDate: REF },
+        { code: 'address_hotel', hotelStayEndDate: '2026-11-01' },
+        { code: 'photographs', faceCount: 1 },
+        { code: 'uets', extractedText: 'UETS adresi 1234' }
+    ], ctx);
+    assert.equal(result.overallLevel, 'high_risk');
+    assert.equal(result.byCode.residence_permit_fee.level, 'high_risk');
+    assert.equal(result.byCode.address_hotel.level, 'high_risk');
+    assert.deepEqual(result.byCode.photographs, { level: 'clean', flags: [] });
+    assert.deepEqual(result.byCode.uets, { level: 'clean', flags: [] });
+});
