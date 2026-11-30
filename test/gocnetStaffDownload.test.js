@@ -4,6 +4,24 @@ import { JSDOM } from 'jsdom';
 import { PDFDocument } from 'pdf-lib';
 import { initializeStaffApplicationsManager } from '../src/staff/applicationsManager.js';
 
+const FORM_NUMBER = '2026-12-1234567';
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const APPLICATION = {
+    id: 'app-1',
+    status: 'approved_for_processing',
+    submitted_at: '2026-11-01T10:00:00Z',
+    updated_at: '2026-11-01T10:00:00Z',
+    student_number: '20260001',
+    first_name: 'Çağrı',
+    last_name: 'Yılmaz',
+    passport_number: 'P12345',
+    phone: '+905321234567'
+};
+
+function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function createSamplePdfBytes() {
     const doc = await PDFDocument.create();
     doc.addPage([200, 200]);
@@ -15,12 +33,23 @@ async function waitForSelector(root, selector, timeoutMs = 2000) {
     while (Date.now() < deadline) {
         const element = root.querySelector(selector);
         if (element) return element;
-        await new Promise((resolve) => setTimeout(resolve, 10));
+        await sleep(10);
     }
     throw new Error(`Timed out waiting for ${selector}`);
 }
 
-function setupDomEnvironment() {
+async function waitForSettledStatus(root, timeoutMs = 3000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+        const status = root.querySelector('.staff-gocnet-transfer-status');
+        const button = root.querySelector('[data-action="gocnet-transfer"]');
+        if (status && button && !button.disabled) return status.textContent;
+        await sleep(10);
+    }
+    throw new Error('Timed out waiting for GöçNet fast query status');
+}
+
+function setupDomEnvironment({ formText }) {
     const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
         url: 'https://staff.example.test/applications'
     });
@@ -34,7 +63,7 @@ function setupDomEnvironment() {
             promise: Promise.resolve({
                 numPages: 1,
                 getPage: async () => ({
-                    getTextContent: async () => ({ items: [{ str: 'Kayıt Numarası: 2026-12-1234567' }] }),
+                    getTextContent: async () => ({ items: [{ str: formText }] }),
                     getViewport: () => ({ width: 100, height: 100 }),
                     render: () => ({ promise: Promise.resolve() })
                 })
@@ -55,17 +84,17 @@ function setupDomEnvironment() {
     };
 }
 
-function createMockApi(applicationItem, pdfBytes) {
+function createMockApi(application, pdfBytes, writes) {
     return {
         async queryApplications() {
             return {
-                items: [applicationItem],
+                items: [application],
                 pagination: { page: 1, total_pages: 1, total_items: 1 }
             };
         },
         async readApplicationDetail() {
             return {
-                application: applicationItem,
+                application,
                 documents: [{
                     code: 'residence_application_form',
                     required: true,
@@ -94,327 +123,235 @@ function createMockApi(applicationItem, pdfBytes) {
                 blob: async () => new Blob([pdfBytes], { type: 'application/pdf' })
             };
         },
-        async createGocnetAttempt() {
-            return { attemptId: 'attempt-1' };
+        // Fast query must not reach these write endpoints; any call is recorded for the assertions.
+        async createGocnetAttempt(applicationId, body) {
+            writes.push({ method: 'createGocnetAttempt', applicationId, body });
+            return { attemptId: body.attemptId };
         },
-        async recordGocnetEvent() {
+        async recordGocnetEvent(applicationId, attemptId, body) {
+            writes.push({ method: 'recordGocnetEvent', applicationId, attemptId, body });
             return { ok: true };
         }
     };
 }
 
-test('clicking GöçNet transfer downloads isim_soyisim_pasaportno.pdf and hands identical bytes to extension', async () => {
-    const pdfBytes = await createSamplePdfBytes();
-    const env = setupDomEnvironment();
-    const downloads = [];
-    const uploadedPayloads = [];
-    const applicationItem = {
-        id: 'app-1',
-        status: 'approved_for_processing',
-        submitted_at: '2026-11-01T10:00:00Z',
-        updated_at: '2026-11-01T10:00:00Z',
-        student_number: '20260001',
-        first_name: 'Çağrı',
-        last_name: 'Yılmaz',
-        passport_number: 'P12345',
-        phone: '+905321234567'
+/** Answers the extension's CHECK_GOCNET_TRANSFER requests by phase; every other action gets an unknown state. */
+function respondWith({ history, form }) {
+    return ({ action, phase }) => {
+        if (action !== 'CHECK_GOCNET_TRANSFER') return { state: 'unknown' };
+        return phase === 'history' ? history : form;
     };
+}
 
+const FRESH_RECORD = respondWith({
+    history: { state: 'no_match', yoksisTabId: 42 },
+    form: { state: 'student_data_filled', yoksisTabId: 42 }
+});
+
+function installExtensionStub(env, respond) {
+    const requests = [];
     const originalPostMessage = env.dom.window.postMessage.bind(env.dom.window);
     env.dom.window.postMessage = (message, targetOrigin) => {
         if (message?.source === 'WEB_APP' && message.payload) {
-            const { action, requestId, phase } = message.payload;
-            let response = { state: 'unknown' };
-            if (action === 'CHECK_GOCNET_TRANSFER' && phase === 'history') {
-                response = { state: 'no_match', yoksisTabId: 42 };
-            } else if (action === 'CHECK_GOCNET_TRANSFER' && phase === 'form') {
-                response = { state: 'student_data_filled', yoksisTabId: 42 };
-            } else if (action === 'YOKSIS_GOCNET_AUTO_SAVE_UPLOAD') {
-                uploadedPayloads.push(message.payload);
-                response = { state: 'uploaded', recordId: '987654' };
-            }
+            const payload = message.payload;
+            requests.push(payload);
+            const response = respond(payload);
             queueMicrotask(() => {
                 env.dom.window.dispatchEvent(new env.dom.window.MessageEvent('message', {
                     source: env.dom.window,
                     origin: env.dom.window.location.origin,
-                    data: { source: 'EXTENSION', type: 'RESPONSE', action, requestId, response }
+                    data: { source: 'EXTENSION', type: 'RESPONSE', action: payload.action, requestId: payload.requestId, response }
                 }));
             });
             return;
         }
         originalPostMessage(message, targetOrigin);
     };
+    return requests;
+}
 
-    try {
-        initializeStaffApplicationsManager(env.root, createMockApi(applicationItem, pdfBytes), {
-            downloadPdfFile(file, filename) {
-                downloads.push({ file, filename });
-            }
-        });
-        env.dom.window.document.dispatchEvent(new env.dom.window.CustomEvent('workspace:view-changed', {
-            detail: { viewName: 'applications' }
-        }));
-
-        const button = await waitForSelector(env.root, '[data-action="gocnet-transfer"]');
-        button.click();
-
-        const status = await waitForSelector(env.root, '.staff-gocnet-transfer-status');
-        assert.match(status.textContent, /Belge GöçNet’e yüklendi/);
-        assert.equal(downloads.length, 1);
-        assert.equal(downloads[0].filename, 'cagri_yilmaz_p12345.pdf');
-        assert.equal(downloads[0].file.name, 'gocnet-basvuru.pdf');
-        assert.equal(uploadedPayloads.length, 1);
-
-        const downloadedBytes = new Uint8Array(await downloads[0].file.arrayBuffer());
-        const transferredBytes = new Uint8Array(Buffer.from(uploadedPayloads[0].pdfBase64, 'base64'));
-        assert.deepEqual(downloadedBytes, transferredBytes);
-    } finally {
-        env.cleanup();
-    }
-});
-
-test('missing student name or passport shows clear error and triggers no download', async () => {
+async function createHarness({ application = APPLICATION, formText = `Kayıt Numarası: ${FORM_NUMBER}`, respond = FRESH_RECORD } = {}) {
     const pdfBytes = await createSamplePdfBytes();
-    const env = setupDomEnvironment();
+    const env = setupDomEnvironment({ formText });
+    const requests = installExtensionStub(env, respond);
+    const writes = [];
     const downloads = [];
-    const extensionMessages = [];
-    const applicationItem = {
-        id: 'app-2',
-        status: 'approved_for_processing',
-        submitted_at: '2026-11-01T10:00:00Z',
-        updated_at: '2026-11-01T10:00:00Z',
-        student_number: '20260002',
-        first_name: 'Ayşe',
-        last_name: 'Demir',
-        passport_number: '',
-        phone: '+905321234567'
+    const objectUrls = [];
+    const originalCreateObjectUrl = URL.createObjectURL;
+    URL.createObjectURL = (...args) => {
+        objectUrls.push(args);
+        return 'blob:staff-test';
     };
-
-    const originalPostMessage = env.dom.window.postMessage.bind(env.dom.window);
-    env.dom.window.postMessage = (message, targetOrigin) => {
-        if (message?.source === 'WEB_APP') {
-            extensionMessages.push(message);
-            return;
+    initializeStaffApplicationsManager(env.root, createMockApi(application, pdfBytes, writes), {
+        downloadPdfFile(file, filename) {
+            downloads.push({ file, filename });
         }
-        originalPostMessage(message, targetOrigin);
-    };
-
-    try {
-        initializeStaffApplicationsManager(env.root, createMockApi(applicationItem, pdfBytes), {
-            downloadPdfFile(file, filename) {
-                downloads.push({ file, filename });
-            }
-        });
-        env.dom.window.document.dispatchEvent(new env.dom.window.CustomEvent('workspace:view-changed', {
-            detail: { viewName: 'applications' }
-        }));
-
-        const button = await waitForSelector(env.root, '[data-action="gocnet-transfer"]');
-        button.click();
-
-        const status = await waitForSelector(env.root, '.staff-gocnet-transfer-status');
-        assert.equal(downloads.length, 0);
-        assert.equal(extensionMessages.length, 0);
-        assert.match(status.textContent, /Öğrenci adı, soyadı veya pasaport numarası eksik/);
-    } finally {
-        env.cleanup();
-    }
-});
-
-test('GöçNet transfer runs history and form checks, then YOKSIS_GOCNET_AUTO_SAVE_UPLOAD, with no legacy SAVE_GOCNET_RECORD call', async () => {
-    const pdfBytes = await createSamplePdfBytes();
-    const env = setupDomEnvironment();
-    const downloads = [];
-    const actions = [];
-    const autoSavePayloads = [];
-    const applicationItem = {
-        id: 'app-3',
-        status: 'approved_for_processing',
-        submitted_at: '2026-11-01T10:00:00Z',
-        updated_at: '2026-11-01T10:00:00Z',
-        student_number: '20260003',
-        first_name: 'Çağrı',
-        last_name: 'Yılmaz',
-        passport_number: 'P12345',
-        phone: '+905321234567'
-    };
-
-    const originalPostMessage = env.dom.window.postMessage.bind(env.dom.window);
-    env.dom.window.postMessage = (message, targetOrigin) => {
-        if (message?.source === 'WEB_APP' && message.payload) {
-            const { action, requestId, phase } = message.payload;
-            actions.push(action);
-            let response = { state: 'unknown' };
-            if (action === 'CHECK_GOCNET_TRANSFER' && phase === 'history') {
-                response = { state: 'no_match', yoksisTabId: 42 };
-            } else if (action === 'CHECK_GOCNET_TRANSFER' && phase === 'form') {
-                response = { state: 'student_data_filled', yoksisTabId: 42 };
-            } else if (action === 'YOKSIS_GOCNET_AUTO_SAVE_UPLOAD') {
-                autoSavePayloads.push(message.payload);
-                response = { state: 'uploaded', recordId: '555666' };
-            }
-            queueMicrotask(() => {
-                env.dom.window.dispatchEvent(new env.dom.window.MessageEvent('message', {
-                    source: env.dom.window,
-                    origin: env.dom.window.location.origin,
-                    data: { source: 'EXTENSION', type: 'RESPONSE', action, requestId, response }
-                }));
-            });
-            return;
+    });
+    env.dom.window.document.dispatchEvent(new env.dom.window.CustomEvent('workspace:view-changed', {
+        detail: { viewName: 'applications' }
+    }));
+    await waitForSelector(env.root, '[data-action="gocnet-transfer"]');
+    return {
+        env,
+        requests,
+        writes,
+        downloads,
+        objectUrls,
+        clickFastQuery() {
+            env.root.querySelector('[data-action="gocnet-transfer"]').click();
+            return waitForSettledStatus(env.root);
+        },
+        cleanup() {
+            URL.createObjectURL = originalCreateObjectUrl;
+            env.cleanup();
         }
-        originalPostMessage(message, targetOrigin);
     };
+}
 
+/** Makes the form look unreadable: no text number, and OCR returns nothing, so the correction dialog opens. */
+function stubUnreadableForm(env) {
+    env.dom.window.HTMLCanvasElement.prototype.toBlob = function toBlob(callback) {
+        callback(new Blob(['jpeg'], { type: 'image/jpeg' }));
+    };
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () => new Response(JSON.stringify({ responses: [{ textAnnotations: [] }] }), {
+        headers: { 'Content-Type': 'application/json' }
+    });
+    return () => {
+        globalThis.fetch = originalFetch;
+    };
+}
+
+function submitCorrection(env, dialog, value) {
+    dialog.querySelector('input').value = value;
+    dialog.querySelector('form').dispatchEvent(new env.dom.window.Event('submit', { cancelable: true }));
+}
+
+test('GöçNet’e aktar runs fast query only: reads the form number, checks history then the YÖKSİS form, and writes or downloads nothing', async () => {
+    const harness = await createHarness();
     try {
-        initializeStaffApplicationsManager(env.root, createMockApi(applicationItem, pdfBytes), {
-            downloadPdfFile(file, filename) {
-                downloads.push({ file, filename });
-            }
-        });
-        env.dom.window.document.dispatchEvent(new env.dom.window.CustomEvent('workspace:view-changed', {
-            detail: { viewName: 'applications' }
-        }));
-
-        const button = await waitForSelector(env.root, '[data-action="gocnet-transfer"]');
-        button.click();
-
-        const status = await waitForSelector(env.root, '.staff-gocnet-transfer-status');
-        assert.match(status.textContent, /Belge GöçNet’e yüklendi; son kontrol ofis görevlisinde\./);
-        assert.deepEqual(actions, ['CHECK_GOCNET_TRANSFER', 'CHECK_GOCNET_TRANSFER', 'YOKSIS_GOCNET_AUTO_SAVE_UPLOAD']);
-        assert.equal(actions.includes('SAVE_GOCNET_RECORD'), false);
-        assert.equal(actions.includes('UPLOAD_GOCNET_DOCUMENT'), false);
-        assert.equal(autoSavePayloads.length, 1);
-        assert.equal(autoSavePayloads[0].applicationNumber, '2026-12-1234567');
-        assert.equal(autoSavePayloads[0].targetTabId, 42);
-        assert.match(autoSavePayloads[0].phoneNational, /^\d{7,10}$/);
-        assert.equal(autoSavePayloads[0].existingRecord, false);
-        assert.equal(autoSavePayloads[0].pdfFileName, 'cagri_yilmaz_p12345.pdf');
-        const downloadedBytes = new Uint8Array(await downloads[0].file.arrayBuffer());
-        const transferredBytes = new Uint8Array(Buffer.from(autoSavePayloads[0].pdfBase64, 'base64'));
-        assert.deepEqual(downloadedBytes, transferredBytes);
-    } finally {
-        env.cleanup();
-    }
-});
-
-test('GöçNet transfer never falls back to legacy SAVE/UPLOAD when auto-save returns bad_input', async () => {
-    const pdfBytes = await createSamplePdfBytes();
-    const env = setupDomEnvironment();
-    const actions = [];
-    const applicationItem = {
-        id: 'app-4',
-        status: 'approved_for_processing',
-        submitted_at: '2026-11-01T10:00:00Z',
-        updated_at: '2026-11-01T10:00:00Z',
-        student_number: '20260004',
-        first_name: 'Çağrı',
-        last_name: 'Yılmaz',
-        passport_number: 'P12345',
-        phone: '+905321234567'
-    };
-
-    const originalPostMessage = env.dom.window.postMessage.bind(env.dom.window);
-    env.dom.window.postMessage = (message, targetOrigin) => {
-        if (message?.source === 'WEB_APP' && message.payload) {
-            const { action, requestId, phase } = message.payload;
-            actions.push(action);
-            let response = { state: 'unknown' };
-            if (action === 'CHECK_GOCNET_TRANSFER' && phase === 'history') {
-                response = { state: 'no_match', yoksisTabId: 42 };
-            } else if (action === 'YOKSIS_GOCNET_AUTO_SAVE_UPLOAD') {
-                response = { state: 'unknown', reason: 'bad_input' };
-            } else if (action === 'CHECK_GOCNET_TRANSFER' && phase === 'form') {
-                response = { state: 'student_data_filled', yoksisTabId: 42 };
-            }
-            queueMicrotask(() => {
-                env.dom.window.dispatchEvent(new env.dom.window.MessageEvent('message', {
-                    source: env.dom.window,
-                    origin: env.dom.window.location.origin,
-                    data: { source: 'EXTENSION', type: 'RESPONSE', action, requestId, response }
-                }));
-            });
-            return;
-        }
-        originalPostMessage(message, targetOrigin);
-    };
-
-    try {
-        initializeStaffApplicationsManager(env.root, createMockApi(applicationItem, pdfBytes), {
-            downloadPdfFile() {}
-        });
-        env.dom.window.document.dispatchEvent(new env.dom.window.CustomEvent('workspace:view-changed', {
-            detail: { viewName: 'applications' }
-        }));
-
-        const button = await waitForSelector(env.root, '[data-action="gocnet-transfer"]');
-        button.click();
-
-        const status = await waitForSelector(env.root, '.staff-gocnet-transfer-status');
-        assert.ok(status.textContent.includes('GöçNet kayıt sonucu belirsiz kaldı. YÖKSİS’te kontrol edin; otomatik tekrar yapılmadı. Neden: bad_input'));
-        assert.deepEqual(actions, [
-            'CHECK_GOCNET_TRANSFER',
-            'CHECK_GOCNET_TRANSFER',
-            'YOKSIS_GOCNET_AUTO_SAVE_UPLOAD'
+        const status = await harness.clickFastQuery();
+        assert.equal(status, 'YÖKSİS formu dolduruldu; kontrol edip işlemi tamamlayabilirsiniz.');
+        assert.deepEqual(harness.requests.map((request) => [request.action, request.phase]), [
+            ['CHECK_GOCNET_TRANSFER', 'history'],
+            ['CHECK_GOCNET_TRANSFER', 'form']
         ]);
+        assert.deepEqual([...new Set(harness.requests.map((request) => request.applicationNumber))], [FORM_NUMBER]);
+        assert.match(harness.requests[0].attemptId, UUID_V4);
+        assert.equal(harness.requests[1].attemptId, harness.requests[0].attemptId);
+        assert.equal(harness.requests.some((request) => 'pdfBase64' in request), false);
+        assert.deepEqual(harness.writes, [], 'fast query must not create an attempt or record events');
+        assert.deepEqual(harness.downloads, [], 'fast query must not download any PDF');
+        assert.deepEqual(harness.objectUrls, [], 'fast query must not create object URLs');
     } finally {
-        env.cleanup();
+        harness.cleanup();
     }
 });
 
-test('GöçNet transfer stops before auto-save when the YÖKSİS form check reports an existing record', async () => {
-    const pdfBytes = await createSamplePdfBytes();
-    const env = setupDomEnvironment();
-    const actions = [];
-    const applicationItem = {
-        id: 'app-5',
-        status: 'approved_for_processing',
-        submitted_at: '2026-11-01T10:00:00Z',
-        updated_at: '2026-11-01T10:00:00Z',
-        student_number: '20260005',
-        first_name: 'Çağrı',
-        last_name: 'Yılmaz',
-        passport_number: 'P12345',
-        phone: '+905321234567'
-    };
-
-    const originalPostMessage = env.dom.window.postMessage.bind(env.dom.window);
-    env.dom.window.postMessage = (message, targetOrigin) => {
-        if (message?.source === 'WEB_APP' && message.payload) {
-            const { action, requestId, phase } = message.payload;
-            actions.push(action);
-            let response = { state: 'unknown' };
-            if (action === 'CHECK_GOCNET_TRANSFER' && phase === 'history') {
-                response = { state: 'no_match', yoksisTabId: 42 };
-            } else if (action === 'CHECK_GOCNET_TRANSFER' && phase === 'form') {
-                response = { state: 'existing_record', yoksisTabId: 42 };
-            }
-            queueMicrotask(() => {
-                env.dom.window.dispatchEvent(new env.dom.window.MessageEvent('message', {
-                    source: env.dom.window,
-                    origin: env.dom.window.location.origin,
-                    data: { source: 'EXTENSION', type: 'RESPONSE', action, requestId, response }
-                }));
-            });
-            return;
-        }
-        originalPostMessage(message, targetOrigin);
-    };
-
+test('fast query does not need the student name or passport, since it never merges the PDFs', async () => {
+    const harness = await createHarness({ application: { ...APPLICATION, first_name: '', passport_number: '' } });
     try {
-        initializeStaffApplicationsManager(env.root, createMockApi(applicationItem, pdfBytes), {
-            downloadPdfFile() {}
-        });
-        env.dom.window.document.dispatchEvent(new env.dom.window.CustomEvent('workspace:view-changed', {
-            detail: { viewName: 'applications' }
-        }));
-
-        const button = await waitForSelector(env.root, '[data-action="gocnet-transfer"]');
-        button.click();
-
-        const status = await waitForSelector(env.root, '.staff-gocnet-transfer-status');
-        assert.ok(status.textContent.includes('YÖKSİS kayıt sorgusu mevcut kaydı gösterdi; işlem durdu.'));
-        assert.deepEqual(actions, ['CHECK_GOCNET_TRANSFER', 'CHECK_GOCNET_TRANSFER']);
+        const status = await harness.clickFastQuery();
+        assert.equal(status, 'YÖKSİS formu dolduruldu; kontrol edip işlemi tamamlayabilirsiniz.');
+        assert.equal(harness.requests.length, 2);
+        assert.deepEqual(harness.downloads, []);
+        assert.deepEqual(harness.writes, []);
     } finally {
-        env.cleanup();
+        harness.cleanup();
+    }
+});
+
+test('fast query stops at history when YÖKSİS already has a record for the student', async () => {
+    const harness = await createHarness({
+        respond: respondWith({
+            history: { state: 'existing_record', yoksisTabId: 42 },
+            form: { state: 'unknown' }
+        })
+    });
+    try {
+        const status = await harness.clickFastQuery();
+        assert.equal(status, 'Mevcut GöçNet kaydı bulundu; otomatik işlem durdu.');
+        assert.deepEqual(harness.requests.map((request) => request.phase), ['history']);
+        assert.deepEqual(harness.writes, []);
+        assert.deepEqual(harness.downloads, []);
+    } finally {
+        harness.cleanup();
+    }
+});
+
+test('fast query stops after the form check when the YÖKSİS form reports an existing record', async () => {
+    const harness = await createHarness({
+        respond: respondWith({
+            history: { state: 'no_match', yoksisTabId: 42 },
+            form: { state: 'existing_record', yoksisTabId: 42 }
+        })
+    });
+    try {
+        const status = await harness.clickFastQuery();
+        assert.equal(status, 'YÖKSİS kayıt sorgusu mevcut kaydı gösterdi; işlem durdu.');
+        assert.deepEqual(harness.requests.map((request) => request.phase), ['history', 'form']);
+        assert.deepEqual(harness.writes, []);
+    } finally {
+        harness.cleanup();
+    }
+});
+
+test('fast query refuses a form filled in a different YÖKSİS tab than the history check used', async () => {
+    const harness = await createHarness({
+        respond: respondWith({
+            history: { state: 'no_match', yoksisTabId: 42 },
+            form: { state: 'student_data_filled', yoksisTabId: 43 }
+        })
+    });
+    try {
+        const status = await harness.clickFastQuery();
+        assert.equal(status, 'YÖKSİS sekmesi değişti; form doldurma durduruldu. Tekrar deneyin.');
+        assert.deepEqual(harness.requests.map((request) => request.phase), ['history', 'form']);
+    } finally {
+        harness.cleanup();
+    }
+});
+
+test('fast query asks staff for the number when the form is unreadable, and stops when they cancel', async () => {
+    const harness = await createHarness({ formText: 'Başvuru formu' });
+    const restoreFetch = stubUnreadableForm(harness.env);
+    const doc = harness.env.dom.window.document;
+    try {
+        const statusPromise = harness.clickFastQuery();
+        const dialog = await waitForSelector(doc, '.staff-gocnet-correction-dialog');
+        assert.match(dialog.textContent, /Başvuru kayıt numarasını doğrulayın/);
+        [...dialog.querySelectorAll('button')].find((button) => button.textContent === 'İptal').click();
+        assert.equal(await statusPromise, 'GöçNet sorgusu personel tarafından iptal edildi.');
+        assert.equal(harness.requests.length, 0, 'no YÖKSİS request may be sent after cancel');
+        assert.deepEqual(harness.writes, []);
+        assert.deepEqual(harness.downloads, []);
+    } finally {
+        restoreFetch();
+        harness.cleanup();
+    }
+});
+
+test('a number typed by staff must be a valid registration number, and that number drives the YÖKSİS checks', async () => {
+    const harness = await createHarness({ formText: 'Başvuru formu' });
+    const restoreFetch = stubUnreadableForm(harness.env);
+    const doc = harness.env.dom.window.document;
+    try {
+        const statusPromise = harness.clickFastQuery();
+        submitCorrection(harness.env, await waitForSelector(doc, '.staff-gocnet-correction-dialog'), '2026-1');
+        // The rejected value re-opens the dialog with the validation message instead of querying YÖKSİS.
+        const retryDialog = await waitForSelector(doc, '.staff-gocnet-correction-dialog');
+        assert.match(retryDialog.querySelector('#gocnet-number-help').textContent, /Geçerli bir kayıt numarası girin/);
+        assert.equal(harness.requests.length, 0);
+        submitCorrection(harness.env, retryDialog, '2026-05-7654321');
+        assert.equal(await statusPromise, 'YÖKSİS formu dolduruldu; kontrol edip işlemi tamamlayabilirsiniz.');
+        assert.deepEqual(harness.requests.map((request) => [request.phase, request.applicationNumber]), [
+            ['history', '2026-05-7654321'],
+            ['form', '2026-05-7654321']
+        ]);
+        assert.deepEqual(harness.writes, []);
+        assert.deepEqual(harness.downloads, []);
+    } finally {
+        restoreFetch();
+        harness.cleanup();
     }
 });

@@ -13,7 +13,7 @@ import { openTebligatDialog } from '../ui/tebligatDialog.js';
 import { canPrintTebligat } from '../shared/tebligatPage.js';
 import { createApplicationQueueFilters, splitNoteStatus } from './application-queue-filters.js';
 import { createStatusWithMigrationBadge } from './application-queue-table.js';
-import { describeGocnetPreparationError, prepareGocnetTransfer, readRegistrationNumberFromForm } from './gocnet-transfer.js';
+import { describeGocnetPreparationError, readRegistrationNumberFromForm, resolveRegistrationNumber } from './gocnet-transfer.js';
 import { requestGocnetCorrection } from './gocnet-correction-dialog.js';
 import { createRecordNoteButton, loadTableRecordNotes } from './record-note.js';
 import { confirmPermanentDelete, formatPermanentDeleteError } from './permanentDeleteDialog.js';
@@ -1656,6 +1656,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
                     isEvalSupported: false,
                     cMapUrl: `/pdfjs-support/${PDFJS_VERSION}/cmaps/`,
                     standardFontDataUrl: `/pdfjs-support/${PDFJS_VERSION}/standard_fonts/`,
+                    wasmUrl: `/pdfjs-support/${PDFJS_VERSION}/wasm/`,
                     cMapPacked: true
                 });
                 pdfDocument = await pdfLoadingTask.promise;
@@ -1860,110 +1861,56 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             view.postMessage({ source: 'WEB_APP', payload: { ...payload, action, requestId } }, view.location.origin);
         });
     }
+    /**
+     * Fast query only: reads the registration number from the residence form, then checks YÖKSİS.
+     * Never merges or downloads the student PDFs, never saves or uploads to GöçNet, and writes no
+     * GöçNet attempt or event; the form is only read and the YÖKSİS form is filled for staff to review.
+     */
     async function checkGocnetTransfer(applicationId) {
-        if (state.gocnetPending.has(applicationId) || typeof api.createGocnetAttempt !== 'function'
-            || typeof api.recordGocnetEvent !== 'function' || typeof api.createArchiveManifest !== 'function'
+        if (state.gocnetPending.has(applicationId) || typeof api.createArchiveManifest !== 'function'
             || typeof api.readArchiveFile !== 'function') return;
         state.gocnetPending.add(applicationId);
         delete state.gocnetResults[applicationId];
         render();
-        let attemptId = null;
-        let sequence = 0;
-        const eventIds = new Map();
-        const event = async (nextState, remoteRecordId = null, expectedPdfSha256 = null) => {
-            const nextSequence = sequence + 1;
-            const eventId = eventIds.get(nextSequence) || document.defaultView.crypto.randomUUID();
-            eventIds.set(nextSequence, eventId);
-            await api.recordGocnetEvent(applicationId, attemptId, {
-                eventId, sequence: nextSequence, state: nextState,
-                ...(remoteRecordId ? { remoteRecordId } : {}),
-                ...(expectedPdfSha256 ? { expectedPdfSha256 } : {})
-            });
-            sequence = nextSequence;
-        };
         try {
+            let applicationNumber = await readRegistrationNumberFromForm({ applicationId, api });
             let corrections = {};
-            let prepared;
-            while (!prepared) {
-                try {
-                    prepared = await prepareGocnetTransfer({ applicationId, api, ...corrections });
-                } catch (error) {
-                    if (!['REGISTRATION_NUMBER_CONFIRMATION_REQUIRED', 'TURKISH_MOBILE_REQUIRED'].includes(error?.code)) throw error;
-                    const corrected = await requestGocnetCorrection(error, corrections);
-                    if (!corrected) {
-                        state.gocnetResults[applicationId] = 'GöçNet aktarımı personel tarafından iptal edildi.';
-                        return;
-                    }
-                    corrections = { ...corrections, ...corrected };
+            while (!applicationNumber) {
+                const corrected = await requestGocnetCorrection({
+                    code: 'REGISTRATION_NUMBER_CONFIRMATION_REQUIRED',
+                    message: corrections.registrationNumberCorrection
+                        ? 'Geçerli bir kayıt numarası girin (2026-XX-XXXXXXX).'
+                        : 'Başvuru kayıt numarası formdan okunamadı; numarayı girin.',
+                    candidates: []
+                }, corrections);
+                if (!corrected) {
+                    state.gocnetResults[applicationId] = 'GöçNet sorgusu personel tarafından iptal edildi.';
+                    return;
                 }
+                corrections = { ...corrections, ...corrected };
+                applicationNumber = resolveRegistrationNumber([], corrected.registrationNumberCorrection || '');
             }
-            savePdfFile(prepared.pdfFile, prepared.downloadFilename);
-            attemptId = document.defaultView.crypto.randomUUID();
-            const attempt = await api.createGocnetAttempt(applicationId, {
-                attemptId,
-                applicationNumber: prepared.applicationNumber,
-                manifestFingerprint: prepared.manifestFingerprint, pdfSha256: prepared.pdfSha256
-            });
-            if (typeof attempt?.attemptId !== 'string') throw new Error('Attempt not created.');
-            attemptId = attempt.attemptId;
-            await event('querying', null, prepared.pdfSha256);
+            const attemptId = document.defaultView.crypto.randomUUID();
             const check = (phase) => requestGocnetAction('CHECK_GOCNET_TRANSFER', {
-                applicationNumber: prepared.applicationNumber, phase, attemptId
+                applicationNumber, phase, attemptId
             }, phase === 'form' ? 150_000 : 45_000);
             const result = await check('history');
             if (result.state === 'existing_record') {
-                await event('existing_record');
                 state.gocnetResults[applicationId] = 'Mevcut GöçNet kaydı bulundu; otomatik işlem durdu.';
             } else if (result.state === 'no_match') {
                 const form = await check('form');
-                if (form.state !== 'student_data_filled' || form.yoksisTabId !== result.yoksisTabId) {
-                    await event(form.state === 'existing_record' ? 'existing_record' : 'failed');
-                    const formReason = typeof form.reason === 'string' && form.reason ? ` Neden: ${form.reason.slice(0, 160)}` : '';
-                    state.gocnetResults[applicationId] = form.state === 'existing_record'
-                        ? 'YÖKSİS kayıt sorgusu mevcut kaydı gösterdi; işlem durdu.'
-                        : `YÖKSİS öğrenci verisi doğrulanamadı; kayıt açılmadı.${formReason}`;
+                if (form.state === 'student_data_filled' && form.yoksisTabId === result.yoksisTabId) {
+                    state.gocnetResults[applicationId] = 'YÖKSİS formu dolduruldu; kontrol edip işlemi tamamlayabilirsiniz.';
+                } else if (form.state === 'existing_record') {
+                    state.gocnetResults[applicationId] = 'YÖKSİS kayıt sorgusu mevcut kaydı gösterdi; işlem durdu.';
+                } else if (form.state === 'student_data_filled') {
+                    // The form was filled in a different YÖKSİS tab than the one the history check ran in.
+                    state.gocnetResults[applicationId] = 'YÖKSİS sekmesi değişti; form doldurma durduruldu. Tekrar deneyin.';
                 } else {
-                    const bytes = new Uint8Array(await prepared.pdfFile.arrayBuffer());
-                    let pdfBase64 = '';
-                    for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-                        pdfBase64 += document.defaultView.btoa(String.fromCharCode(...bytes.subarray(offset, offset + 0x8000)));
-                    }
-                    await event('saving');
-                    let autoSave;
-                    try {
-                        autoSave = await requestGocnetAction('YOKSIS_GOCNET_AUTO_SAVE_UPLOAD', {
-                            attemptId,
-                            targetTabId: form.yoksisTabId,
-                            applicationNumber: prepared.applicationNumber,
-                            phoneNational: prepared.phoneNational,
-                            existingRecord: false,
-                            pdfBase64,
-                            pdfSha256: prepared.pdfSha256,
-                            pdfFileName: prepared.downloadFilename
-                        }, 90_000);
-                    } catch {
-                        autoSave = { state: 'unknown' };
-                    }
-                    if (autoSave?.state === 'uploaded' || autoSave?.state === 'dispatched') {
-                        const recordId = /^\d{1,12}$/.test(autoSave.recordId || '') ? autoSave.recordId : null;
-                        await event('uploaded_for_review', recordId);
-                        state.gocnetResults[applicationId] = 'Belge GöçNet’e yüklendi; son kontrol ofis görevlisinde.';
-                    } else if (autoSave?.state === 'existing_record') {
-                        await event('existing_record');
-                        state.gocnetResults[applicationId] = 'Kayıt kontrol sırasında oluşmuş; ikinci kayıt açılmadı.';
-                    } else {
-                        // No legacy SAVE/UPLOAD fallback: a second save attempt could duplicate the GöçNet record.
-                        const unknown = autoSave?.saveClicked === true || ['unknown', 'outcome_unknown'].includes(autoSave?.state);
-                        const autoSaveReason = typeof autoSave?.reason === 'string' && autoSave.reason
-                            ? ` Neden: ${autoSave.reason.slice(0, 160)}` : '';
-                        await event(unknown ? 'outcome_unknown' : 'failed');
-                        state.gocnetResults[applicationId] = unknown
-                            ? `GöçNet kayıt sonucu belirsiz kaldı. YÖKSİS’te kontrol edin; otomatik tekrar yapılmadı.${autoSaveReason}`
-                            : `GöçNet kaydı açılmadı; belge yüklenmedi.${autoSaveReason}`;
-                    }
+                    const formReason = typeof form.reason === 'string' && form.reason ? ` Neden: ${form.reason.slice(0, 160)}` : '';
+                    state.gocnetResults[applicationId] = `YÖKSİS formu doldurulamadı; kayıt açılmadı.${formReason}`;
                 }
             } else {
-                await event('failed');
                 const rawReason = typeof result.reason === 'string' ? result.reason : '';
                 const isScreenGuardReason = /^(?:not_on_gocnet_screen|history_section_missing)\b/.test(rawReason);
                 const reason = rawReason ? ` Neden: ${rawReason.slice(0, 160)}` : '';
@@ -1973,13 +1920,10 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
                     : `Sonuç doğrulanamadı. YÖKSİS’i kontrol edin; otomatik tekrar yapılmadı.${reason}`;
             }
         } catch (error) {
-            console.error('GöçNet preflight failed.', { errorName: error?.name || 'Error' });
-            if (attemptId && sequence < 5) {
-                try { await event('failed'); } catch { /* Keep the external check fail-closed. */ }
-            }
-            state.gocnetResults[applicationId] = /REGISTRATION_NUMBER_CONFIRMATION_REQUIRED|TURKISH_MOBILE_REQUIRED/.test(error?.code || '')
-                ? error.message : (error?.status === 409 ? (error.message || 'Belgeler veya başka bir deneme değişti; kontrol durdu.')
-                    : describeGocnetPreparationError(error));
+            console.error('GöçNet fast query failed.', { errorName: error?.name || 'Error' });
+            state.gocnetResults[applicationId] = error?.status === 409
+                ? (error.message || 'Belgeler veya başka bir deneme değişti; kontrol durdu.')
+                : describeGocnetPreparationError(error);
         } finally {
             state.gocnetPending.delete(applicationId);
             render();

@@ -362,6 +362,21 @@ test('portal-security accepts YOKSIS_GOCNET_AUTO_SAVE_UPLOAD payloads only withi
     assert.equal(security.isValidPortalMessage({ ...valid, requestId: '' }), false);
 });
 
+test('portal-security accepts the fast-query CHECK_GOCNET_TRANSFER payload for history and form phases only', () => {
+    const security = evaluatePortalSecurity();
+    // Fast query sends no PDF and no attempt record; the attemptId is a fresh crypto.randomUUID() per run.
+    const check = {
+        action: 'CHECK_GOCNET_TRANSFER',
+        requestId: 'fast-query-1',
+        applicationNumber: '2026-08-1234567',
+        attemptId: '3f2b1c9e-7a4d-4e8f-9b1a-2c3d4e5f6a7b'
+    };
+    assert.equal(security.isValidPortalMessage({ ...check, phase: 'history' }), true);
+    assert.equal(security.isValidPortalMessage({ ...check, phase: 'form' }), true);
+    assert.equal(security.isValidPortalMessage({ ...check, phase: 'save' }), false);
+    assert.equal(security.isValidPortalMessage({ ...check, applicationNumber: '2026-08-123' }), false);
+});
+
 const storageLifecycleSource = readFileSync(new URL('../ykn_eklenti-main/storage-lifecycle.js', import.meta.url), 'utf8');
 const backgroundSource = readFileSync(new URL('../ykn_eklenti-main/background.js', import.meta.url), 'utf8');
 
