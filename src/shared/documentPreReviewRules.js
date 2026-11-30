@@ -1,0 +1,368 @@
+/**
+ * Pure document pre-review rule engine.
+ *
+ * Zero dependencies, no I/O. The only clock read is the default reference date
+ * (today, local calendar) used when applicationContext.referenceDate is absent.
+ */
+
+export const RISK_LEVELS = Object.freeze({ CLEAN: 'clean', WARNING: 'warning', HIGH_RISK: 'high_risk' });
+export const CURRENT_ACADEMIC_YEAR = '2026-2027';
+
+const DAY_MS = 86_400_000;
+const LEVEL_RANK = Object.freeze({
+    [RISK_LEVELS.CLEAN]: 0,
+    [RISK_LEVELS.WARNING]: 1,
+    [RISK_LEVELS.HIGH_RISK]: 2
+});
+
+const APPLICATION_NUMBER_PATTERN = /20\d{2}-\d{2}-\d{5,8}/;
+const DOCUMENT_DATE_TEXT_PATTERN = /\b\d{1,2}[./-]\d{1,2}[./-]\d{4}\b|\b20\d{2}-\d{2}-\d{2}\b/;
+const AI_METADATA_PATTERN = /\b(?:chatgpt|openai|c2pa|dall-?e|midjourney)\b/i;
+const ACADEMIC_YEAR_IN_TEXT_PATTERN = /\b(20\d{2})\s*-\s*(20\d{2})\b/g;
+const ACADEMIC_YEAR_PATTERN = /^(20\d{2})-(20\d{2})$/;
+const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+const HEALTH_CIRCULAR_DATE_PATTERN = /\b0?6\s*\/\s*0?6\s*\/\s*2014\b/;
+
+const MESSAGES = Object.freeze({
+    blankPage: 'Belgede boş veya beyaz sayfa tespit edildi.',
+    lowQuality: 'Görüntü bulanık veya düşük çözünürlüklü görünüyor.',
+    aiMetadata: 'Dosyada yapay zekâ / C2PA meta verisi tespit edildi (GöçNet engelleyebilir).',
+    duplicateFile: 'Aynı dosya birden fazla belge kutusuna yüklenmiş.',
+    wrongSlot: 'Belge yanlış kutuya yüklenmiş görünüyor.',
+    identityMismatch: 'Belgedeki kimlik bilgisi başvuru formuyla uyuşmuyor.',
+    registrationMissing: 'e-İkamet başvuru numarası okunamadı.',
+    formDeadlineExceeded: 'e-İkamet başvurusunun üzerinden 30 günden fazla geçmiş.',
+    formDeadlineNear: '30 günlük Göç İdaresi gönderim süresinin bitimine az kaldı.',
+    formSinglePageAccepted: 'Tek sayfalık form yüklendi (başvuru no ve tarih mevcut; tercih edilen 4 sayfa).',
+    formSinglePageIncomplete: 'Tek sayfalık formda başvuru numarası veya tarih eksik.',
+    formShortPageCount: 'Başvuru formu 4 sayfadan eksik görünüyor.',
+    applicationTypeMismatch: 'Başvuru formundaki başvuru türü seçilen başvuru türüyle uyuşmuyor.',
+    passportIdentityMissing: 'Pasaport kimlik/fotoğraflı sayfası bulunamadı.',
+    passportExpired: 'Pasaport geçerlilik süresi dolmuş.',
+    passportExpiringSoon: 'Pasaport geçerlilik süresi 60 günden az kaldı.',
+    studentUniversityMissing: 'Belgede İstanbul Topkapı Üniversitesi bilgisi bulunamadı.',
+    studentInactive: 'Öğrenci durumu aktif görünmüyor.',
+    studentWrongTerm: (year) => `Öğrenci belgesi mevcut eğitim dönemine (${year}) ait değil.`,
+    insurancePagesShort: 'Sağlık sigortası poliçesi en az 4–5 sayfa olmalıdır (eksik sayfa).',
+    insuranceWordingMissing: 'Poliçede ikamet izni genelge ibaresi doğrulanamadı.',
+    insuranceExpired: 'Sağlık sigortası süresi dolmuş.'
+});
+
+/** Folds Turkish text for case-insensitive, diacritic-tolerant comparison. */
+function foldTurkish(value) {
+    return String(value)
+        .replace(/[İI]/g, 'i')
+        .toLowerCase()
+        .replace(/ı/g, 'i')
+        .replace(/ç/g, 'c')
+        .replace(/ğ/g, 'g')
+        .replace(/ö/g, 'o')
+        .replace(/ş/g, 's')
+        .replace(/ü/g, 'u')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+const INACTIVE_STUDENT_TERMS = Object.freeze(['pasif', 'kayıt dondur', 'mezun', 'ilişiği kesil'].map(foldTurkish));
+const CIRCULAR_WORDING_TERMS = Object.freeze(['ikamet', 'genelge', '9 sayılı'].map(foldTurkish));
+
+function isNonEmptyString(value) {
+    return typeof value === 'string' && value.trim() !== '';
+}
+
+function makeFlag(code, level, message) {
+    return { code, level, message };
+}
+
+function maxLevel(a, b) {
+    return LEVEL_RANK[a] >= LEVEL_RANK[b] ? a : b;
+}
+
+function computeLevel(flags) {
+    return flags.reduce((level, flag) => maxLevel(level, flag.level), RISK_LEVELS.CLEAN);
+}
+
+/** @returns {number|null} Days since epoch for a valid YYYY-MM-DD string, otherwise null. */
+function isoToDayNumber(value) {
+    if (typeof value !== 'string') return null;
+    const match = ISO_DATE_PATTERN.exec(value.trim());
+    if (!match) return null;
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const ms = Date.UTC(year, month - 1, day);
+    const check = new Date(ms);
+    if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) return null;
+    return ms / DAY_MS;
+}
+
+function localTodayDayNumber() {
+    const now = new Date();
+    return Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / DAY_MS;
+}
+
+function resolveReferenceDay(referenceDate) {
+    if (referenceDate === undefined || referenceDate === null) return localTodayDayNumber();
+    if (referenceDate instanceof Date) {
+        if (Number.isNaN(referenceDate.getTime())) throw new RangeError('referenceDate must be a valid Date');
+        return Date.UTC(referenceDate.getFullYear(), referenceDate.getMonth(), referenceDate.getDate()) / DAY_MS;
+    }
+    const day = isoToDayNumber(referenceDate);
+    if (day === null) throw new RangeError('referenceDate must be a YYYY-MM-DD string or a Date');
+    return day;
+}
+
+function parseAcademicYear(value) {
+    const match = typeof value === 'string' ? ACADEMIC_YEAR_PATTERN.exec(value.trim()) : null;
+    const start = match ? Number(match[1]) : NaN;
+    const end = match ? Number(match[2]) : NaN;
+    if (!match || end !== start + 1) throw new RangeError('academicYear must look like YYYY-YYYY with consecutive years');
+    return {
+        label: `${start}-${end}`,
+        start,
+        end,
+        windowStartDay: Date.UTC(start, 8, 1) / DAY_MS,
+        windowEndDay: Date.UTC(end, 7, 31) / DAY_MS
+    };
+}
+
+/** Builds the per-call environment once so every document in a batch shares the same reference date. */
+function resolveEnvironment(applicationContext) {
+    const ctx = applicationContext ?? {};
+    if (typeof ctx !== 'object') throw new TypeError('applicationContext must be an object');
+    return {
+        ctx,
+        refDay: resolveReferenceDay(ctx.referenceDate),
+        year: parseAcademicYear(ctx.academicYear || CURRENT_ACADEMIC_YEAR)
+    };
+}
+
+function assertObject(value, name) {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+        throw new TypeError(`${name} must be an object`);
+    }
+}
+
+function nameTokens(value) {
+    return foldTurkish(value).replace(/[^\p{L}\p{N}\s]/gu, ' ').split(' ').filter(Boolean);
+}
+
+/** Names match when one token set contains the other (tolerates a dropped middle name or reordering). */
+function namesMatch(extracted, expected) {
+    const a = nameTokens(extracted);
+    const b = nameTokens(expected);
+    if (a.length === 0 || b.length === 0) return true;
+    const [small, large] = a.length <= b.length ? [a, b] : [b, a];
+    return small.every((token) => large.includes(token));
+}
+
+function passportKey(value) {
+    return foldTurkish(value).replace(/[^\p{L}\p{N}]/gu, '');
+}
+
+function isPassportVisaPages(doc) {
+    return doc.code === 'passport' && doc.detectedKind === 'visa' && typeof doc.pageCount === 'number' && doc.pageCount >= 2;
+}
+
+function checkCommonRules(doc, env, flags) {
+    if (typeof doc.blankPageCount === 'number' && doc.blankPageCount > 0) {
+        flags.push(makeFlag('blank_page', RISK_LEVELS.HIGH_RISK, MESSAGES.blankPage));
+    }
+    if (doc.isBlurry === true || doc.lowResolution === true) {
+        flags.push(makeFlag('low_quality_image', RISK_LEVELS.WARNING, MESSAGES.lowQuality));
+    }
+    const hasAiMetadata = doc.hasAiMetadata === true
+        || (typeof doc.metadataText === 'string' && AI_METADATA_PATTERN.test(doc.metadataText));
+    if (hasAiMetadata) {
+        flags.push(makeFlag('ai_c2pa_metadata', RISK_LEVELS.HIGH_RISK, MESSAGES.aiMetadata));
+    }
+    if (isNonEmptyString(doc.detectedKind) && isNonEmptyString(doc.code)
+        && doc.detectedKind !== doc.code && !isPassportVisaPages(doc)) {
+        flags.push(makeFlag('wrong_document_slot', RISK_LEVELS.HIGH_RISK, MESSAGES.wrongSlot));
+    }
+    const nameMismatch = isNonEmptyString(doc.extractedName) && isNonEmptyString(env.ctx.fullName)
+        && !namesMatch(doc.extractedName, env.ctx.fullName);
+    const passportMismatch = isNonEmptyString(doc.extractedPassport) && isNonEmptyString(env.ctx.passportNumber)
+        && passportKey(doc.extractedPassport) !== '' && passportKey(env.ctx.passportNumber) !== ''
+        && passportKey(doc.extractedPassport) !== passportKey(env.ctx.passportNumber);
+    if (nameMismatch || passportMismatch) {
+        flags.push(makeFlag('identity_mismatch', RISK_LEVELS.HIGH_RISK, MESSAGES.identityMismatch));
+    }
+}
+
+function checkResidenceApplicationForm(doc, env, flags) {
+    const text = typeof doc.extractedText === 'string' ? doc.extractedText : null;
+    const hasApplicationNumber = text !== null && APPLICATION_NUMBER_PATTERN.test(text);
+    if (text !== null && !hasApplicationNumber) {
+        flags.push(makeFlag('registration_number_missing', RISK_LEVELS.HIGH_RISK, MESSAGES.registrationMissing));
+    }
+
+    const formDay = isoToDayNumber(doc.formDate);
+    if (formDay !== null) {
+        const elapsed = env.refDay - formDay;
+        if (elapsed > 30) {
+            flags.push(makeFlag('form_deadline', RISK_LEVELS.HIGH_RISK, MESSAGES.formDeadlineExceeded));
+        } else if (elapsed >= 25) {
+            flags.push(makeFlag('form_deadline', RISK_LEVELS.WARNING, MESSAGES.formDeadlineNear));
+        }
+    }
+
+    if (typeof doc.pageCount === 'number') {
+        if (doc.pageCount === 1) {
+            const hasDate = formDay !== null || (text !== null && DOCUMENT_DATE_TEXT_PATTERN.test(text));
+            if (hasApplicationNumber && hasDate) {
+                flags.push(makeFlag('form_page_count', RISK_LEVELS.WARNING, MESSAGES.formSinglePageAccepted));
+            } else {
+                flags.push(makeFlag('form_page_count', RISK_LEVELS.HIGH_RISK, MESSAGES.formSinglePageIncomplete));
+            }
+        } else if (doc.pageCount > 1 && doc.pageCount < 4) {
+            flags.push(makeFlag('form_page_count', RISK_LEVELS.WARNING, MESSAGES.formShortPageCount));
+        }
+    }
+
+    if (isNonEmptyString(doc.extractedApplicationType) && isNonEmptyString(env.ctx.applicationType)
+        && foldTurkish(doc.extractedApplicationType) !== foldTurkish(env.ctx.applicationType)) {
+        flags.push(makeFlag('application_type_mismatch', RISK_LEVELS.HIGH_RISK, MESSAGES.applicationTypeMismatch));
+    }
+}
+
+function checkPassport(doc, env, flags) {
+    // Multi-page passports (passport + visa pages) are normal: no page-count rule applies.
+    if (doc.hasIdentityPage === false) {
+        flags.push(makeFlag('passport_identity_page', RISK_LEVELS.HIGH_RISK, MESSAGES.passportIdentityMissing));
+    }
+    const expiryDay = isoToDayNumber(doc.passportExpiryDate);
+    if (expiryDay !== null) {
+        const remaining = expiryDay - env.refDay;
+        if (remaining < 0) {
+            flags.push(makeFlag('passport_validity', RISK_LEVELS.HIGH_RISK, MESSAGES.passportExpired));
+        } else if (remaining < 60) {
+            flags.push(makeFlag('passport_validity', RISK_LEVELS.WARNING, MESSAGES.passportExpiringSoon));
+        }
+    }
+}
+
+function checkStudentCertificate(doc, env, flags) {
+    const text = typeof doc.extractedText === 'string' ? doc.extractedText : null;
+    if (text !== null) {
+        const folded = foldTurkish(text);
+        if (!folded.includes('topkapi')) {
+            flags.push(makeFlag('student_university', RISK_LEVELS.HIGH_RISK, MESSAGES.studentUniversityMissing));
+        }
+        if (INACTIVE_STUDENT_TERMS.some((term) => folded.includes(term))) {
+            flags.push(makeFlag('student_status', RISK_LEVELS.HIGH_RISK, MESSAGES.studentInactive));
+        }
+    }
+
+    // No 30-day restriction: any certificate inside the current academic year is accepted.
+    const yearRanges = text === null ? [] : [...text.matchAll(ACADEMIC_YEAR_IN_TEXT_PATTERN)]
+        .map((match) => ({ start: Number(match[1]), end: Number(match[2]) }));
+    if (yearRanges.some((range) => range.start === env.year.start && range.end === env.year.end)) return;
+
+    const documentDay = isoToDayNumber(doc.documentDate);
+    if (documentDay !== null && documentDay >= env.year.windowStartDay && documentDay <= env.year.windowEndDay) return;
+
+    const datedBefore = documentDay !== null && documentDay < env.year.windowStartDay;
+    const mentionsEarlierYear = yearRanges.some((range) => range.end <= env.year.start);
+    if (datedBefore || mentionsEarlierYear) {
+        flags.push(makeFlag('student_term', RISK_LEVELS.HIGH_RISK, MESSAGES.studentWrongTerm(env.year.label)));
+    }
+}
+
+function checkHealthInsurance(doc, env, flags) {
+    if (typeof doc.pageCount === 'number' && doc.pageCount < 4) {
+        flags.push(makeFlag('health_insurance_pages', RISK_LEVELS.HIGH_RISK, MESSAGES.insurancePagesShort));
+    }
+    if (typeof doc.extractedText === 'string') {
+        const text = doc.extractedText;
+        const folded = foldTurkish(text);
+        const hasWording = CIRCULAR_WORDING_TERMS.some((term) => folded.includes(term))
+            || HEALTH_CIRCULAR_DATE_PATTERN.test(text);
+        if (!hasWording) {
+            flags.push(makeFlag('health_insurance_wording', RISK_LEVELS.WARNING, MESSAGES.insuranceWordingMissing));
+        }
+    }
+    const endDay = isoToDayNumber(doc.policyEndDate);
+    if (endDay !== null && endDay < env.refDay) {
+        flags.push(makeFlag('health_insurance_validity', RISK_LEVELS.HIGH_RISK, MESSAGES.insuranceExpired));
+    }
+}
+
+const TYPE_RULES = new Map([
+    ['residence_application_form', checkResidenceApplicationForm],
+    ['passport', checkPassport],
+    ['student_certificate', checkStudentCertificate],
+    ['health_insurance', checkHealthInsurance]
+]);
+
+function evaluateWithEnvironment(docInput, env) {
+    assertObject(docInput, 'docInput');
+    const flags = [];
+    checkCommonRules(docInput, env, flags);
+    const typeRule = TYPE_RULES.get(docInput.code);
+    if (typeRule) typeRule(docInput, env, flags);
+    return { level: computeLevel(flags), flags };
+}
+
+function normalizedSha(doc) {
+    return isNonEmptyString(doc.sha256) ? doc.sha256.trim().toLowerCase() : '';
+}
+
+/** Groups documents by SHA-256 and keeps only hashes shared by two or more distinct document codes. */
+function findDuplicateGroups(documents) {
+    const codesBySha = new Map();
+    for (const doc of documents) {
+        if (doc === null || typeof doc !== 'object') continue;
+        const sha = normalizedSha(doc);
+        if (!sha || !isNonEmptyString(doc.code)) continue;
+        if (!codesBySha.has(sha)) codesBySha.set(sha, new Set());
+        codesBySha.get(sha).add(doc.code);
+    }
+    return [...codesBySha]
+        .filter(([, codes]) => codes.size >= 2)
+        .map(([sha256, codes]) => ({ sha256, codes: [...codes].sort() }));
+}
+
+/**
+ * Evaluates one document against the common and document-specific rules.
+ * @param {object} docInput Document facts (code, pageCount, extracted fields, ...).
+ * @param {object} [applicationContext] Application facts (fullName, passportNumber, applicationType, academicYear, referenceDate).
+ * @returns {{ level: string, flags: Array<{ code: string, level: string, message: string }> }}
+ */
+export function evaluateDocumentPreReview(docInput, applicationContext = {}) {
+    return evaluateWithEnvironment(docInput, resolveEnvironment(applicationContext));
+}
+
+/**
+ * Evaluates every document of an application, including cross-document duplicate SHA-256 detection.
+ * byCode merges documents that share a code (level = worst, flags concatenated); documents without a
+ * string code are reported under the 'unknown' key.
+ * @param {object[]} documents Document facts.
+ * @param {object} [applicationContext] Application facts.
+ * @returns {{ overallLevel: string, byCode: Object<string, { level: string, flags: object[] }>, duplicateGroups: Array<{ sha256: string, codes: string[] }> }}
+ */
+export function evaluateApplicationPreReview(documents, applicationContext = {}) {
+    if (!Array.isArray(documents)) throw new TypeError('documents must be an array');
+    const env = resolveEnvironment(applicationContext);
+    const duplicateGroups = findDuplicateGroups(documents);
+    const groupBySha = new Map(duplicateGroups.map((group) => [group.sha256, group]));
+
+    const byCode = {};
+    let overallLevel = RISK_LEVELS.CLEAN;
+    for (const doc of documents) {
+        const flags = [...evaluateWithEnvironment(doc, env).flags];
+        const group = groupBySha.get(normalizedSha(doc));
+        if (group && group.codes.includes(doc.code)) {
+            flags.push(makeFlag('duplicate_file_across_slots', RISK_LEVELS.HIGH_RISK, MESSAGES.duplicateFile));
+        }
+        const level = computeLevel(flags);
+        const key = isNonEmptyString(doc.code) ? doc.code : 'unknown';
+        const existing = byCode[key];
+        byCode[key] = existing
+            ? { level: maxLevel(existing.level, level), flags: [...existing.flags, ...flags] }
+            : { level, flags };
+        overallLevel = maxLevel(overallLevel, level);
+    }
+
+    return { overallLevel, byCode, duplicateGroups };
+}
