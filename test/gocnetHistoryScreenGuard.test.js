@@ -374,7 +374,8 @@ for (const reasonCode of ['not_on_gocnet_screen', 'history_section_missing']) {
         try {
             const statusText = await portal.runGocnetTransfer();
             assert.equal(statusText, 'Kayıt açılmadı. YÖKSİS sekmesini GöçNet iletim ekranına getirip tekrar deneyin.');
-            assert.deepEqual(portal.events.map((event) => event.state), ['querying', 'failed']);
+            // Fast query writes no GöçNet attempt or event, so the portal records nothing for a screen failure.
+            assert.deepEqual(portal.events, []);
         } finally {
             portal.close();
         }
@@ -400,28 +401,25 @@ test('portal keeps existing history message for unknown or legacy extension reas
     }
 });
 
-test('portal auto-save failure reports the saved-state message with its reason and never falls back to legacy SAVE or UPLOAD', async () => {
-    const legacyActions = [];
-    const saveFailurePortal = await createPortalHarness((payload) => {
+test('portal fast query stops after the YÖKSİS form check: no auto-save, no legacy SAVE or UPLOAD, and no GöçNet attempt or event', async () => {
+    const actions = [];
+    const fastQueryPortal = await createPortalHarness((payload) => {
+        actions.push(payload.action);
         if (payload.action === 'CHECK_GOCNET_TRANSFER' && payload.phase === 'history') {
             return { state: 'no_match', yoksisTabId: 42 };
         }
         if (payload.action === 'CHECK_GOCNET_TRANSFER' && payload.phase === 'form') {
             return { state: 'student_data_filled', yoksisTabId: 42 };
         }
-        if (payload.action === 'YOKSIS_GOCNET_AUTO_SAVE_UPLOAD') {
-            return { state: 'unknown', reason: 'unavailable' };
-        }
-        // Any legacy call gets a distinct reason, so the status assertion below fails if one happens.
-        legacyActions.push(payload.action);
-        return { state: 'unknown', reason: `legacy_${payload.action}` };
+        // Any save or upload call gets a distinct reason, so the status assertion below fails if one happens.
+        return { state: 'unknown', reason: `unexpected_${payload.action}` };
     });
     try {
-        const saveStatus = await saveFailurePortal.runGocnetTransfer();
-        assert.equal(saveStatus, 'GöçNet kayıt sonucu belirsiz kaldı. YÖKSİS’te kontrol edin; otomatik tekrar yapılmadı. Neden: unavailable');
-        assert.deepEqual(legacyActions, []);
-        assert.deepEqual(saveFailurePortal.events.map((event) => event.state), ['querying', 'saving', 'outcome_unknown']);
+        const status = await fastQueryPortal.runGocnetTransfer();
+        assert.equal(status, 'YÖKSİS formu dolduruldu; kontrol edip işlemi tamamlayabilirsiniz.');
+        assert.deepEqual(actions, ['CHECK_GOCNET_TRANSFER', 'CHECK_GOCNET_TRANSFER']);
+        assert.deepEqual(fastQueryPortal.events, []);
     } finally {
-        saveFailurePortal.close();
+        fastQueryPortal.close();
     }
 });
