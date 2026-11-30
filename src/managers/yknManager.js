@@ -33,14 +33,13 @@ import { scorePassportPageText } from '../utils/passportPageScore.js';
 import { evaluatePassportPage } from '../services/passportDocumentGuard.js';
 import { detectFaceCrop } from '../services/passportFaceCrop.js';
 import { createYknAutoFlow } from './yknAutoFlow.js';
-import { PDFJS_VERSION } from '../config/pdfjs-version.js';
+import { buildPdfJsDocumentOptions } from '../shared/pdfjs-options.js';
 import {
     hasYknStudentContextChanged,
     isCurrentYknWorkflowResponse,
     isCurrentYknTransferResponse
 } from '../utils/ykn-student-transition.js';
 
-const PDFJS_SUPPORT_URL = `/pdfjs-support/${PDFJS_VERSION}`;
 const PASSPORT_MAX_PAGES = 5;
 const PASSPORT_MAX_OCR_PAGES = 2;
 const PASSPORT_ORIENTATION_ANGLES = [0, 90, 180, 270];
@@ -210,13 +209,10 @@ function fallbackCopyText(text) {
 async function extractPdfText(documentBytes) {
     if (!window.pdfjsLib) throw new Error('PDF okuyucu hazır değil.');
     ensurePdfWorkerReady();
-    const pdf = await window.pdfjsLib.getDocument({
+    const pdf = await window.pdfjsLib.getDocument(buildPdfJsDocumentOptions({
         data: documentBytes,
-        cMapUrl: `${PDFJS_SUPPORT_URL}/cmaps/`,
-        standardFontDataUrl: `${PDFJS_SUPPORT_URL}/standard_fonts/`,
-        cMapPacked: true,
         isEvalSupported: false
-    }).promise;
+    })).promise;
     const pageTexts = [];
     for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
         const page = await pdf.getPage(pageNumber);
@@ -236,13 +232,10 @@ function decodeBase64ToBytes(base64) {
 async function extractPdfTextWithOcr(documentBytes, maxPages = Infinity) {
     if (!window.pdfjsLib) throw new Error('PDF okuyucu hazır değil.');
     ensurePdfWorkerReady();
-    const pdf = await window.pdfjsLib.getDocument({
+    const pdf = await window.pdfjsLib.getDocument(buildPdfJsDocumentOptions({
         data: documentBytes,
-        cMapUrl: `${PDFJS_SUPPORT_URL}/cmaps/`,
-        standardFontDataUrl: `${PDFJS_SUPPORT_URL}/standard_fonts/`,
-        cMapPacked: true,
         isEvalSupported: false
-    }).promise;
+    })).promise;
     const { runOCR } = await import('../services/ocrService.js');
     const pageTexts = [];
 
@@ -1827,13 +1820,10 @@ export function initYknManager() {
         const pdfOffset = isPdfData(bytes);
         const validPdfBytes = pdfOffset > 0 ? bytes.subarray(pdfOffset) : bytes;
         ensurePdfWorkerReady();
-        const pdf = await window.pdfjsLib.getDocument({
+        const pdf = await window.pdfjsLib.getDocument(buildPdfJsDocumentOptions({
             data: validPdfBytes,
-            cMapUrl: `${PDFJS_SUPPORT_URL}/cmaps/`,
-            standardFontDataUrl: `${PDFJS_SUPPORT_URL}/standard_fonts/`,
-            cMapPacked: true,
             isEvalSupported: false
-        }).promise;
+        })).promise;
         const totalPages = Math.min(pdf.numPages, PASSPORT_MAX_PAGES);
         const pages = [];
         for (let pageNumber = 1; pageNumber <= totalPages; pageNumber += 1) {
@@ -1959,13 +1949,10 @@ export function initYknManager() {
                     if (pdfOffset >= 0) {
                         const validPdfBytes = pdfOffset > 0 ? documentBytes.subarray(pdfOffset) : documentBytes;
                         ensurePdfWorkerReady();
-                        const pdf = await window.pdfjsLib.getDocument({
+                        const pdf = await window.pdfjsLib.getDocument(buildPdfJsDocumentOptions({
                             data: validPdfBytes,
-                            cMapUrl: `${PDFJS_SUPPORT_URL}/cmaps/`,
-                            standardFontDataUrl: `${PDFJS_SUPPORT_URL}/standard_fonts/`,
-                            cMapPacked: true,
                             isEvalSupported: false
-                        }).promise;
+                        })).promise;
 
                         // Önce tüm sayfaların metin katmanını oku; pahalı render işlemini
                         // sayfa puanlamasından sonra yap.

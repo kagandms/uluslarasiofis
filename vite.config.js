@@ -9,7 +9,7 @@ import { MEDIAPIPE_SUPPORT_URL } from './src/config/mediapipe-version.js';
 const projectRoot = fileURLToPath(new URL('.', import.meta.url));
 const pdfjsDistributionRoot = resolve(projectRoot, 'node_modules/pdfjs-dist');
 const pdfjsSupportUrl = `/pdfjs-support/${PDFJS_VERSION}`;
-const pdfjsSupportDirectories = ['cmaps', 'standard_fonts'];
+const pdfjsSupportDirectories = ['cmaps', 'standard_fonts', 'wasm'];
 const mediapipeWasmRoot = resolve(projectRoot, 'node_modules/@mediapipe/tasks-vision/wasm');
 const mediapipeModelsRoot = resolve(projectRoot, 'vendor/mediapipe');
 const mediapipeSupportAssets = [
@@ -52,9 +52,15 @@ function servePdfjsSupportAsset(request, response, next) {
         return;
     }
 
-    response.setHeader('Content-Type', 'application/octet-stream');
+    response.setHeader('Content-Type', pdfjsSupportContentType(fileName));
     response.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     response.end(readFileSync(assetPath));
+}
+
+function pdfjsSupportContentType(fileName) {
+    if (fileName.endsWith('.wasm')) return 'application/wasm';
+    if (fileName.endsWith('.js')) return 'text/javascript; charset=utf-8';
+    return 'application/octet-stream';
 }
 
 function pdfjsSupportAssetsPlugin() {

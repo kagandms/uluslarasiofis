@@ -2,6 +2,7 @@ import { loadPdfJs } from './pdfjs-loader.js';
 import { optimizeDocumentImage } from './optimize-document-image.js';
 import { PDFDocument, PageSizes } from 'pdf-lib';
 import { DOCUMENT_IMAGE_LONG_EDGE } from '../config/mobile-transfer-policy.js';
+import { buildPdfJsDocumentOptions } from '../shared/pdfjs-options.js';
 
 const A4_PORTRAIT = PageSizes.A4;
 const A4_LANDSCAPE = [PageSizes.A4[1], PageSizes.A4[0]];
@@ -67,13 +68,13 @@ async function appendJpegToPdf(pdfDoc, jpegBytes) {
 
 async function rasterizePdfPages(bytes, fileName, profile, onProgress) {
     const pdfjs = await loadPdfJs();
-    const loadingTask = pdfjs.getDocument({ data: bytes });
+    const loadingTask = pdfjs.getDocument(buildPdfJsDocumentOptions({ data: bytes }));
     const pages = [];
     try {
         const sourcePdf = await loadingTask.promise;
         for (let pageNumber = 1; pageNumber <= sourcePdf.numPages; pageNumber += 1) {
             onProgress?.({ message: `${fileName}: sayfa ${pageNumber}/${sourcePdf.numPages} sıkıştırılıyor…` });
-            pages.push(await rasterizePage(sourcePdf, pageNumber, profile));
+            pages.push(await rasterizePage(sourcePdf, pageNumber, profile, fileName));
         }
         return pages;
     } catch (error) {
@@ -84,7 +85,48 @@ async function rasterizePdfPages(bytes, fileName, profile, onProgress) {
     }
 }
 
-async function rasterizePage(sourcePdf, pageNumber, profile) {
+const BLANK_CHANNEL_MIN_VALUE = 250;
+const BLANK_MIN_WHITE_RATIO = 0.999;
+
+/**
+ * Reports whether a rendered canvas is (almost) entirely white. Pixels are read from the canvas itself,
+ * so tainted, zero-sized or otherwise unreadable canvases return false: uncertainty never flags a page.
+ * @param {HTMLCanvasElement|{ width: number, height: number, getContext?: Function }} canvas
+ * @returns {boolean}
+ */
+export function isCanvasMostlyBlank(canvas) {
+    try {
+        const width = canvas?.width ?? 0;
+        const height = canvas?.height ?? 0;
+        if (!(width > 0 && height > 0)) return false;
+        const context = canvas.getContext?.('2d');
+        if (typeof context?.getImageData !== 'function') return false;
+        const { data } = context.getImageData(0, 0, width, height);
+        const pixelCount = width * height;
+        let whitePixels = 0;
+        for (let index = 0; index < pixelCount; index += 1) {
+            const offset = index * 4;
+            if (data[offset] >= BLANK_CHANNEL_MIN_VALUE
+                && data[offset + 1] >= BLANK_CHANNEL_MIN_VALUE
+                && data[offset + 2] >= BLANK_CHANNEL_MIN_VALUE) whitePixels += 1;
+        }
+        return whitePixels / pixelCount >= BLANK_MIN_WHITE_RATIO;
+    } catch {
+        return false;
+    }
+}
+
+/** A page with no painting operators is legitimately blank; anything else that renders white is suspicious. */
+async function pageHasPaintingOperators(page) {
+    try {
+        const operatorList = await page.getOperatorList();
+        return operatorList.fnArray.length > 0;
+    } catch {
+        return true;
+    }
+}
+
+async function rasterizePage(sourcePdf, pageNumber, profile, fileName = 'Belge') {
     const page = await sourcePdf.getPage(pageNumber);
     const viewport = page.getViewport({ scale: profile.dpi / 72 });
     const canvas = document.createElement('canvas');
@@ -92,6 +134,11 @@ async function rasterizePage(sourcePdf, pageNumber, profile) {
     canvas.height = Math.ceil(viewport.height);
     try {
         await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+        // A page that paints content but renders white usually means a decoder (JBIG2/JPEG 2000/CID font) failed.
+        // Stop the merge instead of silently producing a blank page.
+        if (isCanvasMostlyBlank(canvas) && await pageHasPaintingOperators(page)) {
+            throw new Error(`${fileName} sayfa ${pageNumber} görüntülenemedi (boş beyaz çıktı); hiçbir belge atlanarak PDF oluşturulmadı.`);
+        }
         const blob = await canvasToJpeg(canvas, profile.quality);
         const size = page.getViewport({ scale: 1 });
         return { jpeg: new Uint8Array(await blob.arrayBuffer()), width: size.width, height: size.height };
