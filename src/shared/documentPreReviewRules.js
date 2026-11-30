@@ -49,7 +49,21 @@ const MESSAGES = Object.freeze({
     studentWrongTerm: (year) => `Öğrenci belgesi mevcut eğitim dönemine (${year}) ait değil.`,
     insurancePagesShort: 'Sağlık sigortası poliçesi en az 4–5 sayfa olmalıdır (eksik sayfa).',
     insuranceWordingMissing: 'Poliçede ikamet izni genelge ibaresi doğrulanamadı.',
-    insuranceExpired: 'Sağlık sigortası süresi dolmuş.'
+    insuranceExpired: 'Sağlık sigortası süresi dolmuş.',
+    photoFaceNotDetected: 'Fotoğrafta yüz net algılanamadı; gözle kontrol edin.',
+    photoMultipleFaces: 'Fotoğrafta birden fazla yüz algılandı.',
+    feeUnpaidAssessment: 'Ödenmemiş tahakkuk fişi görünüyor; ödeme alındısı gerekli.',
+    feeReceiptUnverified: 'Harç ödeme alındısı ibaresi doğrulanamadı.',
+    feeReceiptOld: 'Harç makbuzu tarihi eski görünüyor.',
+    uetsUnverified: 'Belgede UETS / PTT elektronik tebligat bilgisi doğrulanamadı.',
+    rentalNotaryUnverified: 'Kira sözleşmesinde noter onayı doğrulanamadı.',
+    rentalExpired: 'Kira sözleşmesi süresi dolmuş.',
+    eDevletStale: 'e-Devlet belgesi 1 aydan eski görünüyor (son 1 ay içinde alınmalı).',
+    undertakingNotaryUnverified: 'Taahhütnamede noter onayı doğrulanamadı.',
+    undertakingSpouseMissing: 'Taahhüt veren evli; eşinin adı ve imzası eksik görünüyor.',
+    utilityBillOld: 'Fatura 3 aydan eski görünüyor.',
+    hotelStayExpired: 'Otel konaklama süresi geçmiş.',
+    minorConsentUnverified: '18 yaş altı muvafakatname / doğum belgesi içeriği doğrulanamadı.'
 });
 
 /** Folds Turkish text for case-insensitive, diacritic-tolerant comparison. */
@@ -69,6 +83,15 @@ function foldTurkish(value) {
 
 const INACTIVE_STUDENT_TERMS = Object.freeze(['pasif', 'kayıt dondur', 'mezun', 'ilişiği kesil'].map(foldTurkish));
 const CIRCULAR_WORDING_TERMS = Object.freeze(['ikamet', 'genelge', '9 sayılı'].map(foldTurkish));
+const RECEIPT_PAID_TERMS = Object.freeze(['odeme alindisi', 'payment receipt', 'toplam odenen', 'tahsilat', 'odendi'].map(foldTurkish));
+// Whole-word match: 'unpaid' (Ödenmemiş) must not count as a paid marker.
+const RECEIPT_PAID_WORD_PATTERN = /\bpaid\b/;
+const RECEIPT_CONFIRMATION_TERMS = Object.freeze([
+    'odeme alindisi', 'payment receipt', 'toplam odenen', 'tahsilat', 'odendi',
+    '9207', 'harclar vergi dairesi', 'gib.gov.tr', 'dekont', 'makbuz'
+].map(foldTurkish));
+const UETS_TERMS = Object.freeze(['uets', 'ptt', 'elektronik tebligat', 'ulusal elektronik'].map(foldTurkish));
+const MINOR_CONSENT_TERMS = Object.freeze(['muvafakat', 'dogum', 'birth', 'apostil', 'noter', 'veli', 'anne', 'baba'].map(foldTurkish));
 
 function isNonEmptyString(value) {
     return typeof value === 'string' && value.trim() !== '';
@@ -320,11 +343,118 @@ function checkHealthInsurance(doc, env, flags) {
     }
 }
 
+/** Whole days between a valid YYYY-MM-DD date and the reference date (positive = in the past), or null. */
+function daysElapsedSince(value, env) {
+    const day = isoToDayNumber(value);
+    return day === null ? null : env.refDay - day;
+}
+
+function hasNotaryWording(doc) {
+    return foldTurkish(doc.extractedText).includes('noter');
+}
+
+function checkPhotographs(doc, env, flags) {
+    // Normal single-face biometric (faceCount 1 or omitted) is clean; only clearly abnormal counts are flagged.
+    if (doc.faceCount === 0) {
+        flags.push(makeFlag('photo_face_not_detected', RISK_LEVELS.WARNING, MESSAGES.photoFaceNotDetected));
+    }
+    if (typeof doc.faceCount === 'number' && doc.faceCount > 1) {
+        flags.push(makeFlag('photo_multiple_faces', RISK_LEVELS.WARNING, MESSAGES.photoMultipleFaces));
+    }
+}
+
+function checkResidencePermitFee(doc, env, flags) {
+    if (typeof doc.extractedText === 'string') {
+        const folded = foldTurkish(doc.extractedText);
+        const hasPaidMarker = RECEIPT_PAID_TERMS.some((term) => folded.includes(term)) || RECEIPT_PAID_WORD_PATTERN.test(folded);
+        if (folded.includes('tahakkuk') && !hasPaidMarker) {
+            flags.push(makeFlag('fee_unpaid_assessment', RISK_LEVELS.HIGH_RISK, MESSAGES.feeUnpaidAssessment));
+        }
+        if (!RECEIPT_CONFIRMATION_TERMS.some((term) => folded.includes(term))) {
+            flags.push(makeFlag('fee_receipt_unverified', RISK_LEVELS.WARNING, MESSAGES.feeReceiptUnverified));
+        }
+    }
+    const age = daysElapsedSince(doc.receiptDate, env);
+    if (age !== null && age > 180) {
+        flags.push(makeFlag('fee_receipt_old', RISK_LEVELS.WARNING, MESSAGES.feeReceiptOld));
+    }
+}
+
+function checkUets(doc, env, flags) {
+    if (typeof doc.extractedText === 'string') {
+        const folded = foldTurkish(doc.extractedText);
+        if (!UETS_TERMS.some((term) => folded.includes(term))) {
+            flags.push(makeFlag('uets_unverified', RISK_LEVELS.WARNING, MESSAGES.uetsUnverified));
+        }
+    }
+}
+
+function checkAddressRentalContract(doc, env, flags) {
+    if (typeof doc.extractedText === 'string' && !hasNotaryWording(doc)) {
+        flags.push(makeFlag('rental_notary_unverified', RISK_LEVELS.WARNING, MESSAGES.rentalNotaryUnverified));
+    }
+    const endDay = isoToDayNumber(doc.contractEndDate);
+    if (endDay !== null && endDay < env.refDay) {
+        flags.push(makeFlag('rental_expired', RISK_LEVELS.HIGH_RISK, MESSAGES.rentalExpired));
+    }
+}
+
+/** Shared by address_residence_certificate, host_residence_certificate and host_population_record (e-Devlet, 30-day freshness). */
+function checkEDevletFreshness(doc, env, flags) {
+    const age = daysElapsedSince(doc.documentDate, env);
+    if (age !== null && age > 30) {
+        flags.push(makeFlag('e_devlet_stale', RISK_LEVELS.HIGH_RISK, MESSAGES.eDevletStale));
+    }
+}
+
+function checkAddressUndertaking(doc, env, flags) {
+    if (typeof doc.extractedText === 'string' && !hasNotaryWording(doc)) {
+        flags.push(makeFlag('undertaking_notary_unverified', RISK_LEVELS.WARNING, MESSAGES.undertakingNotaryUnverified));
+    }
+    if (env.ctx.hostIsMarried === 'yes' && doc.hasSpouseSignature === false) {
+        flags.push(makeFlag('undertaking_spouse_missing', RISK_LEVELS.HIGH_RISK, MESSAGES.undertakingSpouseMissing));
+    }
+}
+
+function checkHomeUtilityBill(doc, env, flags) {
+    const age = daysElapsedSince(doc.documentDate, env);
+    if (age !== null && age > 90) {
+        flags.push(makeFlag('utility_bill_old', RISK_LEVELS.WARNING, MESSAGES.utilityBillOld));
+    }
+}
+
+function checkAddressHotel(doc, env, flags) {
+    const endDay = isoToDayNumber(doc.hotelStayEndDate);
+    if (endDay !== null && endDay < env.refDay) {
+        flags.push(makeFlag('hotel_stay_expired', RISK_LEVELS.HIGH_RISK, MESSAGES.hotelStayExpired));
+    }
+}
+
+function checkMinorConsent(doc, env, flags) {
+    if (typeof doc.extractedText === 'string') {
+        const folded = foldTurkish(doc.extractedText);
+        if (!MINOR_CONSENT_TERMS.some((term) => folded.includes(term))) {
+            flags.push(makeFlag('minor_consent_unverified', RISK_LEVELS.WARNING, MESSAGES.minorConsentUnverified));
+        }
+    }
+}
+
 const TYPE_RULES = new Map([
     ['residence_application_form', checkResidenceApplicationForm],
     ['passport', checkPassport],
     ['student_certificate', checkStudentCertificate],
-    ['health_insurance', checkHealthInsurance]
+    ['health_insurance', checkHealthInsurance],
+    ['photographs', checkPhotographs],
+    ['residence_permit_fee', checkResidencePermitFee],
+    ['uets', checkUets],
+    ['address_rental_contract', checkAddressRentalContract],
+    ['address_residence_certificate', checkEDevletFreshness],
+    ['host_residence_certificate', checkEDevletFreshness],
+    ['host_population_record', checkEDevletFreshness],
+    ['address_undertaking', checkAddressUndertaking],
+    ['home_utility_bill', checkHomeUtilityBill],
+    ['address_hotel', checkAddressHotel],
+    ['minor_consent', checkMinorConsent]
 ]);
 
 function evaluateWithEnvironment(docInput, env) {
