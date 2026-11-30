@@ -2645,6 +2645,44 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
             return true;
         }
 
+        if (request.action === 'YOKSIS_GOCNET_AUTO_SAVE_UPLOAD') {
+            void (async () => {
+                let target = null;
+                try {
+                    if (!Number.isInteger(sender.tab?.id)) throw new Error('Portal tab is not verified.');
+                    const bound = await resolveGocnetYoksisTab();
+                    if (bound.id !== request.targetTabId) throw new Error('GöçNet hedef sekmesi değişti.');
+                    target = await getVerifiedYoksisTarget(request.targetTabId);
+                    const result = await runYoksisOperation(target.yoksisTabId, 'gocnet-auto-save-upload', request.attemptId, async () => {
+                        if (typeof request.phoneNational === 'string' && request.phoneNational) {
+                            const phoneReason = getGocnetPhoneValidationReason(request.phoneNational);
+                            if (phoneReason) return { state: 'unknown', reason: phoneReason };
+                            const phone = await runYoksisZkCommand(target.yoksisTabId, {
+                                action: 'setGocnetPhone', phoneNational: request.phoneNational, requestId: request.requestId
+                            });
+                            if (phone?.verified !== true) return { state: 'unknown', reason: 'phone_write_failed' };
+                        }
+                        return sendYoksisGocnetAction(target.yoksisTabId, 'AUTO_SAVE_UPLOAD', { ...request, portalTabId: sender.tab.id });
+                    });
+                    const state = typeof result?.state === 'string' && result.state ? result.state : 'unknown';
+                    const reason = typeof result?.reason === 'string' && result.reason ? result.reason.slice(0, 160) : null;
+                    const recordId = typeof result?.recordId === 'string' && /^\d{1,12}$/.test(result.recordId) ? result.recordId : null;
+                    sendResponse({
+                        success: state === 'dispatched' || state === 'uploaded',
+                        requestId: request.requestId,
+                        state,
+                        ...(reason ? { reason } : {}),
+                        ...(recordId ? { recordId } : {}),
+                        yoksisTabId: target.yoksisTabId
+                    });
+                } catch {
+                    sendResponse({ success: false, requestId: request.requestId, state: 'unknown',
+                        ...(target ? { yoksisTabId: target.yoksisTabId } : {}) });
+                }
+            })();
+            return true;
+        }
+
         if (['CHECK_YOKSIS_DOCUMENT_AUDIT', 'START_YOKSIS_DOCUMENT_AUDIT', 'STOP_YOKSIS_DOCUMENT_AUDIT'].includes(request.action)) {
             void (async () => {
                 try {

@@ -56,10 +56,12 @@
     "@noble/hashes": "2.4.0",
     "@zip.js/zip.js": "2.22.0",
     "aws4fetch": "^1.0.20",
+    "cropperjs": "^1.6.1",
     "html2canvas": "1.4.1",
     "i18n-iso-countries": "7.14.0",
     "libphonenumber-js": "1.13.14",
     "pdf-lib": "^1.17.1",
-    "qrcode": "^1.5.4"
+    "qrcode": "^1.5.4",
+    "xlsx": "^0.18.5"
   }
 }

@@ -156,7 +156,7 @@ test('warmth tone: plain question reply is under 1200 chars, friendly, and conta
     const response = await worker.fetch(
         createChatRequest({
             language: 'tr',
-            messages: [{ role: 'user', content: 'Başvuru numaramı bulamıyorum, ne yapabilirim?' }]
+            messages: [{ role: 'user', content: 'Topi, bu portal tam olarak ne işe yarıyor, kısaca anlatır mısın?' }]
         }, '198.51.120.40'),
         environment,
         {}
@@ -290,7 +290,8 @@ test('warmth security: refusal is preserved for prompt reveal, off-topic, and wa
 
     // Office-approved knowledge and status next-step texts remain intact.
     assert.ok(readKnowledge('processing_time', 'tr').text.includes('Göç İdaresi'));
-    assert.ok(STATUS_NEXT_STEP_TEXTS.submitted.tr.includes('/basvurum/'));
+    assert.ok(STATUS_NEXT_STEP_TEXTS.submitted.tr.includes('"Başvurumu Sorgula"'));
+    assert.ok(!STATUS_NEXT_STEP_TEXTS.submitted.tr.includes('/basvuru'));
 });
 
 test('warmth grounding: system prompt enforces tool-first hard rule and exact refusal-token rule', () => {

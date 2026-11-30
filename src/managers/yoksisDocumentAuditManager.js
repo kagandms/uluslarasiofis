@@ -9,6 +9,7 @@ import {
     parseYoksisExcel,
     uploadYoksisImport
 } from '../staff/yoksisExcelImport.js';
+import { loadXlsx } from '../staff/vendorLoader.js';
 import { openMigrationSyncDialog } from '../staff/migrationSyncDialog.js';
 
 const AUDIT_EVENT_ACTIONS = new Set([
@@ -733,8 +734,9 @@ export function initializeYoksisDocumentAuditManager(root) {
 
         try {
             const buffer = await readFileBuffer(file, window);
+            const XLSX = window.XLSX || await loadXlsx(window);
             const parsed = parseYoksisExcel(buffer, file.name, {
-                XLSX: window.XLSX,
+                XLSX,
                 size: file.size
             });
             updateStaleFileWarning(parsed.exportedAt);

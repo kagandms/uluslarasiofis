@@ -1,7 +1,9 @@
 import { showToast } from './toastManager.js';
+import { loadCropper } from '../staff/vendorLoader.js';
 import { normalizeProfileGender, normalizeProfileMaritalStatus } from '../utils/ykn-profile-state.js';
 
 let passportCropperInstance = null;
+let cropperInitRequestId = 0;
 let baseRotation = 0; // 0, 90, 180, 270...
 let currentStudentInfo = { name: '', passport: '' };
 let currentAspectRatio = 3 / 4; // Standard biometric portrait ratio
@@ -134,7 +136,8 @@ function initCropperInstance() {
         passportCropperInstance = null;
     }
 
-    passportCropperInstance = new window.Cropper(image, {
+    const createCropper = (CropperCtor) => {
+    passportCropperInstance = new CropperCtor(image, {
         viewMode: 1,
         dragMode: 'move',
         aspectRatio: currentAspectRatio,
@@ -160,6 +163,20 @@ function initCropperInstance() {
             }));
         }
     });
+    };
+
+    if (typeof window.Cropper === 'function') {
+        createCropper(window.Cropper);
+        return;
+    }
+    const requestId = ++cropperInitRequestId;
+    void loadCropper(window).then((CropperCtor) => {
+        const { modal, image: currentImage } = getElements();
+        // Skip stale calls: modal closed, image replaced, or a newer init superseded this one.
+        if (requestId !== cropperInitRequestId || passportCropperInstance) return;
+        if (!modal?.classList.contains('show') || currentImage !== image) return;
+        createCropper(CropperCtor);
+    }).catch(() => {});
 }
 
 function applyRotation() {
@@ -177,6 +194,7 @@ function applyRotation() {
 }
 
 export function closePassportCropper() {
+    cropperInitRequestId += 1;
     if (passportCropperInstance) {
         passportCropperInstance.destroy();
         passportCropperInstance = null;

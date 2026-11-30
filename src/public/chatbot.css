@@ -678,6 +678,31 @@ html[dir="rtl"] .chatbot-panel,
     background: var(--public-burgundy-soft, #fbf2f4);
 }
 
+.chatbot-action-quick-reply {
+    min-block-size: 2.25rem;
+    padding: 0.4rem 0.9rem;
+    border-radius: 999px;
+    line-height: 1.25;
+    text-align: center;
+    overflow-wrap: anywhere;
+}
+
+.chatbot-action-quick-reply:focus-visible {
+    outline: 2px solid var(--public-burgundy, #7e1830);
+    outline-offset: 2px;
+}
+
+.chatbot-action-quick-reply:disabled {
+    border-color: #c9ced6;
+    background: #f3f4f6;
+    color: #6b7280;
+    cursor: default;
+}
+
+.chatbot-actions.is-used .chatbot-action-quick-reply {
+    opacity: 0.6;
+}
+
 .chatbot-feedback {
     display: flex;
     flex-wrap: wrap;

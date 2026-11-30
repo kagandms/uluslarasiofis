@@ -6,7 +6,7 @@ import '../ykn_eklenti-main/gocnet-transfer-controller.js';
 
 const { autoSaveAndUploadGocnet } = globalThis.YoksisGocnetTransferController;
 
-function createAutoSaveFixture({ includeSaveButton = true, includeUploadSection = false, islemKayitNo = '' } = {}) {
+function createAutoSaveFixture({ includeSaveButton = true, includeUploadSection = false, islemKayitNo = '', includePhoneInput = false } = {}) {
     const html = `<!doctype html>
 <html lang="tr">
 <body>
@@ -21,6 +21,7 @@ function createAutoSaveFixture({ includeSaveButton = true, includeUploadSection 
       <td><span class="z-label">Mevcut GöçNet İşlem Kayıt No:</span></td>
       <td><span class="z-label" data-testid="islem-no">${islemKayitNo}</span></td>
     </tr></tbody></table>
+    ${includePhoneInput ? '<input type="text" placeholder="5XXXXXXXXX" maxlength="10" value="">' : ''}
     ${includeSaveButton ? '<button type="button" class="z-button">İşlemi Başlat / Kaydet</button>' : ''}
   </section>
   ${includeUploadSection ? `
@@ -326,6 +327,187 @@ test('autoSaveAndUploadGocnet accepts base64 PDF with SHA-256 verification', asy
         assert.equal(uploadMock.getChanges(), 1);
         assert.equal(uploadMock.getAssignedFiles()[0]?.name, 'staff-doc.pdf');
         assert.equal(uploadMock.getAssignedFiles()[0]?.type, 'application/pdf');
+    } finally {
+        dom.window.close();
+    }
+});
+
+/** Shows a YÖKSİS-style message box; onTamam runs after its Tamam button is clicked and the box is removed. */
+function showPopup(document, header, body, onTamam = () => {}) {
+    document.body.insertAdjacentHTML('beforeend', `
+      <div class="z-messagebox-window">
+        <div class="z-window-header">${header}</div>
+        <div class="z-messagebox">${body}</div>
+        <button class="z-messagebox-button">Tamam</button>
+      </div>`);
+    const windows = document.querySelectorAll('.z-messagebox-window');
+    const popup = windows[windows.length - 1];
+    popup.querySelector('.z-messagebox-button').addEventListener('click', () => {
+        popup.remove();
+        onTamam();
+    });
+}
+
+/** Records the text of every button click on the page so tests can prove nothing was clicked after dispatch. */
+function recordButtonClicks(document) {
+    const clicks = [];
+    document.addEventListener('click', (event) => {
+        const button = event.target.closest?.('button');
+        if (button) clicks.push(button.textContent.trim());
+    });
+    return clicks;
+}
+
+test('autoSaveAndUploadGocnet writes the phone, acknowledges confirmation and success popups, dispatches the PDF, and clicks nothing after', async () => {
+    const { dom, document, pdfFile } = createAutoSaveFixture({ includePhoneInput: true });
+    const phone = document.querySelector('input[placeholder="5XXXXXXXXX"]');
+    const clicks = recordButtonClicks(document);
+    let saveClicks = 0;
+    let phoneAtSave = null;
+    let uploadMock = null;
+
+    document.querySelector('.z-button').addEventListener('click', () => {
+        saveClicks += 1;
+        phoneAtSave = phone.value;
+        showPopup(document, 'Onay', 'Kaydı onaylıyor musunuz?', () => {
+            document.querySelector('[data-testid="islem-no"]').textContent = '70010';
+            showPopup(document, 'Başarılı', 'İşlem kaydı GöçNet sistemine ve yerel veritabanına başarıyla kaydedildi. İşlem Kayıt No: 70010', () => {
+                appendUploadSection(document);
+                uploadMock = wireUploadInputMock(dom);
+            });
+        });
+    });
+
+    try {
+        const result = await autoSaveAndUploadGocnet(document, {
+            applicationNumber: '2099-12-99990001',
+            phoneNational: '5321234567',
+            pdfFile,
+            timeoutMs: 500
+        });
+        assert.deepEqual(result, { state: 'dispatched', saveClicked: true, recordId: '70010' });
+        assert.equal(phoneAtSave, '5321234567');
+        assert.equal(phone.value, '5321234567');
+        assert.equal(saveClicks, 1);
+        assert.deepEqual(clicks, ['İşlemi Başlat / Kaydet', 'Tamam', 'Tamam']);
+        assert.equal(document.querySelector('.z-messagebox-window'), null);
+        assert.equal(uploadMock.getChanges(), 1);
+        assert.equal(uploadMock.getAssignedFiles()[0], pdfFile);
+    } finally {
+        dom.window.close();
+    }
+});
+
+test('autoSaveAndUploadGocnet acknowledges a confirmation popup followed by an info popup without a record id', async () => {
+    const { dom, document, pdfFile } = createAutoSaveFixture({ includePhoneInput: true });
+    const clicks = recordButtonClicks(document);
+    let uploadMock = null;
+
+    document.querySelector('.z-button').addEventListener('click', () => {
+        showPopup(document, 'Onay', 'Kaydı onaylıyor musunuz?', () => {
+            showPopup(document, 'Bilgi', 'Kayıt işlemi tamamlandı.', () => {
+                appendUploadSection(document);
+                uploadMock = wireUploadInputMock(dom);
+            });
+        });
+    });
+
+    try {
+        const result = await autoSaveAndUploadGocnet(document, {
+            applicationNumber: '2099-12-99990002',
+            phoneNational: '5321234567',
+            pdfFile,
+            timeoutMs: 500
+        });
+        assert.deepEqual(result, { state: 'dispatched', saveClicked: true });
+        assert.deepEqual(clicks, ['İşlemi Başlat / Kaydet', 'Tamam', 'Tamam']);
+        assert.equal(uploadMock.getChanges(), 1);
+        assert.equal(uploadMock.getAssignedFiles()[0], pdfFile);
+    } finally {
+        dom.window.close();
+    }
+});
+
+test('autoSaveAndUploadGocnet leaves an error popup untouched and times out without dispatching', async () => {
+    const { dom, document, pdfFile } = createAutoSaveFixture({ includePhoneInput: true, includeUploadSection: true });
+    const clicks = recordButtonClicks(document);
+    const uploadMock = wireUploadInputMock(dom);
+
+    document.querySelector('.z-button').addEventListener('click', () => {
+        showPopup(document, 'Onay', 'Kaydı onaylıyor musunuz?', () => {
+            showPopup(document, 'Hata', 'Kayıt başarısız. Hata kodu: 17');
+        });
+    });
+
+    try {
+        const result = await autoSaveAndUploadGocnet(document, {
+            applicationNumber: '2099-12-99990003',
+            phoneNational: '5321234567',
+            pdfFile,
+            timeoutMs: 80
+        });
+        assert.deepEqual(result, { state: 'unknown', reason: 'upload_section_missing' });
+        assert.ok(document.querySelector('.z-messagebox-window'), 'error popup must stay open for the operator');
+        assert.deepEqual(clicks, ['İşlemi Başlat / Kaydet', 'Tamam']);
+        assert.equal(uploadMock.getChanges(), 0);
+    } finally {
+        dom.window.close();
+    }
+});
+
+test('autoSaveAndUploadGocnet stops before clicking save when the phone input is missing', async () => {
+    const { dom, document, pdfFile } = createAutoSaveFixture();
+    let saveClicks = 0;
+    document.querySelector('.z-button').addEventListener('click', () => { saveClicks += 1; });
+
+    try {
+        const result = await autoSaveAndUploadGocnet(document, {
+            applicationNumber: '2099-12-99990004',
+            phoneNational: '5321234567',
+            pdfFile,
+            timeoutMs: 30
+        });
+        assert.deepEqual(result, { state: 'unknown', reason: 'phone_input_missing' });
+        assert.equal(saveClicks, 0);
+    } finally {
+        dom.window.close();
+    }
+});
+
+test('autoSaveAndUploadGocnet never re-clicks a confirmation popup that is still in the DOM after Tamam', async () => {
+    const { dom, document, pdfFile } = createAutoSaveFixture({ includePhoneInput: true });
+    let confirmClicks = 0;
+    let uploadMock = null;
+
+    document.querySelector('.z-button').addEventListener('click', () => {
+        document.body.insertAdjacentHTML('beforeend', `
+          <div class="z-messagebox-window">
+            <div class="z-window-header">Onay</div>
+            <div class="z-messagebox">Kaydı onaylıyor musunuz?</div>
+            <button class="z-messagebox-button">Tamam</button>
+          </div>`);
+        const popup = document.querySelector('.z-messagebox-window');
+        popup.querySelector('.z-messagebox-button').addEventListener('click', () => {
+            confirmClicks += 1;
+            // Simulates a popup that stays visible briefly after Tamam, as YÖKSİS's animated dialogs do.
+            setTimeout(() => {
+                popup.remove();
+                appendUploadSection(document);
+                uploadMock = wireUploadInputMock(dom);
+            }, 40);
+        });
+    });
+
+    try {
+        const result = await autoSaveAndUploadGocnet(document, {
+            applicationNumber: '2099-12-99990005',
+            phoneNational: '5321234567',
+            pdfFile,
+            timeoutMs: 500
+        });
+        assert.deepEqual(result, { state: 'dispatched', saveClicked: true });
+        assert.equal(confirmClicks, 1);
+        assert.equal(uploadMock.getChanges(), 1);
     } finally {
         dom.window.close();
     }

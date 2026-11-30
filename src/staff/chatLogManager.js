@@ -14,6 +14,11 @@ const OLDER_DAYS_MAX = 3650;
 const SEARCH_DEBOUNCE_MS = 300;
 const SEARCH_MIN_LENGTH = 2;
 const SEARCH_MAX_LENGTH = 80;
+const REVIEWED_STORAGE_KEY = 'staff_topi_chat_reviewed_v1';
+const REVIEWED_MAX_IDS = 1000;
+const OPEN_REFERENCE_EVENT = 'staff-chat:open-reference';
+const REFERENCE_SPLIT_PATTERN = /\b(ITU-[A-Z0-9]{4}-[A-Z0-9]{4})\b/gi;
+const REFERENCE_EXACT_PATTERN = /^ITU-[A-Z0-9]{4}-[A-Z0-9]{4}$/i;
 
 const FILTER_OPTIONS = Object.freeze([
     ['all', 'Tümü'],
@@ -117,17 +122,117 @@ function buildSessionsUrl({ filter = 'all', lang = 'all', period = 'all', q = ''
     return queryString ? `${STAFF_CHAT_SESSIONS_URL}?${queryString}` : STAFF_CHAT_SESSIONS_URL;
 }
 
+function resolveStorage(document, customStorage) {
+    if (customStorage !== undefined) return customStorage;
+    try {
+        return document?.defaultView?.localStorage || null;
+    } catch {
+        return null;
+    }
+}
+
+function loadReviewedIds(storage) {
+    try {
+        const parsed = JSON.parse(storage?.getItem(REVIEWED_STORAGE_KEY) || '[]');
+        if (!Array.isArray(parsed)) return [];
+        return [...new Set(parsed.filter((id) => typeof id === 'string' && id))].slice(-REVIEWED_MAX_IDS);
+    } catch {
+        return [];
+    }
+}
+
+function saveReviewedIds(storage, ids) {
+    try {
+        storage?.setItem(REVIEWED_STORAGE_KEY, JSON.stringify(ids.slice(-REVIEWED_MAX_IDS)));
+    } catch {
+        // Özel mod / kota dolu: işaret yalnızca bu oturumda kalır.
+    }
+}
+
+/**
+ * Yüklü sohbet listesinden dışa aktarılacak temiz JSON nesnesini üretir.
+ * @param {object} state Yönetici durumu.
+ * @returns {object} Dışa aktarma yükü.
+ */
+export function buildChatLogExportPayload(state) {
+    const sessions = Array.isArray(state?.sessions) ? state.sessions : [];
+    return {
+        exported_at: new Date().toISOString(),
+        filters: {
+            filter: state?.filter ?? 'all',
+            lang: state?.lang ?? 'all',
+            period: state?.period ?? 'all',
+            q: state?.appliedSearchQuery ?? ''
+        },
+        stats: state?.stats ?? null,
+        total: state?.total ?? null,
+        count: sessions.length,
+        sessions,
+        selected_detail: state?.selectedDetail ?? null
+    };
+}
+
+function defaultDownloadFile(document, filename, content) {
+    const view = document.defaultView;
+    const blob = new (view?.Blob || Blob)([content], { type: 'application/json;charset=utf-8' });
+    const urlApi = view?.URL?.createObjectURL ? view.URL : URL;
+    const url = urlApi.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.hidden = true;
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    urlApi.revokeObjectURL(url);
+}
+
+/**
+ * Mesaj metnini düz metin ve tıklanabilir ITU-XXXX-XXXX başvuru düğmeleri olarak ekler (innerHTML kullanılmaz).
+ * @param {HTMLElement} container Hedef öğe.
+ * @param {string} text Mesaj metni.
+ * @param {(referenceNumber: string) => void} onOpenReference Başvuru açma geri çağrısı.
+ */
+export function appendMessageTextWithReferences(container, text, onOpenReference) {
+    const document = container.ownerDocument;
+    for (const part of String(text || '').split(REFERENCE_SPLIT_PATTERN)) {
+        if (!part) continue;
+        if (REFERENCE_EXACT_PATTERN.test(part)) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'chat-log-ref-link';
+            button.dataset.chatRef = part;
+            button.textContent = part;
+            button.title = 'İkamet Başvurularında aç';
+            button.addEventListener('click', () => {
+                if (typeof onOpenReference === 'function') onOpenReference(part.toUpperCase());
+            });
+            container.append(button);
+        } else {
+            container.append(document.createTextNode(part));
+        }
+    }
+}
+
 /**
  * Yetkili panel "Topi ile sohbet geçmişleri" yöneticisini verilen kök öğeye bağlar.
  * @param {HTMLElement} rootElement Konteyner öğesi (`#staff-chat-logs-manager`).
  * @param {{fetcher?: typeof fetch, confirm?: (message: string) => boolean, debounceMs?: number}} [options] Testler için isteğe bağlı bağımlılıklar.
  * @returns {{refresh: () => Promise<void>, destroy: () => void}|null} Denetleyici nesnesi.
  */
-export function mountChatLogManager(rootElement, { fetcher, confirm, debounceMs = SEARCH_DEBOUNCE_MS } = {}) {
+export function mountChatLogManager(rootElement, {
+    fetcher,
+    confirm,
+    debounceMs = SEARCH_DEBOUNCE_MS,
+    downloadFile,
+    storage
+} = {}) {
     if (!rootElement) return null;
 
     const document = rootElement.ownerDocument;
     let searchDebounceTimer = null;
+    const reviewedStorage = resolveStorage(document, storage);
+    let reviewedIds = loadReviewedIds(reviewedStorage);
     const state = {
         filter: 'all',
         lang: 'all',
@@ -389,6 +494,43 @@ export function mountChatLogManager(rootElement, { fetcher, confirm, debounceMs 
         }
     }
 
+    function isReviewed(sessionId) {
+        return reviewedIds.includes(String(sessionId || ''));
+    }
+
+    function toggleReviewed(sessionId) {
+        const id = String(sessionId || '');
+        if (!id) return;
+        reviewedIds = isReviewed(id)
+            ? reviewedIds.filter((entry) => entry !== id)
+            : [...reviewedIds, id].slice(-REVIEWED_MAX_IDS);
+        saveReviewedIds(reviewedStorage, reviewedIds);
+        render();
+    }
+
+    function openReference(referenceNumber) {
+        const EventCtor = document.defaultView?.CustomEvent || CustomEvent;
+        document.dispatchEvent(new EventCtor(OPEN_REFERENCE_EVENT, { detail: { referenceNumber } }));
+    }
+
+    function handleExport() {
+        if (state.loadingList || state.sessions.length === 0) return;
+        try {
+            const payload = buildChatLogExportPayload(state);
+            const filename = `topi-sohbetleri-${payload.exported_at.slice(0, 10)}.json`;
+            const content = JSON.stringify(payload, null, 2);
+            if (typeof downloadFile === 'function') downloadFile(filename, content);
+            else defaultDownloadFile(document, filename, content);
+            state.errorMessage = '';
+            state.statusMessage = `${payload.count} sohbet JSON olarak indirildi.`;
+        } catch (error) {
+            console.error('Staff chat export failed.', { errorName: error?.name || 'Error' });
+            state.errorMessage = 'Sohbetler dışa aktarılamadı. Lütfen tekrar deneyin.';
+            state.statusMessage = '';
+        }
+        render();
+    }
+
     function createStatsCard(periodKey, headingText, data) {
         const card = document.createElement('section');
         card.className = 'staff-chatlog-stat-card';
@@ -427,7 +569,9 @@ export function mountChatLogManager(rootElement, { fetcher, confirm, debounceMs 
 
     function createSessionListItem(item) {
         const article = document.createElement('article');
-        article.className = 'staff-chatlog-item';
+        article.className = 'staff-chatlog-item chat-log-card';
+        const reviewed = isReviewed(item.id);
+        article.classList.toggle('is-reviewed', reviewed);
         article.dataset.sessionId = String(item.id || '');
 
         const button = document.createElement('button');
@@ -466,6 +610,13 @@ export function mountChatLogManager(rootElement, { fetcher, confirm, debounceMs 
             downBadge.className = 'staff-chatlog-badge is-down';
             downBadge.textContent = 'Hayır oyu';
             badges.append(downBadge);
+        }
+
+        if (reviewed) {
+            const reviewedBadge = document.createElement('span');
+            reviewedBadge.className = 'staff-chatlog-badge chat-log-badge-reviewed';
+            reviewedBadge.textContent = 'İncelendi';
+            badges.append(reviewedBadge);
         }
 
         const time = document.createElement('time');
@@ -519,7 +670,19 @@ export function mountChatLogManager(rootElement, { fetcher, confirm, debounceMs 
             void handleDeleteCurrentSession();
         });
 
-        detailHeader.append(backButton, deleteButton);
+        const reviewed = isReviewed(state.selectedSessionId);
+        const reviewedButton = document.createElement('button');
+        reviewedButton.type = 'button';
+        reviewedButton.className = 'btn btn-outline chat-log-reviewed-btn';
+        reviewedButton.classList.toggle('is-reviewed', reviewed);
+        reviewedButton.dataset.chatLogReviewedToggle = '';
+        reviewedButton.setAttribute('aria-pressed', String(reviewed));
+        reviewedButton.textContent = reviewed ? 'İncelendi ✓' : 'İncelendi olarak işaretle';
+        reviewedButton.addEventListener('click', () => {
+            toggleReviewed(state.selectedSessionId);
+        });
+
+        detailHeader.append(backButton, reviewedButton, deleteButton);
         detail.append(detailHeader);
 
         if (state.loadingDetail) {
@@ -584,7 +747,7 @@ export function mountChatLogManager(rootElement, { fetcher, confirm, debounceMs 
 
             const userBody = document.createElement('p');
             userBody.className = 'staff-chatlog-bubble-text';
-            userBody.textContent = String(turn.user_text || '');
+            appendMessageTextWithReferences(userBody, turn.user_text, openReference);
 
             userBubble.append(userMeta, userBody);
 
@@ -623,7 +786,7 @@ export function mountChatLogManager(rootElement, { fetcher, confirm, debounceMs 
 
             const topiBody = document.createElement('p');
             topiBody.className = 'staff-chatlog-bubble-text';
-            topiBody.textContent = String(turn.assistant_text || '');
+            appendMessageTextWithReferences(topiBody, turn.assistant_text, openReference);
 
             topiBubble.append(topiMeta, topiBody);
             turnGroup.append(userBubble, topiBubble);
@@ -659,7 +822,19 @@ export function mountChatLogManager(rootElement, { fetcher, confirm, debounceMs 
             void loadAll();
         });
 
-        topbar.append(headingGroup, refreshButton);
+        const exportButton = document.createElement('button');
+        exportButton.type = 'button';
+        exportButton.className = 'btn btn-outline chat-log-export-btn';
+        exportButton.dataset.chatLogExport = '';
+        exportButton.disabled = state.sessions.length === 0 || state.loadingList;
+        exportButton.textContent = 'Dışa aktar (JSON)';
+        exportButton.addEventListener('click', handleExport);
+
+        const topbarActions = document.createElement('div');
+        topbarActions.className = 'chat-log-topbar-actions';
+        topbarActions.append(exportButton, refreshButton);
+
+        topbar.append(headingGroup, topbarActions);
 
         // Sayaçlar: bugün ve son 7 gün
         const statsGrid = document.createElement('div');

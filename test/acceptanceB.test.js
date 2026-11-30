@@ -669,9 +669,10 @@ test('B07 supports past month, empty month, February, Turkish filenames, and cle
     assert.equal(emptyJanRows.length, 36); // 4 header rows + 31 days + 1 total row
     assert.deepEqual(emptyJanRows[35], ['Toplam', null, 0]);
 
-    // 3. Missing XLSX library shows a clear Turkish error and does not trigger download
-    window.XLSX = undefined;
+    // 3. Explicitly unavailable XLSX (null) shows a clear Turkish error and does not trigger download
+    window.XLSX = null;
     doc.querySelector('[data-export-timesheet="asaf"]').click();
+    await flushPromises();
     assert.equal(downloads.length, 2);
     assert.match(statusEl.textContent, /Excel kütüphanesi \(XLSX\) yüklenemedi/);
 });

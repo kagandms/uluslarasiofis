@@ -2,10 +2,11 @@ import { PUBLIC_MESSAGES, SESSION3_MESSAGES } from '../../public/i18n/messages.j
 import { ACCOMMODATION_TYPES, DOCUMENT_ANSWER_OPTIONS } from '../../shared/document-conditions.js';
 import { isValidApplicationReference, normalizeApplicationReference } from '../auth/applicationAccessCode.js';
 import * as evidence from '../domain/chatbotEvidence.js';
-import { CHATBOT_LANGUAGES, readKnowledge } from '../domain/chatbotKnowledge.js';
+import { CHATBOT_LANGUAGES, CHATBOT_TOPICS, readKnowledge } from '../domain/chatbotKnowledge.js';
 import {
     CHATBOT_REFUSAL_MARKER,
     buildChatbotSystemPrompt,
+    buildMissingDocumentQuickReplies,
     buildMissingDocumentsQuestion,
     buildUnderstoodFactsLine,
     getChatbotFixedText,
@@ -671,15 +672,152 @@ const BARE_TRANSFER_OFFER_PATTERNS = Object.freeze([
     /(?:ofise|yetkiliye|personele)\s+(?:yonlendirmemi|aktarmami|yonlendirilmek|aktarilmak)\s+ister\s+misiniz/iu,
     /(?:хотите|желаете)(?:\s+ли\s+вы)?,?\s+(?:чтобы\s+я\s+)?(?:перевел|передал|соединил|направил)[\p{L}\p{N}]*\s+(?:вас\s+)?(?:в\s+офис|с\s+офисом|к\s+сотруднику)/iu,
     /(?:ofise|isgare)\s+(?:ugrukdyrmagymy|gecirmegimi|ugrukdyrylmak)\s+isleyarsinizmi/iu,
-    /(?:هل\s+تريد|هل\s+ترغب)\s+(?:في\s+|ان\s+)?(?:تحويلك|احالتك|توصيلك)\s+(?:الي\s+|ب)?(?:ال)?(?:مكتب|موظف)/iu
+    /(?:هل\s+تريد|هل\s+ترغب)\s+(?:في\s+|ان\s+)?(?:تحويلك|احالتك|توصيلك)\s+(?:الي\s+|ب)?(?:ال)?(?:مكتب|موظف)/iu,
+    // Live-chat gaps: "Ofisimize doğrudan bir mesaj iletmek ister misiniz?" / "sizi ofisimize yönlendirebilirim".
+    /(?:ofisimize|ofise|yetkililere|yetkiliye)\s+(?:dogrudan\s+)?(?:bir\s+)?(?:mesaj\s+|soru\s+)?(?:iletmek|aktarmak|gondermek|yonlendirmek)\s+ister\s+misiniz/iu,
+    /sizi\s+(?:ofisimize|ofise|yetkililere|yetkiliye|soru\s+formuna)\s+(?:yonlendirebilirim|aktarabilirim|baglayabilirim)/iu,
+    // "I can direct you to the contact page. Would you like me to do that?"
+    /(?:direct|redirect|refer|point)\s+you\s+to\s+(?:the\s+|our\s+)?(?:contact|question|inquiry|office)[^.?!]{0,60}[.?!]\s*(?:would\s+you\s+like\s+me\s+to\s+do\s+that|do\s+you\s+want\s+me\s+to\s+do\s+that|shall\s+i\s+do\s+that)/iu,
+    /(?:хотите|желаете)(?:\s+ли\s+вы)?,?\s+(?:чтобы\s+я\s+)?(?:направил|перенаправил|отправил)[\p{L}\p{N}]*\s+(?:вас\s+)?(?:в|к|на)\s+(?:форм|офис|страниц)/iu,
+    // Turkmen: "Ofis bilen habarlaşmak isleýärsiňizmi?"
+    /(?:ofis(?:e|im)?\s+bilen\s+)habarlasmak\s+isleyarsinizmi/iu,
+    // Arabic: "هل تود أن أوجهك إلى نموذج التواصل الآن؟" and "تحويلك ... إلى مكتب ... هل تود القيام بذلك؟"
+    /هل\s+تود\s+(?:ان\s+)?(?:اوجهك|احولك|اوصلك|احيلك)\s+(?:الي\s+)?(?:ال)?(?:نموذج|مكتب|صفحه|موظف)/iu,
+    /تحويلك[^.؟?!]{0,80}مكتب[^.؟?!]{0,60}[.؟?!]\s*هل\s+تود\s+(?:القيام\s+بذلك|ذلك)/iu
 ]);
+
+const SNAKE_CASE_TOPIC_KEYS = Object.freeze(CHATBOT_TOPICS.filter((topic) => topic.includes('_')));
+
+const KNOWLEDGE_TOPIC_LINK_ACTIONS = Object.freeze({
+    application_steps: Object.freeze({ type: 'link', href: '/basvuru/', label_key: 'chatbotOpenApplication' }),
+    tracking: Object.freeze({ type: 'link', href: '/basvurum/', label_key: 'chatbotOpenTracking' }),
+    processing_time: Object.freeze({ type: 'link', href: '/basvurum/', label_key: 'chatbotOpenTracking' }),
+    document_resubmission: Object.freeze({ type: 'link', href: '/basvurum/', label_key: 'chatbotOpenTracking' })
+});
+
+function getKnowledgeLinkActions(topic) {
+    if (typeof topic !== 'string' || !Object.hasOwn(KNOWLEDGE_TOPIC_LINK_ACTIONS, topic)) return [];
+    return [{ ...KNOWLEDGE_TOPIC_LINK_ACTIONS[topic] }];
+}
+
+const FORGOT_REFERENCE_PATTERNS = Object.freeze([
+    // TR
+    /(?:basvuru|itu|referans)\s*(?:no|numara|kod|belge)\p{L}*\s+(?:\p{L}+\s+){0,3}?(?:bulam|unut|hatirlam|ogren|kaybet|bilmiyor|yok\b)/iu,
+    /(?:unuttum|kaybettim|bulamiyorum|hatirlamiyorum)\s+(?:\p{L}+\s+){0,2}(?:basvuru|itu)\s*(?:no|numara)/iu,
+    // EN
+    /(?:forgot|forgotten|lost|misplaced|can'?t\s+find|cannot\s+find|can'?t\s+remember|don'?t\s+(?:have|know|remember)|do\s+not\s+(?:have|know|remember)|how\s+(?:do|can)\s+i\s+(?:find|get|retrieve|recover))\s+(?:\p{L}+\s+){0,3}?(?:application|reference|itu|tracking)\s+(?:number|no|code|id)\b/iu,
+    // RU
+    /(?:забыл|потерял|не\s+могу\s+на[йи]ти|не\s+помню|не\s+знаю|у\s+меня\s+нет)\p{L}*\s+(?:\p{L}+\s+){0,2}номер\p{L}*\s+(?:заяв|itu)/iu,
+    // TK
+    /arza\s+belgi\p{L}*\s+(?:\p{L}+\s+){0,2}(?:unut|tapam|tapyp\s+bilm|bilmok|bilemok|yok\b)/iu,
+    // AR
+    /(?:نسيت|فقدت|لا\s+اجد|لا\s+استطيع\s+(?:ايجاد|الوصول\s+الي)|لا\s+اتذكر|لا\s+اعرف|ليس\s+لدي)\s+(?:\p{L}+\s+)?رقم\s+(?:ال)?(?:طلب|تقديم|مرجع)/iu
+]);
+
+const EMAIL_ACCESS_PROBLEM_PATTERNS = Object.freeze([
+    // TR
+    /(?:e-?\s*posta|eposta|mail)\p{L}*\s+(?:\p{L}+\s+){0,2}(?:yanlis|hatali|erisem|ulasam|giremi|acam|kullanamiy)/iu,
+    /yanlis\s+(?:e-?\s*posta|mail)/iu,
+    // EN
+    /(?:wrong|incorrect|invalid|old)\s+e-?mail|e-?mail\s+(?:address\s+)?(?:is|was)\s+(?:wrong|incorrect)|(?:can'?t|cannot|unable\s+to)\s+(?:access|reach|open|get\s+into)\s+(?:my\s+|the\s+)?(?:e-?mail|mailbox)|no\s+access\s+to\s+(?:my\s+)?e-?mail/iu,
+    // RU
+    /(?:неправильн|неверн|ошибочн)\p{L}*\s+(?:почт|e-?mail)|нет\s+доступа\s+к\s+(?:моей\s+|своей\s+)?почт|почт\p{L}*\s+(?:\p{L}+\s+)?(?:неправильн|неверн)/iu,
+    // TK
+    /(?:e-?\s*poct|poct|mail)\p{L}*\s+(?:\p{L}+\s+){0,2}(?:nadogry|yalnys)|(?:nadogry|yalnys)\s+(?:e-?\s*poct|poct|mail)/iu,
+    // AR
+    /(?:بريد|ايميل|الايميل|الايمال|الميل)\p{L}*\s+(?:\p{L}+\s+){0,2}(?:خطا|خاطي|غلط|غير\s+صحيح)|لا\s+استطيع\s+الوصول\s+الي\s+(?:بريد|ايميل)/iu
+]);
+
+const TIME_OR_DATE_QUESTION_PATTERNS = Object.freeze([
+    /\bne\s+zaman\b/iu,
+    /hangi\s+tarih/iu,
+    /\bwhen\b/iu,
+    /what\s+date/iu,
+    /когда/iu,
+    /какого\s+числа/iu,
+    /\bhacan\b/iu,
+    /متي/u,
+    /متى/u
+]);
+
+const STUDENT_NUMBER_STATUS_CONTEXT_PATTERNS = Object.freeze([
+    /basvuru|durum|ikamet|\bitu\b|status|application|reference|residence/iu,
+    /заявк|статус/iu,
+    /arza|yagday/iu,
+    /طلب|حال[هة]/u
+]);
+
+/**
+ * Returns true when the user says they forgot, lost, or cannot find their ITU application/reference number.
+ * Messages that already contain a valid ITU-XXXX-XXXX reference never match.
+ * @param {string} messageContent Raw user message text.
+ * @returns {boolean} True when deterministic `forgot_reference` knowledge applies.
+ */
+export function isForgotReferenceQuestion(messageContent) {
+    if (typeof messageContent !== 'string' || !messageContent.trim()) return false;
+    if (extractApplicationReferences(messageContent).length > 0) return false;
+    const normalized = evidence.normalizeForEvidence(messageContent);
+    return FORGOT_REFERENCE_PATTERNS.some((pattern) => pattern.test(messageContent) || pattern.test(normalized));
+}
+
+/**
+ * Returns true when the user reports a wrong/inaccessible e-mail address (office handoff needed).
+ * @param {string} messageContent Raw user message text.
+ * @returns {boolean} True when an e-mail access problem is described.
+ */
+export function hasEmailAccessProblem(messageContent) {
+    if (typeof messageContent !== 'string' || !messageContent.trim()) return false;
+    const normalized = evidence.normalizeForEvidence(messageContent);
+    return EMAIL_ACCESS_PROBLEM_PATTERNS.some((pattern) => pattern.test(messageContent) || pattern.test(normalized));
+}
+
+function asksSpecificTimeOrDate(messageContent) {
+    if (typeof messageContent !== 'string') return false;
+    const normalized = evidence.normalizeForEvidence(messageContent);
+    return TIME_OR_DATE_QUESTION_PATTERNS.some((pattern) => pattern.test(messageContent) || pattern.test(normalized));
+}
+
+/**
+ * Removes raw Markdown (bold, links, bullet asterisks) from a free-form model reply because the
+ * widget renders replies with `textContent`. Newlines and normal punctuation are preserved.
+ * @param {string} text Model reply text.
+ * @returns {string} Plain-text reply.
+ */
+export function sanitizePlainChatReply(text) {
+    if (typeof text !== 'string') return '';
+    return text
+        .replace(/^[ \t]*\*[ \t]+/gm, '- ')
+        .replace(/\*{3}([^*\n]+?)\*{3}/g, '$1')
+        .replace(/\*{2}([^*\n]+?)\*{2}/g, '$1')
+        .replace(/\[([^\]\n]+)\]\([^)\n]*\)/g, '$1')
+        .replace(/\*{2,}/g, '');
+}
+
+function shouldTreatStudentNumberAsInvalidReference(messageContent, previousAssistantMessage, language) {
+    if (!isStudentNumberAttempt(messageContent)) return true;
+    const normalized = evidence.normalizeForEvidence(messageContent);
+    if (INVALID_APPLICATION_REF_PATTERNS.some((pattern) => pattern.test(messageContent) || pattern.test(normalized))) {
+        return true;
+    }
+    if (messageContent.trim().length <= 50) return true;
+    if (previousAssistantMessage?.role === 'assistant' && typeof previousAssistantMessage.content === 'string') {
+        const previousText = previousAssistantMessage.content.trim();
+        if (
+            previousText === getChatbotFixedText('statusNeedsReference', language)
+            || previousText === getChatbotFixedText('invalidReferenceFormat', language)
+        ) {
+            return true;
+        }
+    }
+    return STUDENT_NUMBER_STATUS_CONTEXT_PATTERNS.some((pattern) => pattern.test(messageContent) || pattern.test(normalized));
+}
 
 function extractScopedUserReferences(messages, lastUserMessage) {
     const lastTurnReferences = extractApplicationReferences(lastUserMessage);
     if (lastTurnReferences.length > 0) {
         return lastTurnReferences;
     }
-    if (isInvalidReferenceOrStudentNumberAttempt(lastUserMessage)) {
+    if (isInvalidReferenceOrStudentNumberAttempt(lastUserMessage) || isForgotReferenceQuestion(lastUserMessage)) {
         return [];
     }
     if (
@@ -689,6 +827,10 @@ function extractScopedUserReferences(messages, lastUserMessage) {
         || isGuaranteeOrLegalAdviceRequest(lastUserMessage)
         || !isStatusQuestionWithoutReference(lastUserMessage)
     ) {
+        return [];
+    }
+    // "When did my status change?" is not a request to repeat the previous status lookup.
+    if (asksSpecificTimeOrDate(lastUserMessage)) {
         return [];
     }
     for (let index = messages.length - 2; index >= 0; index -= 1) {
@@ -893,6 +1035,131 @@ export function isStudentCardQuestion(messageContent) {
     return STUDENT_CARD_PATTERNS.some((pattern) => pattern.test(normalized));
 }
 
+const RECEIVED_CARD_CARD_PATTERN = /(?<![\p{L}\p{N}])(?:kimli[kg][\p{L}\p{N}]*|(?:e-?)?ikamet(?:\s+izn[\p{L}\p{N}]*)?\s+(?:kart|card)[\p{L}\p{N}]*|oturma\s+izn[\p{L}\p{N}]*\s+kart[\p{L}\p{N}]*|(?:residence|residency|resident)(?:\s+permit)?\s+(?:card|id)s?|(?:карт|карточк)[\p{L}\p{N}]*\s+(?:внж|вид[\p{L}\p{N}]*\s+на\s+жительств[\p{L}\p{N}]*)|внж|вид[\p{L}\p{N}]*\s+на\s+жительств[\p{L}\p{N}]*|yasayys\s+(?:rugsady\s+)?kart[\p{L}\p{N}]*|rugsat\s+kart[\p{L}\p{N}]*|(?:بطاق|كرت)[\p{L}\p{N}]*\s+(?:ال)?اقام[\p{L}\p{N}]*|هويت[\p{L}\p{N}]*|هويه|(?:ال)?(?:كملك|كيملك|كمليك))(?![\p{L}\p{N}])/u;
+const RECEIVED_CARD_RECEIVED_PATTERN = /(?<![\p{L}\p{N}])(?:[gk][ae]len|geldi|geldim|aldim|aldym|aldik|ulast[\p{L}\p{N}]*|received|recieved|got|arrived|picked\s+up|collected|получил[\p{L}\p{N}]*|пришл[\p{L}\p{N}]*|забрал[\p{L}\p{N}]*|استلم[\p{L}\p{N}]*|وصل[\p{L}\p{N}]*|حصل[\p{L}\p{N}]*|جاء[\p{L}\p{N}]*)(?![\p{L}\p{N}])/u;
+const RECEIVED_CARD_UPDATE_PATTERN = /kimli[kg][\p{L}\p{N}]*\s+guncelle[\p{L}\p{N}]*|id\s+update|update\s+(?:my\s+)?(?:id|residence)|(?:обновл[\p{L}\p{N}]*|замен[\p{L}\p{N}]*)\s+(?:удостоверен|карт|внж)|(?:تحديث|تجديد)\s+(?:ال)?(?:هويه|بطاقه)/u;
+const RECEIVED_CARD_UPLOAD_PATTERN = /(?<![\p{L}\p{N}])(?:yukle[\p{L}\p{N}]*|upload[\p{L}\p{N}]*|send|submit|загруз[\p{L}\p{N}]*|отправ[\p{L}\p{N}]*|ugrat[\p{L}\p{N}]*|ukle[\p{L}\p{N}]*|رفع|ارفع[\p{L}\p{N}]*|تحميل|ارسل[\p{L}\p{N}]*)(?![\p{L}\p{N}])/u;
+const RECEIVED_CARD_TIME_PATTERN = /ne\s+zaman|how\s+long|how\s+many\s+days|when\s+(?:will|does|do|can)|kac\s+gun|сколько|когда|qachon|hacan|nahili\s+wagt|متى|كم\s+(?:يوم|مده|وقت)/u;
+const RECEIVED_CARD_STUDENT_PATTERN = /(?<![\p{L}\p{N}])(?:ogrenci\s+(?:kimlik|kart)|student\s+(?:id|card)|студенческ|talyp\s+kart|بطاقه\s+(?:ال)?طالب)/u;
+
+/**
+ * Returns true when the user says they received their residence permit card (kimlik) and asks about
+ * uploading or updating it. The owner policy is that no upload is needed and the ID update is done in
+ * person at Student Affairs. University student ID card questions and waiting-time questions are excluded.
+ * @param {string} messageContent Raw user message text.
+ * @returns {boolean} True if the deterministic `receivedCardUpdate` reply applies.
+ */
+export function isReceivedCardUpdateQuestion(messageContent) {
+    if (typeof messageContent !== 'string') return false;
+    if (extractApplicationReferences(messageContent).length > 0) return false;
+    const normalized = evidence.normalizeForEvidence(messageContent);
+    if (RECEIVED_CARD_STUDENT_PATTERN.test(normalized) || isStudentCardQuestion(messageContent)) return false;
+    if (!RECEIVED_CARD_CARD_PATTERN.test(normalized)) return false;
+    const hasUpload = RECEIVED_CARD_UPLOAD_PATTERN.test(normalized);
+    if (RECEIVED_CARD_UPDATE_PATTERN.test(normalized)) return true;
+    if (RECEIVED_CARD_TIME_PATTERN.test(normalized) && !hasUpload) return false;
+    if (RECEIVED_CARD_RECEIVED_PATTERN.test(normalized)) return true;
+    // Arabic typo forms of "kimlik" with an upload verb ("رفع الكملك") carry no received verb.
+    return hasUpload && /(?:كملك|كيملك|كمليك)/u.test(normalized);
+}
+
+const EXPIRY_SUBJECT_PATTERN = /(?<![\p{L}\p{N}])(?:randevu[\p{L}\p{N}]*|appointment[\p{L}\p{N}]*|sure[\p{L}\p{N}]*|mehlet[\p{L}\p{N}]*|deadline|period|(?:30|otuz|30-day|30-gun)[\p{L}\p{N}-]*|срок[\p{L}\p{N}]*|запис[\p{L}\p{N}]*|встреч[\p{L}\p{N}]*|mohlet[\p{L}\p{N}]*|wagt[\p{L}\p{N}]*|(?:ال)?(?:موعد|فتره|مهله|مده|ميعاد)[\p{L}\p{N}]*)(?![\p{L}\p{N}])/u;
+const EXPIRY_VERB_PATTERN = /(?<![\p{L}\p{N}])(?:gec(?:ti|miss?|di|ince|en)|bit(?:ti|mis)|dol(?:du|mus)|kacir[\p{L}\p{N}]*|expired?|passed|missed|ended|over|elapsed|прошел[\p{L}\p{N}]*|прошла|прошло|истек[\p{L}\p{N}]*|истёк[\p{L}\p{N}]*|закончил[\p{L}\p{N}]*|пропустил[\p{L}\p{N}]*|gutardy|gutaran|gecdi|انتهي[\p{L}\p{N}]*|انتهت|انتهاء|فات[\p{L}\p{N}]*|مضت|مضي|منتهي[\p{L}\p{N}]*)(?![\p{L}\p{N}])/u;
+const NEW_APPLICATION_PATTERN = /(?:yeni(?:den)?\s+basvur[\p{L}\p{N}]*|new\s+application|new\s+request|apply\s+again|нов[\p{L}\p{N}]*\s+заяв[\p{L}\p{N}]*|подать\s+(?:заявк[\p{L}\p{N}]*\s+)?(?:заново|снова|повторно)|(?:taze|tazeden)\s+arza[\p{L}\p{N}]*|طلب[\p{L}\p{N}]*\s+جديد[\p{L}\p{N}]*|جديد[\p{L}\p{N}]*\s+طلب[\p{L}\p{N}]*)/u;
+const PRIOR_APPLICATION_PATTERN = /(?<![\p{L}\p{N}])(?:onceki|mevcut|eski|zaten|var\s+olan|already|previous|existing|old|earlier|предыдущ[\p{L}\p{N}]*|прежн[\p{L}\p{N}]*|уже|старая|ozalky|ozal|bar\s+bolan|سابق[\p{L}\p{N}]*|قديم[\p{L}\p{N}]*|موجود[\p{L}\p{N}]*)(?![\p{L}\p{N}])/u;
+
+/**
+ * Returns true when the student mentions an expired appointment or 30-day window and wants to start a new
+ * application, or cannot open a new application while a previous or existing one is present.
+ * @param {string} messageContent Raw user message text.
+ * @returns {boolean} True if the deterministic `newApplicationAfterExpiry` handoff applies.
+ */
+export function isNewApplicationAfterExpiryQuestion(messageContent) {
+    if (typeof messageContent !== 'string') return false;
+    if (extractApplicationReferences(messageContent).length > 0) return false;
+    const normalized = evidence.normalizeForEvidence(messageContent);
+    if (!NEW_APPLICATION_PATTERN.test(normalized)) return false;
+    const hasExpiry = EXPIRY_SUBJECT_PATTERN.test(normalized) && EXPIRY_VERB_PATTERN.test(normalized);
+    return hasExpiry || PRIOR_APPLICATION_PATTERN.test(normalized);
+}
+
+const SUPPORTED_MESSAGE_LANGUAGES = Object.freeze(['tr', 'en', 'ru', 'tk', 'ar']);
+const MESSAGE_LANGUAGE_SCRIPT_RATIO = 0.4;
+const TURKMEN_SPECIFIC_LETTERS_PATTERN = /[ýňäž]/u;
+const TURKISH_SPECIFIC_LETTERS_PATTERN = /[ğışçöü]/u;
+const TURKMEN_STRONG_WORDS = new Set([
+    'arza', 'arzamy', 'arzany', 'arzam', 'arzamyn', 'yagday', 'yagdayy', 'resminama', 'resminamalar', 'tabsyrdym',
+    'barlajak', 'tassykla', 'tassyklandy', 'habarlas', 'gorkezmeyar', 'haysy', 'dowam', 'mohlet', 'mohleti',
+    'taze', 'tazeden', 'isleyarin', 'isleyar', 'bolsa', 'bolyar', 'nahili', 'nirede', 'nirede'
+]);
+const TURKMEN_WEAK_WORDS = new Set(['gerek', 'sorag', 'ugrat', 'ibermek', 'barlag']);
+const TURKISH_WORD_STEMS = Object.freeze([
+    'basvur', 'durumum', 'durumu', 'belge', 'nerede', 'nerde', 'nasil', 'ogrenci', 'ikamet', 'sorumu', 'koyabil',
+    'yardim', 'unuttum', 'numaram', 'kimlik', 'yukle', 'merhaba', 'selam', 'uzatma', 'gecis', 'yurt', 'kira',
+    'randevu', 'istiyorum', 'icin', 'nedir', 'tesekkur'
+]);
+const ENGLISH_STRONG_WORDS = new Set([
+    'status', 'application', 'applications', 'documents', 'document', 'forgot', 'residence', 'permit', 'office',
+    'appointment', 'hello', 'please', 'thank', 'thanks', 'question', 'upload', 'waiting', 'extension', 'renewal',
+    'transition', 'dormitory'
+]);
+const ENGLISH_WEAK_WORDS = new Set([
+    'how', 'much', 'time', 'does', 'dose', 'take', 'where', 'when', 'what', 'which', 'the', 'my', 'is', 'are',
+    'can', 'need', 'want', 'long', 'get', 'have', 'you', 'with', 'for', 'to', 'it', 'do', 'i', 'a', 'of', 'new'
+]);
+
+/**
+ * Detects which of the five portal languages the student actually wrote in.
+ * Falls back to `fallbackLanguage` when the text is empty, numeric, a bare reference, unsupported, or ambiguous.
+ * @param {string} messageContent Raw user message text.
+ * @param {string} [fallbackLanguage='tr'] Language to return when detection is not confident.
+ * @returns {'tr'|'en'|'ru'|'tk'|'ar'} Detected message language.
+ */
+export function detectMessageLanguage(messageContent, fallbackLanguage = 'tr') {
+    const fallback = SUPPORTED_MESSAGE_LANGUAGES.includes(fallbackLanguage) ? fallbackLanguage : 'tr';
+    if (typeof messageContent !== 'string') return fallback;
+    const stripped = messageContent
+        .replace(/\bITU-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*\b/gi, ' ')
+        .replace(/https?:\/\/\S+|www\.\S+/gi, ' ')
+        .replace(/\p{N}+/gu, ' ');
+    const letters = stripped.match(ANY_LETTER_PATTERN) || [];
+    if (letters.length < 2) return fallback;
+    const arabicCount = (stripped.match(ARABIC_LETTER_PATTERN) || []).length;
+    const cyrillicCount = (stripped.match(CYRILLIC_LETTER_PATTERN) || []).length;
+    const latinCount = (stripped.match(/\p{Script=Latin}/gu) || []).length;
+    if (arabicCount / letters.length >= MESSAGE_LANGUAGE_SCRIPT_RATIO) return 'ar';
+    if (cyrillicCount / letters.length >= MESSAGE_LANGUAGE_SCRIPT_RATIO) return 'ru';
+    if (latinCount / letters.length < MESSAGE_LANGUAGE_SCRIPT_RATIO) return fallback;
+
+    const lowered = stripped.toLowerCase();
+    // Turkmen-only letters are decisive; Turkish ğ/ı mark Turkish when Turkmen markers are absent.
+    if (TURKMEN_SPECIFIC_LETTERS_PATTERN.test(lowered)) return 'tk';
+    const tokens = evidence.normalizeForEvidence(stripped).match(/[a-z']+/g) || [];
+    const strongTurkmen = tokens.filter((token) => TURKMEN_STRONG_WORDS.has(token));
+    const weakTurkmen = tokens.filter((token) => TURKMEN_WEAK_WORDS.has(token));
+    const hasTurkishOnlyLetter = /[ğıİ]/u.test(stripped);
+    if (!hasTurkishOnlyLetter && (strongTurkmen.length >= 1 || new Set([...strongTurkmen, ...weakTurkmen]).size >= 2)) {
+        return 'tk';
+    }
+    if (hasTurkishOnlyLetter) return 'tr';
+    const turkishWordCount = new Set(
+        tokens.filter((token) => TURKISH_WORD_STEMS.some((stem) => token.startsWith(stem)))
+    ).size;
+    const englishStrong = new Set(tokens.filter((token) => ENGLISH_STRONG_WORDS.has(token)));
+    const englishWeak = new Set(tokens.filter((token) => ENGLISH_WEAK_WORDS.has(token)));
+    const englishScore = englishStrong.size + englishWeak.size;
+    const englishConfident = englishStrong.size >= 1 || englishWeak.size >= 2;
+    if (englishConfident && englishScore > turkishWordCount && !TURKISH_SPECIFIC_LETTERS_PATTERN.test(lowered)) {
+        return 'en';
+    }
+    if (turkishWordCount >= 1 || TURKISH_SPECIFIC_LETTERS_PATTERN.test(lowered)) {
+        // Turkish and Turkmen share Latin script, ş/ç/ö/ü and many loanwords; without Turkish-only
+        // letters (ğ, ı, İ) a Turkmen UI user's message is not treated as a switch to Turkish.
+        return fallback === 'tk' ? 'tk' : 'tr';
+    }
+    return fallback;
+}
+
 const STATUS_NEXT_STEP_MAX_WORDS = 14;
 
 /**
@@ -988,12 +1255,25 @@ export function isStatusNextStepQuestion(messageContent) {
  * @returns {string|null} Localized next-step reply or `null` when this route does not apply.
  */
 export function resolveStatusNextStepReply(lastUserMessage, messages, language) {
+    return resolveStatusNextStep(lastUserMessage, messages, language)?.reply ?? null;
+}
+
+/**
+ * Same as `resolveStatusNextStepReply` but also returns the canonical status so the route can attach
+ * the matching link action (draft -> resume page, otherwise tracking page).
+ * @param {string} lastUserMessage Latest sanitized user turn.
+ * @param {Array<{role?: string, content?: string}>} messages Full sanitized conversation messages.
+ * @param {string} language Portal language (`tr`, `en`, `ru`, `tk`, `ar`).
+ * @returns {{reply: string, status: string}|null} Reply and status, or `null` when this route does not apply.
+ */
+export function resolveStatusNextStep(lastUserMessage, messages, language) {
     if (!Array.isArray(messages) || messages.length < 2) return null;
     if (!isStatusNextStepQuestion(lastUserMessage)) return null;
     const priorMessages = messages.slice(0, -1);
     const status = extractMostRecentStatusFromHistory(priorMessages, language);
     if (!status) return null;
-    return getStatusNextStepText(status, language);
+    const reply = getStatusNextStepText(status, language);
+    return reply ? { reply, status } : null;
 }
 
 /**
@@ -1195,6 +1475,11 @@ function isUnsafeModelReplyText(trimmedText) {
     if (Object.keys(CHATBOT_TOOLS).some((toolName) => trimmedText.includes(toolName))) {
         return true;
     }
+    // Internal snake_case topic keys (forgot_reference, application_steps, ...) must never reach students.
+    const lowerText = trimmedText.toLowerCase();
+    if (SNAKE_CASE_TOPIC_KEYS.some((topic) => lowerText.includes(topic))) {
+        return true;
+    }
     if (trimmedText.startsWith('<|python_tag|>')) {
         return true;
     }
@@ -1289,7 +1574,7 @@ function renderDocumentToolReply(toolOutput, language, handoffRequested = false,
     }
     return routeResult({
         reply: buildMissingDocumentsQuestion(toolOutput?.missing || [], language),
-        actions
+        actions: [...actions, ...buildMissingDocumentQuickReplies(toolOutput?.missing || [], language)]
     });
 }
 
@@ -1439,9 +1724,13 @@ export async function handlePublicChat(request, environment, requestId, executio
         const repositories = await runFailClosedRateLimit(() => createRepositories(environment));
         await runFailClosedRateLimit(() => enforceRateLimit(repositories, request, CHATBOT_RATE_LIMIT));
 
-        const validated = validateChatInput(body);
-        const sanitizedMessages = stripUntrustedHistoryTurns(validated.messages);
+        const validatedInput = validateChatInput(body);
+        const sanitizedMessages = stripUntrustedHistoryTurns(validatedInput.messages);
         const lastUserMessage = sanitizedMessages[sanitizedMessages.length - 1].content;
+        // Reply in the language the student actually wrote in; the UI language is only the fallback.
+        const replyLanguage = detectMessageLanguage(lastUserMessage, validatedInput.language);
+        // `validated.language` below is the reply language; the UI locale stays in `validatedInput.language`.
+        const validated = { ...validatedInput, language: replyLanguage };
         const previousAssistantMessage = sanitizedMessages.length >= 2
             ? sanitizedMessages[sanitizedMessages.length - 2]
             : null;
@@ -1497,6 +1786,28 @@ export async function handlePublicChat(request, environment, requestId, executio
                 actions: []
             });
         }
+        if (isNewApplicationAfterExpiryQuestion(lastUserMessage)) {
+            outcome = 'handoff';
+            return routeResult({
+                reply: getChatbotFixedText('newApplicationAfterExpiry', replyLanguage),
+                actions: [{ type: 'inquiry' }]
+            });
+        }
+        if (isReceivedCardUpdateQuestion(lastUserMessage)) {
+            outcome = 'knowledge';
+            return routeResult({
+                reply: getChatbotFixedText('receivedCardUpdate', replyLanguage),
+                actions: []
+            });
+        }
+        if (isForgotReferenceQuestion(lastUserMessage)) {
+            const emailProblem = hasEmailAccessProblem(lastUserMessage);
+            outcome = emailProblem ? 'handoff' : 'knowledge';
+            return routeResult({
+                reply: readKnowledge('forgot_reference', validated.language).text,
+                actions: emailProblem ? [{ type: 'inquiry' }] : []
+            });
+        }
         if (isStudentCardQuestion(lastUserMessage)) {
             outcome = 'knowledge';
             return routeResult({
@@ -1522,10 +1833,12 @@ export async function handlePublicChat(request, environment, requestId, executio
             outcome = 'knowledge';
             return routeResult({
                 reply: readKnowledge('processing_time', validated.language).text,
-                actions: []
+                actions: getKnowledgeLinkActions('processing_time')
             });
         }
-        if (isStatusQuestionWithoutReference(lastUserMessage)) {
+        const isTimeFollowUpAfterStatus = asksSpecificTimeOrDate(lastUserMessage)
+            && extractMostRecentStatusFromHistory(sanitizedMessages.slice(0, -1), validated.language) !== null;
+        if (!isTimeFollowUpAfterStatus && isStatusQuestionWithoutReference(lastUserMessage)) {
             const invalidAttemptCount = sanitizedMessages
                 .filter((message) => message.role === 'user' && isInvalidReferenceOrStudentNumberAttempt(message.content))
                 .length;
@@ -1542,7 +1855,10 @@ export async function handlePublicChat(request, environment, requestId, executio
                 actions: []
             });
         }
-        if (isInvalidReferenceOrStudentNumberAttempt(lastUserMessage)) {
+        if (
+            isInvalidReferenceOrStudentNumberAttempt(lastUserMessage)
+            && shouldTreatStudentNumberAsInvalidReference(lastUserMessage, previousAssistantMessage, validated.language)
+        ) {
             const invalidAttemptCount = sanitizedMessages
                 .filter((message) => message.role === 'user' && isInvalidReferenceOrStudentNumberAttempt(message.content))
                 .length;
@@ -1568,16 +1884,18 @@ export async function handlePublicChat(request, environment, requestId, executio
                 actions: [{ type: 'inquiry' }]
             });
         }
-        const statusNextStepReply = resolveStatusNextStepReply(
+        const statusNextStep = resolveStatusNextStep(
             lastUserMessage,
             sanitizedMessages,
             validated.language
         );
-        if (statusNextStepReply) {
+        if (statusNextStep) {
             outcome = 'status_next_step';
             return routeResult({
-                reply: statusNextStepReply,
-                actions: []
+                reply: statusNextStep.reply,
+                actions: statusNextStep.status === 'draft'
+                    ? [{ type: 'link', href: '/basvuruya-devam-et/', label_key: 'chatbotOpenResume' }]
+                    : [{ type: 'link', href: '/basvurum/', label_key: 'chatbotOpenTracking' }]
             });
         }
 
@@ -1687,6 +2005,7 @@ export async function handlePublicChat(request, environment, requestId, executio
             let lastDocumentFacts = null;
             let lastMissingDocumentFields = null;
             let lastKnowledgeText = null;
+            let lastKnowledgeTopic = null;
             let failedToolRounds = 0;
 
             for (let modelCall = 1; modelCall <= CHATBOT_MAX_MODEL_CALLS; modelCall += 1) {
@@ -1766,6 +2085,7 @@ export async function handlePublicChat(request, environment, requestId, executio
                         }
                         if (call.name === 'lookup_knowledge' && typeof output?.text === 'string' && output.text.trim()) {
                             lastKnowledgeText = output.text;
+                            lastKnowledgeTopic = typeof call.arguments?.topic === 'string' ? call.arguments.topic : null;
                         }
                         toolPayload = output;
                     } catch {
@@ -1848,13 +2168,19 @@ export async function handlePublicChat(request, environment, requestId, executio
                 const actions = handoffRequested ? [{ type: 'inquiry' }] : [];
                 return routeResult({
                     reply: buildMissingDocumentsQuestion(lastMissingDocumentFields, validated.language),
-                    actions
+                    actions: [
+                        ...actions,
+                        ...buildMissingDocumentQuickReplies(lastMissingDocumentFields, validated.language)
+                    ]
                 });
             }
 
             if (lastKnowledgeText && !hasDocumentListIntent) {
                 outcome = 'ok';
-                const actions = handoffRequested ? [{ type: 'inquiry' }] : [];
+                const actions = [
+                    ...(handoffRequested ? [{ type: 'inquiry' }] : []),
+                    ...getKnowledgeLinkActions(lastKnowledgeTopic)
+                ];
                 return routeResult({
                     reply: lastKnowledgeText,
                     actions
@@ -1969,7 +2295,8 @@ export async function handlePublicChat(request, environment, requestId, executio
                 });
             }
 
-            if (looksLikeBareTransferOffer(trimmedText)) {
+            const plainReply = sanitizePlainChatReply(trimmedText).trim();
+            if (looksLikeBareTransferOffer(plainReply)) {
                 outcome = 'handoff';
                 return routeResult({
                     reply: CHATBOT_HANDOFF_TEXT[validated.language] || CHATBOT_HANDOFF_TEXT.tr,
@@ -1979,7 +2306,7 @@ export async function handlePublicChat(request, environment, requestId, executio
 
             outcome = 'ok';
             const actions = handoffRequested ? [{ type: 'inquiry' }] : [];
-            return routeResult({ reply: trimmedText, actions });
+            return routeResult({ reply: plainReply || trimmedText, actions });
         } catch (error) {
             if (hasDocumentListIntent) {
                 outcome = 'ok';
@@ -2002,7 +2329,7 @@ export async function handlePublicChat(request, environment, requestId, executio
             environment,
             executionContext,
             requestedSessionId: validated.sessionId,
-            language: validated.language,
+            language: validatedInput.language,
             userText: lastUserMessage,
             assistantText: replyBody.reply,
             outcome,

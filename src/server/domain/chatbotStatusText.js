@@ -78,11 +78,11 @@ export const CHATBOT_STATUS_FIXED_TEXTS = Object.freeze({
         ar: 'لم يتم العثور على طلب متاح للعرض بهذا الرقم المرجعي. يرجى التحقق من الرقم والمحاولة مرة أخرى، أو استخدام نموذج الأسئلة في الصفحة الرئيسية للتواصل مع مكتب الطلاب الدوليين.'
     }),
     unknownStatus: Object.freeze({
-        tr: 'Başvurunuz işlem sürecindedir. Güncel durum ve ayrıntılar için /basvurum/ sayfasını inceleyebilirsiniz.',
-        en: 'Your application is in progress. Please see /basvurum/ for current details.',
-        ru: 'Ваша заявка находится в обработке. Актуальные подробности можно посмотреть на странице /basvurum/.',
-        tk: 'Arzaňyz işlenýär. Häzirki jikme-jik maglumatlar üçin /basvurum/ sahypasyny görüň.',
-        ar: 'طلبك قيد المعالجة. يرجى مراجعة صفحة /basvurum/ للاطلاع على التفاصيل الحالية.'
+        tr: 'Başvurunuz işlem sürecindedir. Güncel durum ve ayrıntılar için "Başvurumu Sorgula" sayfasını inceleyebilirsiniz.',
+        en: 'Your application is in progress. Please see the "Track my application" page for current details.',
+        ru: 'Ваша заявка находится в обработке. Актуальные подробности можно посмотреть на странице «Проверить статус заявки».',
+        tk: 'Arzaňyz işlenýär. Häzirki jikme-jik maglumatlar üçin «Arzamyň ýagdaýyny barla» sahypasyny görüň.',
+        ar: 'طلبك قيد المعالجة. يرجى مراجعة صفحة «تتبّع طلبي» للاطلاع على التفاصيل الحالية.'
     }),
     multipleReferences: Object.freeze({
         tr: 'Lütfen tek seferde yalnızca bir başvuru numarası (örneğin ITU-XXXX-XXXX) gönderin.',
@@ -95,15 +95,24 @@ export const CHATBOT_STATUS_FIXED_TEXTS = Object.freeze({
 
 const STATUS_SUMMARY_TEMPLATES = Object.freeze({
     tr: (statusLabel, counts) =>
-        `Başvuru durumu: ${statusLabel}. Belgeler: ${counts.approved} onaylandı, ${counts.waiting} inceleme bekliyor, ${counts.actionNeeded} işlem gerektiriyor. Ayrıntılar ve belge mesajları için /basvurum/ sayfasını inceleyebilirsiniz.`,
+        `Başvuru durumu: ${statusLabel}. Belgeler: ${counts.approved} onaylandı, ${counts.waiting} inceleme bekliyor, ${counts.actionNeeded} işlem gerektiriyor. Ayrıntılar ve belge mesajları için "Başvurumu Sorgula" sayfasını inceleyebilirsiniz.`,
     en: (statusLabel, counts) =>
-        `Application status: ${statusLabel}. Documents: ${counts.approved} approved, ${counts.waiting} waiting for review, ${counts.actionNeeded} needing action. You can view full details and office messages on /basvurum/.`,
+        `Application status: ${statusLabel}. Documents: ${counts.approved} approved, ${counts.waiting} waiting for review, ${counts.actionNeeded} needing action. You can view full details and office messages on the "Track my application" page.`,
     ru: (statusLabel, counts) =>
-        `Статус заявки: ${statusLabel}. Документы: ${counts.approved} одобрено, ${counts.waiting} ожидают проверки, ${counts.actionNeeded} требуют действий. Подробности и сообщения офиса доступны на странице /basvurum/.`,
+        `Статус заявки: ${statusLabel}. Документы: ${counts.approved} одобрено, ${counts.waiting} ожидают проверки, ${counts.actionNeeded} требуют действий. Подробности и сообщения офиса доступны на странице «Проверить статус заявки».`,
     tk: (statusLabel, counts) =>
-        `Arzanyň ýagdaýy: ${statusLabel}. Resminamalar: ${counts.approved} tassyklandy, ${counts.waiting} barlaga garaşýar, ${counts.actionNeeded} hereket talap edýär. Jikme-jik maglumatlar we ofis habarlary üçin /basvurum/ sahypasyny görüň.`,
+        `Arzanyň ýagdaýy: ${statusLabel}. Resminamalar: ${counts.approved} tassyklandy, ${counts.waiting} barlaga garaşýar, ${counts.actionNeeded} hereket talap edýär. Jikme-jik maglumatlar we ofis habarlary üçin «Arzamyň ýagdaýyny barla» sahypasyny görüň.`,
     ar: (statusLabel, counts) =>
-        `حالة الطلب: ${statusLabel}. المستندات: ${counts.approved} تمت الموافقة عليها، ${counts.waiting} بانتظار المراجعة، ${counts.actionNeeded} تتطلب إجراءً. يمكنك الاطلاع على التفاصيل الكاملة ورسائل المكتب في صفحة /basvurum/.`
+        `حالة الطلب: ${statusLabel}. المستندات: ${counts.approved} تمت الموافقة عليها، ${counts.waiting} بانتظار المراجعة، ${counts.actionNeeded} تتطلب إجراءً. يمكنك الاطلاع على التفاصيل الكاملة ورسائل المكتب في صفحة «تتبّع طلبي».`
+});
+
+// Page names embedded in status summaries; legacy raw path kept so older history still parses.
+const STATUS_SUMMARY_TRACKING_PAGE_NAMES = Object.freeze({
+    tr: Object.freeze(['"Başvurumu Sorgula"', '/basvurum/']),
+    en: Object.freeze(['"Track my application"', '/basvurum/']),
+    ru: Object.freeze(['«Проверить статус заявки»', '/basvurum/']),
+    tk: Object.freeze(['«Arzamyň ýagdaýyny barla»', '/basvurum/']),
+    ar: Object.freeze(['«تتبّع طلبي»', '/basvurum/'])
 });
 
 const STATUS_SUMMARY_PREFIXES = Object.freeze({
@@ -152,123 +161,123 @@ function formatMigrationMissingNotice(language, isoDeadline) {
 export const STATUS_NEXT_STEP_TEXTS = Object.freeze({
     draft: Object.freeze({
         // DRAFT: needs office approval
-        tr: 'Başvurunuz henüz taslak aşamasındadır ve Uluslararası Öğrenci Ofisine gönderilmemiştir. Başvurunuzu tamamlayıp göndermek için ITU başvuru numaranız ve öğrenci numaranızla /basvuruya-devam-et/ sayfasından devam edin.',
+        tr: 'Başvurunuz henüz taslak aşamasındadır ve Uluslararası Öğrenci Ofisine gönderilmemiştir. Başvurunuzu tamamlayıp göndermek için ITU başvuru numaranız ve öğrenci numaranızla "Başvuruma Devam Et" sayfasından devam edin.',
         // DRAFT: needs office approval
-        en: 'Your application is still a draft and has not been submitted to the International Student Office yet. Continue via /basvuruya-devam-et/ using your ITU application number and student number to complete and submit it.',
+        en: 'Your application is still a draft and has not been submitted to the International Student Office yet. Continue via "Continue My Application" using your ITU application number and student number to complete and submit it.',
         // DRAFT: needs office approval
-        ru: 'Ваша заявка всё ещё находится в статусе черновика и пока не отправлена в Международный студенческий офис. Чтобы завершить и отправить её, перейдите на страницу /basvuruya-devam-et/ с номером ITU и номером студента.',
+        ru: 'Ваша заявка всё ещё находится в статусе черновика и пока не отправлена в Международный студенческий офис. Чтобы завершить и отправить её, перейдите на страницу «Продолжить заявку» с номером ITU и номером студента.',
         // DRAFT: needs office approval
-        tk: 'Arzaňyz heniz taslama tapgyrynda we Halkara talyplar ofisine iberilmedi. Onuň doldurylyşyny tamamlap ibermek üçin ITU arza belgiňiz we talyp belgiňiz bilen /basvuruya-devam-et/ sahypasyndan dowam ediň.',
+        tk: 'Arzaňyz heniz taslama tapgyrynda we Halkara talyplar ofisine iberilmedi. Onuň doldurylyşyny tamamlap ibermek üçin ITU arza belgiňiz we talyp belgiňiz bilen «Arzama dowam et» sahypasyndan dowam ediň.',
         // DRAFT: needs office approval
-        ar: 'طلبك لا يزال في مرحلة المسودة ولم يُرسل بعد إلى مكتب الطلاب الدوليين. للمتابعة وإكمال الطلب وإرساله، استخدم صفحة /basvuruya-devam-et/ برقم الطلب ITU ورقم الطالب.'
+        ar: 'طلبك لا يزال في مرحلة المسودة ولم يُرسل بعد إلى مكتب الطلاب الدوليين. للمتابعة وإكمال الطلب وإرساله، استخدم صفحة «متابعة طلبي» برقم الطلب ITU ورقم الطالب.'
     }),
     submitted: Object.freeze({
         // DRAFT: needs office approval
-        tr: 'Başvurunuz Uluslararası Öğrenci Ofisine iletilmiştir ve inceleme sırasındadır; şu an yapmanız gereken ek bir işlem yoktur. Güncel durum ve olası ofis mesajları için /basvurum/ sayfasını takip edebilirsiniz.',
+        tr: 'Başvurunuz Uluslararası Öğrenci Ofisine iletilmiştir ve inceleme sırasındadır; şu an yapmanız gereken ek bir işlem yoktur. Güncel durum ve olası ofis mesajları için "Başvurumu Sorgula" sayfasını takip edebilirsiniz.',
         // DRAFT: needs office approval
-        en: 'Your application has been submitted to the International Student Office and is waiting for review; no action is needed from you right now. You can follow /basvurum/ for updates and any office messages.',
+        en: 'Your application has been submitted to the International Student Office and is waiting for review; no action is needed from you right now. You can follow the "Track my application" page for updates and any office messages.',
         // DRAFT: needs office approval
-        ru: 'Ваша заявка отправлена в Международный студенческий офис и ожидает проверки; сейчас от вас не требуется дополнительных действий. Следите за обновлениями и возможными сообщениями офиса на странице /basvurum/.',
+        ru: 'Ваша заявка отправлена в Международный студенческий офис и ожидает проверки; сейчас от вас не требуется дополнительных действий. Следите за обновлениями и возможными сообщениями офиса на странице «Проверить статус заявки».',
         // DRAFT: needs office approval
-        tk: 'Arzaňyz Halkara talyplar ofisine iberildi we barlaga garaşýar; häzirki wagtda sizden goşmaça hereket talap edilmeýär. Täzelikleri we ofis habarlaryny /basvurum/ sahypasyndan yzarlap bilersiňiz.',
+        tk: 'Arzaňyz Halkara talyplar ofisine iberildi we barlaga garaşýar; häzirki wagtda sizden goşmaça hereket talap edilmeýär. Täzelikleri we ofis habarlaryny «Arzamyň ýagdaýyny barla» sahypasyndan yzarlap bilersiňiz.',
         // DRAFT: needs office approval
-        ar: 'تم إرسال طلبك إلى مكتب الطلاب الدوليين وهو بانتظار المراجعة، ولا يلزمك القيام بأي إجراء إضافي حالياً. يمكنك متابعة التحديثات وأي رسائل من المكتب عبر صفحة /basvurum/.'
+        ar: 'تم إرسال طلبك إلى مكتب الطلاب الدوليين وهو بانتظار المراجعة، ولا يلزمك القيام بأي إجراء إضافي حالياً. يمكنك متابعة التحديثات وأي رسائل من المكتب عبر صفحة «تتبّع طلبي».'
     }),
     under_review: Object.freeze({
         // DRAFT: needs office approval
-        tr: 'Başvurunuz ve belgeleriniz şu anda Uluslararası Öğrenci Ofisi tarafından incelenmektedir; ek bir belge istenmedikçe yapmanız gereken bir işlem yoktur. Gelişmeler ve ofis notları için /basvurum/ sayfasını kontrol edebilirsiniz.',
+        tr: 'Başvurunuz ve belgeleriniz şu anda Uluslararası Öğrenci Ofisi tarafından incelenmektedir; ek bir belge istenmedikçe yapmanız gereken bir işlem yoktur. Gelişmeler ve ofis notları için "Başvurumu Sorgula" sayfasını kontrol edebilirsiniz.',
         // DRAFT: needs office approval
-        en: 'The International Student Office is currently reviewing your application and documents; no action is needed unless a document update is requested. Check /basvurum/ for updates and office messages.',
+        en: 'The International Student Office is currently reviewing your application and documents; no action is needed unless a document update is requested. Check the "Track my application" page for updates and office messages.',
         // DRAFT: needs office approval
-        ru: 'Международный студенческий офис сейчас проверяет вашу заявку и документы; никаких действий не требуется, если только не будет запрошено обновление документа. Проверяйте ход рассмотрения и сообщения офиса на странице /basvurum/.',
+        ru: 'Международный студенческий офис сейчас проверяет вашу заявку и документы; никаких действий не требуется, если только не будет запрошено обновление документа. Проверяйте ход рассмотрения и сообщения офиса на странице «Проверить статус заявки».',
         // DRAFT: needs office approval
-        tk: 'Arzaňyz we resminamalaryňyz häzir Halkara talyplar ofisi tarapyndan gözden geçirilýär; resminama täzelenmegi soralmasa, etmeli işiňiz ýokdur. Öňegidişlik we ofis bellikleri üçin /basvurum/ sahypasyny barlaň.',
+        tk: 'Arzaňyz we resminamalaryňyz häzir Halkara talyplar ofisi tarapyndan gözden geçirilýär; resminama täzelenmegi soralmasa, etmeli işiňiz ýokdur. Öňegidişlik we ofis bellikleri üçin «Arzamyň ýagdaýyny barla» sahypasyny barlaň.',
         // DRAFT: needs office approval
-        ar: 'يقوم مكتب الطلاب الدوليين حالياً بمراجعة طلبك ومستنداتك، ولا يلزمك القيام بأي إجراء ما لم يُطلب منك تحديث مستند. تابع التطورات وملاحظات المكتب عبر صفحة /basvurum/.'
+        ar: 'يقوم مكتب الطلاب الدوليين حالياً بمراجعة طلبك ومستنداتك، ولا يلزمك القيام بأي إجراء ما لم يُطلب منك تحديث مستند. تابع التطورات وملاحظات المكتب عبر صفحة «تتبّع طلبي».'
     }),
     resubmission_required: Object.freeze({
         // DRAFT: needs office approval
-        tr: 'Ofis, incelemenin devam edebilmesi için bir veya daha fazla belgenin yeniden yüklenmesini istemiştir. ITU başvuru numaranız ve öğrenci numaranızla /basvurum/ sayfasına girip ofis açıklamasını okuyun ve yalnızca istenen belge kartından yeni dosyayı yükleyin.',
+        tr: 'Ofis, incelemenin devam edebilmesi için bir veya daha fazla belgenin yeniden yüklenmesini istemiştir. ITU başvuru numaranız ve öğrenci numaranızla "Başvurumu Sorgula" sayfasına girip ofis açıklamasını okuyun ve yalnızca istenen belge kartından yeni dosyayı yükleyin.',
         // DRAFT: needs office approval
-        en: 'The office has requested a replacement upload for one or more documents before review can continue. Sign in on /basvurum/ with your ITU application number and student number, read the office message, and upload the requested document there.',
+        en: 'The office has requested a replacement upload for one or more documents before review can continue. Sign in on the "Track my application" page with your ITU application number and student number, read the office message, and upload the requested document there.',
         // DRAFT: needs office approval
-        ru: 'Офис запросил повторную загрузку одного или нескольких документов, чтобы продолжить проверку. Войдите на страницу /basvurum/ с номером ITU и номером студента, прочитайте комментарий офиса и загрузите запрашиваемый документ.',
+        ru: 'Офис запросил повторную загрузку одного или нескольких документов, чтобы продолжить проверку. Войдите на страницу «Проверить статус заявки» с номером ITU и номером студента, прочитайте комментарий офиса и загрузите запрашиваемый документ.',
         // DRAFT: needs office approval
-        tk: 'Barlagyň dowam etmegi üçin ofis bir ýa-da birnäçe resminamany täzeden ýüklemegi sorady. ITU arza belgiňiz we talyp belgiňiz bilen /basvurum/ sahypasyna girip, ofis belliklerini okaň we soralan resminamany şol ýerden ýükläň.',
+        tk: 'Barlagyň dowam etmegi üçin ofis bir ýa-da birnäçe resminamany täzeden ýüklemegi sorady. ITU arza belgiňiz we talyp belgiňiz bilen «Arzamyň ýagdaýyny barla» sahypasyna girip, ofis belliklerini okaň we soralan resminamany şol ýerden ýükläň.',
         // DRAFT: needs office approval
-        ar: 'طلب المكتب إعادة رفع مستند واحد أو أكثر حتى تتمكن المراجعة من الاستمرار. سجّل الدخول في صفحة /basvurum/ برقم الطلب ITU ورقم الطالب، واقرأ ملاحظة المكتب، ثم ارفع المستند المطلوب هناك.'
+        ar: 'طلب المكتب إعادة رفع مستند واحد أو أكثر حتى تتمكن المراجعة من الاستمرار. سجّل الدخول في صفحة «تتبّع طلبي» برقم الطلب ITU ورقم الطالب، واقرأ ملاحظة المكتب، ثم ارفع المستند المطلوب هناك.'
     }),
     approved_for_processing: Object.freeze({
         // DRAFT: needs office approval
-        tr: 'Belgeleriniz Uluslararası Öğrenci Ofisi tarafından işleme alınmak üzere onaylanmıştır ve dosyanız Göç İdaresine iletilmeyi beklemektedir. Şu an yapmanız gereken bir işlem yoktur; güncellemeleri /basvurum/ sayfasından izleyebilirsiniz.',
+        tr: 'Belgeleriniz Uluslararası Öğrenci Ofisi tarafından işleme alınmak üzere onaylanmıştır ve dosyanız Göç İdaresine iletilmeyi beklemektedir. Şu an yapmanız gereken bir işlem yoktur; güncellemeleri "Başvurumu Sorgula" sayfasından izleyebilirsiniz.',
         // DRAFT: needs office approval
-        en: 'Your documents have been approved for processing by the International Student Office and your file is awaiting forwarding to the Migration Authority. No action is needed from you right now; follow /basvurum/ for updates.',
+        en: 'Your documents have been approved for processing by the International Student Office and your file is awaiting forwarding to the Migration Authority. No action is needed from you right now; follow the "Track my application" page for updates.',
         // DRAFT: needs office approval
-        ru: 'Ваши документы одобрены Международным студенческим офисом для обработки, и дело ожидает передачи в Миграционное управление. Сейчас от вас ничего не требуется; отслеживайте обновления на странице /basvurum/.',
+        ru: 'Ваши документы одобрены Международным студенческим офисом для обработки, и дело ожидает передачи в Миграционное управление. Сейчас от вас ничего не требуется; отслеживайте обновления на странице «Проверить статус заявки».',
         // DRAFT: needs office approval
-        tk: 'Resminamalaryňyz Halkara talyplar ofisi tarapyndan işlemek üçin tassyklandy we faýlyňyz Migrasiýa edarasyna iberilmäge garaşýar. Häzir sizden hereket talap edilmeýär; täzelikleri /basvurum/ sahypasyndan yzarlaň.',
+        tk: 'Resminamalaryňyz Halkara talyplar ofisi tarapyndan işlemek üçin tassyklandy we faýlyňyz Migrasiýa edarasyna iberilmäge garaşýar. Häzir sizden hereket talap edilmeýär; täzelikleri «Arzamyň ýagdaýyny barla» sahypasyndan yzarlaň.',
         // DRAFT: needs office approval
-        ar: 'تمت الموافقة على مستنداتك للمعالجة من قِبل مكتب الطلاب الدوليين، وينتظر ملفك الإحالة إلى إدارة الهجرة. لا يلزمك أي إجراء حالياً؛ تابع التحديثات عبر صفحة /basvurum/.'
+        ar: 'تمت الموافقة على مستنداتك للمعالجة من قِبل مكتب الطلاب الدوليين، وينتظر ملفك الإحالة إلى إدارة الهجرة. لا يلزمك أي إجراء حالياً؛ تابع التحديثات عبر صفحة «تتبّع طلبي».'
     }),
     sent_to_migration: Object.freeze({
         // DRAFT: needs office approval
-        tr: 'Dosyanız Göç İdaresine iletilmiştir; ikamet izni kararı yalnızca Göç İdaresine aittir. Bu aşamada portal üzerinden yapmanız gereken başka bir işlem yoktur; güncellemeleri /basvurum/ sayfasından takip edebilirsiniz.',
+        tr: 'Dosyanız Göç İdaresine iletilmiştir; ikamet izni kararı yalnızca Göç İdaresine aittir. Bu aşamada portal üzerinden yapmanız gereken başka bir işlem yoktur; güncellemeleri "Başvurumu Sorgula" sayfasından takip edebilirsiniz.',
         // DRAFT: needs office approval
-        en: 'Your file is with the Migration Authority (Göç İdaresi), and the residence permit decision belongs solely to it. No further action is needed from you on this portal; you can follow /basvurum/ for updates.',
+        en: 'Your file is with the Migration Authority (Göç İdaresi), and the residence permit decision belongs solely to it. No further action is needed from you on this portal; you can follow the "Track my application" page for updates.',
         // DRAFT: needs office approval
-        ru: 'Ваше дело передано в Миграционное управление (Göç İdaresi), и решение по ВНЖ принимает исключительно оно. На этом этапе от вас больше не требуется действий на портале; следите за обновлениями на странице /basvurum/.',
+        ru: 'Ваше дело передано в Миграционное управление (Göç İdaresi), и решение по ВНЖ принимает исключительно оно. На этом этапе от вас больше не требуется действий на портале; следите за обновлениями на странице «Проверить статус заявки».',
         // DRAFT: needs office approval
-        tk: 'Faýlyňyz Migrasiýa edarasyna (Göç İdaresi) iberildi we ýaşaýyş rugsady boýunça karar diňe şol edara degişlidir. Bu tapgyrda portalda sizden başga hereket talap edilmeýär; täzelikleri /basvurum/ sahypasyndan yzarlap bilersiňiz.',
+        tk: 'Faýlyňyz Migrasiýa edarasyna (Göç İdaresi) iberildi we ýaşaýyş rugsady boýunça karar diňe şol edara degişlidir. Bu tapgyrda portalda sizden başga hereket talap edilmeýär; täzelikleri «Arzamyň ýagdaýyny barla» sahypasyndan yzarlap bilersiňiz.',
         // DRAFT: needs office approval
-        ar: 'ملفك لدى إدارة الهجرة (Göç İdaresi)، وقرار تصريح الإقامة يعود لها وحدها. لا يُطلب منك أي إجراء إضافي عبر البوابة في هذه المرحلة؛ ويمكنك متابعة التحديثات في صفحة /basvurum/.'
+        ar: 'ملفك لدى إدارة الهجرة (Göç İdaresi)، وقرار تصريح الإقامة يعود لها وحدها. لا يُطلب منك أي إجراء إضافي عبر البوابة في هذه المرحلة؛ ويمكنك متابعة التحديثات في صفحة «تتبّع طلبي».'
     }),
     migration_approved: Object.freeze({
         // DRAFT: needs office approval
-        tr: 'Başvurunuz Göç İdaresi tarafından onaylanmıştır ve dosyanız tamamlanma aşamasındadır. Ayrıntılar ve olası ofis mesajları için /basvurum/ sayfasını kontrol edebilirsiniz.',
+        tr: 'Başvurunuz Göç İdaresi tarafından onaylanmıştır ve dosyanız tamamlanma aşamasındadır. Ayrıntılar ve olası ofis mesajları için "Başvurumu Sorgula" sayfasını kontrol edebilirsiniz.',
         // DRAFT: needs office approval
-        en: 'Your application has been approved by the Migration Authority and is moving to completion. Check /basvurum/ for full details and any office messages.',
+        en: 'Your application has been approved by the Migration Authority and is moving to completion. Check the "Track my application" page for full details and any office messages.',
         // DRAFT: needs office approval
-        ru: 'Ваша заявка одобрена Миграционным управлением и переходит к завершению. Проверьте страницу /basvurum/, чтобы увидеть подробности и возможные сообщения офиса.',
+        ru: 'Ваша заявка одобрена Миграционным управлением и переходит к завершению. Проверьте страницу «Проверить статус заявки», чтобы увидеть подробности и возможные сообщения офиса.',
         // DRAFT: needs office approval
-        tk: 'Arzaňyz Migrasiýa edarasy tarapyndan tassyklandy we tamamlanma tapgyryna geçýär. Jikme-jik maglumatlar we ofis habarlary üçin /basvurum/ sahypasyny barlaň.',
+        tk: 'Arzaňyz Migrasiýa edarasy tarapyndan tassyklandy we tamamlanma tapgyryna geçýär. Jikme-jik maglumatlar we ofis habarlary üçin «Arzamyň ýagdaýyny barla» sahypasyny barlaň.',
         // DRAFT: needs office approval
-        ar: 'وافقت إدارة الهجرة على طلبك وينتقل الملف إلى مرحلة الإكمال. راجع صفحة /basvurum/ للاطلاع على التفاصيل وأي رسائل من المكتب.'
+        ar: 'وافقت إدارة الهجرة على طلبك وينتقل الملف إلى مرحلة الإكمال. راجع صفحة «تتبّع طلبي» للاطلاع على التفاصيل وأي رسائل من المكتب.'
     }),
     completed: Object.freeze({
         // DRAFT: needs office approval
-        tr: 'Bu portaldaki başvuru süreciniz tamamlanmıştır; portal üzerinden yapmanız gereken başka bir işlem yoktur. Ayrıntılar için /basvurum/ sayfasını inceleyebilir, özel bir sorunuz varsa ana sayfadaki soru formunu kullanabilirsiniz.',
+        tr: 'Bu portaldaki başvuru süreciniz tamamlanmıştır; portal üzerinden yapmanız gereken başka bir işlem yoktur. Ayrıntılar için "Başvurumu Sorgula" sayfasını inceleyebilir, özel bir sorunuz varsa ana sayfadaki soru formunu kullanabilirsiniz.',
         // DRAFT: needs office approval
-        en: 'Your application process on this portal is completed, and no further portal action is needed. You can review details on /basvurum/ or send any specific question through the home page question form.',
+        en: 'Your application process on this portal is completed, and no further portal action is needed. You can review details on the "Track my application" page or send any specific question through the home page question form.',
         // DRAFT: needs office approval
-        ru: 'Обработка вашей заявки на этом портале завершена, и дополнительных действий на портале не требуется. Вы можете посмотреть детали на странице /basvurum/ или задать конкретный вопрос через форму на главной странице.',
+        ru: 'Обработка вашей заявки на этом портале завершена, и дополнительных действий на портале не требуется. Вы можете посмотреть детали на странице «Проверить статус заявки» или задать конкретный вопрос через форму на главной странице.',
         // DRAFT: needs office approval
-        tk: 'Bu portaldaky arza işiňiz tamamlandy we portalda başga hereket gerek däl. Jikme-jik maglumatlary /basvurum/ sahypasyndan görüp ýa-da aýratyn soragyňyz bolsa baş sahypadaky sorag formasyndan iberip bilersiňiz.',
+        tk: 'Bu portaldaky arza işiňiz tamamlandy we portalda başga hereket gerek däl. Jikme-jik maglumatlary «Arzamyň ýagdaýyny barla» sahypasyndan görüp ýa-da aýratyn soragyňyz bolsa baş sahypadaky sorag formasyndan iberip bilersiňiz.',
         // DRAFT: needs office approval
-        ar: 'اكتملت إجراءات طلبك على هذه البوابة ولا يلزمك أي إجراء آخر عبرها. يمكنك مراجعة التفاصيل في صفحة /basvurum/ أو إرسال أي استفسار خاص عبر نموذج الأسئلة في الصفحة الرئيسية.'
+        ar: 'اكتملت إجراءات طلبك على هذه البوابة ولا يلزمك أي إجراء آخر عبرها. يمكنك مراجعة التفاصيل في صفحة «تتبّع طلبي» أو إرسال أي استفسار خاص عبر نموذج الأسئلة في الصفحة الرئيسية.'
     }),
     cancelled: Object.freeze({
         // DRAFT: needs office approval
-        tr: 'Bu başvuru iptal edilmiştir ve artık aktif değildir. Ayrıntılar ve ofis mesajları için /basvurum/ sayfasını inceleyebilir veya ana sayfadaki soru formundan Uluslararası Öğrenci Ofisine ulaşabilirsiniz.',
+        tr: 'Bu başvuru iptal edilmiştir ve artık aktif değildir. Ayrıntılar ve ofis mesajları için "Başvurumu Sorgula" sayfasını inceleyebilir veya ana sayfadaki soru formundan Uluslararası Öğrenci Ofisine ulaşabilirsiniz.',
         // DRAFT: needs office approval
-        en: 'This application has been cancelled and is no longer active. You can check /basvurum/ for any office messages or contact the International Student Office through the question form on the home page.',
+        en: 'This application has been cancelled and is no longer active. You can check the "Track my application" page for any office messages or contact the International Student Office through the question form on the home page.',
         // DRAFT: needs office approval
-        ru: 'Эта заявка отменена и больше не активна. Вы можете проверить сообщения офиса на странице /basvurum/ или обратиться в Международный студенческий офис через форму вопросов на главной странице.',
+        ru: 'Эта заявка отменена и больше не активна. Вы можете проверить сообщения офиса на странице «Проверить статус заявки» или обратиться в Международный студенческий офис через форму вопросов на главной странице.',
         // DRAFT: needs office approval
-        tk: 'Bu arza ýatyryldy we indi işjeň däl. Ofis habarlary üçin /basvurum/ sahypasyny görüp ýa-da baş sahypadaky sorag formasy arkaly Halkara talyplar ofisine ýüz tutup bilersiňiz.',
+        tk: 'Bu arza ýatyryldy we indi işjeň däl. Ofis habarlary üçin «Arzamyň ýagdaýyny barla» sahypasyny görüp ýa-da baş sahypadaky sorag formasy arkaly Halkara talyplar ofisine ýüz tutup bilersiňiz.',
         // DRAFT: needs office approval
-        ar: 'تم إلغاء هذا الطلب ولم يعد نشطاً. يمكنك مراجعة صفحة /basvurum/ للاطلاع على أي ملاحظات من المكتب، أو التواصل مع مكتب الطلاب الدوليين عبر نموذج الأسئلة في الصفحة الرئيسية.'
+        ar: 'تم إلغاء هذا الطلب ولم يعد نشطاً. يمكنك مراجعة صفحة «تتبّع طلبي» للاطلاع على أي ملاحظات من المكتب، أو التواصل مع مكتب الطلاب الدوليين عبر نموذج الأسئلة في الصفحة الرئيسية.'
     }),
     rejected: Object.freeze({
         // DRAFT: needs office approval
-        tr: 'Başvurunuz reddedildi olarak görünmektedir. Ayrıntılar ve ofis notları için /basvurum/ sayfasına giriş yapabilir, durumunuzla ilgili bilgi almak için ana sayfadaki soru formunu kullanarak Uluslararası Öğrenci Ofisine ulaşabilirsiniz.',
+        tr: 'Başvurunuz reddedildi olarak görünmektedir. Ayrıntılar ve ofis notları için "Başvurumu Sorgula" sayfasına giriş yapabilir, durumunuzla ilgili bilgi almak için ana sayfadaki soru formunu kullanarak Uluslararası Öğrenci Ofisine ulaşabilirsiniz.',
         // DRAFT: needs office approval
-        en: 'Your application shows as rejected. Sign in on /basvurum/ to view office notes, and use the question form on the home page to contact the International Student Office for guidance on your situation.',
+        en: 'Your application shows as rejected. Sign in on the "Track my application" page to view office notes, and use the question form on the home page to contact the International Student Office for guidance on your situation.',
         // DRAFT: needs office approval
-        ru: 'По вашей заявке указан статус «Отклонена». Войдите на страницу /basvurum/, чтобы посмотреть комментарии офиса, и обратитесь в Международный студенческий офис через форму вопросов на главной странице.',
+        ru: 'По вашей заявке указан статус «Отклонена». Войдите на страницу «Проверить статус заявки», чтобы посмотреть комментарии офиса, и обратитесь в Международный студенческий офис через форму вопросов на главной странице.',
         // DRAFT: needs office approval
-        tk: 'Arzaňyz ret edilen hökmünde görkezilýär. Ofis belliklerini görmek üçin /basvurum/ sahypasyna giriň we ýagdaýyňyz barada maglumat almak üçin baş sahypadaky sorag formasyndan Halkara talyplar ofisine ýüz tutuň.',
+        tk: 'Arzaňyz ret edilen hökmünde görkezilýär. Ofis belliklerini görmek üçin «Arzamyň ýagdaýyny barla» sahypasyna giriň we ýagdaýyňyz barada maglumat almak üçin baş sahypadaky sorag formasyndan Halkara talyplar ofisine ýüz tutuň.',
         // DRAFT: needs office approval
-        ar: 'تظهر حالة طلبك كمرفوض. سجّل الدخول في صفحة /basvurum/ للاطلاع على ملاحظات المكتب، واستخدم نموذج الأسئلة في الصفحة الرئيسية للتواصل مع مكتب الطلاب الدوليين للاستفسار عن وضعك.'
+        ar: 'تظهر حالة طلبك كمرفوض. سجّل الدخول في صفحة «تتبّع طلبي» للاطلاع على ملاحظات المكتب، واستخدم نموذج الأسئلة في الصفحة الرئيسية للتواصل مع مكتب الطلاب الدوليين للاستفسار عن وضعك.'
     })
 });
 
@@ -308,12 +317,67 @@ export function getChatbotStatusFixedText(kind, language = 'tr') {
     return entry[resolveLanguage(language)];
 }
 
+const LAST_UPDATED_TEMPLATES = Object.freeze({
+    tr: (date) => `Son güncelleme: ${date}.`,
+    en: (date) => `Last updated: ${date}.`,
+    ru: (date) => `Последнее обновление: ${date}.`,
+    tk: (date) => `Soňky täzelenme: ${date}.`,
+    ar: (date) => `آخر تحديث: ${date}.`
+});
+
+const ISTANBUL_DATE_FORMATTER = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/Istanbul',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric'
+});
+
+/**
+ * Formats an ISO-8601 or SQLite UTC timestamp as DD.MM.YYYY in the Europe/Istanbul timezone.
+ * @param {unknown} value Timestamp such as `2026-11-27T10:00:00.000Z` or `2026-11-27 10:00:00`.
+ * @returns {string|null} Formatted date, or `null` when missing or invalid.
+ */
+export function formatIstanbulDate(value) {
+    if (typeof value !== 'string') return null;
+    const trimmed = value.trim();
+    let isoText;
+    if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(trimmed)) {
+        isoText = `${trimmed.replace(' ', 'T')}Z`;
+    } else if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/.test(trimmed)) {
+        isoText = trimmed;
+    } else {
+        return null;
+    }
+    const date = new Date(isoText);
+    if (Number.isNaN(date.getTime())) return null;
+    const parts = Object.fromEntries(
+        ISTANBUL_DATE_FORMATTER.formatToParts(date).map((part) => [part.type, part.value])
+    );
+    return `${parts.day}.${parts.month}.${parts.year}`;
+}
+
+const NOTIFICATION_TIP_STATUSES = Object.freeze([
+    'submitted',
+    'under_review',
+    'approved_for_processing',
+    'sent_to_migration'
+]);
+
+const STATUS_NOTIFICATION_TIPS = Object.freeze({
+    tr: 'Otomatik durum bildirimleri için "Başvurumu Sorgula" sayfasından Telegram veya e-posta bildirimlerini açabilirsiniz.',
+    en: 'For automatic status alerts, you can enable Telegram or e-mail notifications on the "Track my application" page.',
+    ru: 'Для автоматических уведомлений о статусе включите оповещения в Telegram или по e-mail на странице «Проверить статус заявки».',
+    tk: 'Ýagdaý üýtgeşmeleri barada awtomatik habar almak üçin «Arzamyň ýagdaýyny barla» sahypasyndan Telegram ýa-da e-poçta habarnamalaryny açyp bilersiňiz.',
+    ar: 'لتلقي تنبيهات تلقائية عند تغيّر الحالة، يمكنك تفعيل إشعارات تيليجرام أو البريد الإلكتروني في صفحة «تتبّع طلبي».'
+});
+
 /**
  * Renders a deterministic, privacy-minimized status summary from a public tracking lookup result.
  * Never echoes raw DTO strings, rejection reasons, free-text office messages, or personal fields.
+ * In-progress statuses end with a short Telegram / e-mail notification tip.
  * @param {{found?: boolean, application?: {status?: string}|null, documents?: Array<{status?: string}>}|null} result Public tracking lookup result.
  * @param {string} [language='tr'] Portal language (`tr`, `en`, `ru`, `tk`, `ar`).
- * @returns {string} Fixed-template localized summary pointing to `/basvurum/`.
+ * @returns {string} Fixed-template localized summary pointing to the localized tracking page name.
  */
 export function renderStatusSummary(result, language = 'tr') {
     const resolvedLanguage = resolveLanguage(language);
@@ -331,13 +395,20 @@ export function renderStatusSummary(result, language = 'tr') {
     }
 
     const counts = summarizeDocumentCounts(result.documents);
-    const summary = STATUS_SUMMARY_TEMPLATES[resolvedLanguage](statusLabel, counts);
+    let summary = STATUS_SUMMARY_TEMPLATES[resolvedLanguage](statusLabel, counts);
+    const lastUpdated = formatIstanbulDate(result.application.updated_at);
+    if (lastUpdated) {
+        summary = `${summary} ${LAST_UPDATED_TEMPLATES[resolvedLanguage](lastUpdated)}`;
+    }
     if (rawStatus === 'sent_to_migration' && result.application.migration_missing_documents === true) {
         const missingNotice = formatMigrationMissingNotice(
             resolvedLanguage,
             result.application.migration_missing_deadline
         );
-        return `${summary} ${missingNotice}`;
+        summary = `${summary} ${missingNotice}`;
+    }
+    if (NOTIFICATION_TIP_STATUSES.includes(rawStatus)) {
+        summary = `${summary} ${STATUS_NOTIFICATION_TIPS[resolvedLanguage]}`;
     }
     return summary;
 }
@@ -377,7 +448,8 @@ export function extractStatusFromSummaryReply(replyText, language = 'tr') {
     const resolvedLanguage = resolveLanguage(language);
     const trimmed = replyText.trim();
     const prefix = STATUS_SUMMARY_PREFIXES[resolvedLanguage];
-    if (!prefix || !trimmed.startsWith(prefix) || !trimmed.includes('/basvurum/')) {
+    const pageNames = STATUS_SUMMARY_TRACKING_PAGE_NAMES[resolvedLanguage] || [];
+    if (!prefix || !trimmed.startsWith(prefix) || !pageNames.some((name) => trimmed.includes(name))) {
         return null;
     }
     const labels = APPLICATION_STATUS_LABELS[resolvedLanguage];

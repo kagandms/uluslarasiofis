@@ -492,3 +492,61 @@ body.dark-mode .staff-chatlog-badge.is-outcome-handoff {
         flex: 1 1 auto;
     }
 }
+
+/* Topi sohbetleri: dışa aktarma, İncelendi işareti, başvuru bağlantıları */
+.chat-log-topbar-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: flex-start;
+}
+
+.chat-log-ref-link {
+    display: inline;
+    margin: 0 0.1rem;
+    padding: 0.05rem 0.45rem;
+    border: 1px solid var(--accent, #8b1e3f);
+    border-radius: 999px;
+    background: rgba(139, 30, 63, 0.08);
+    color: var(--accent, #8b1e3f);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.chat-log-ref-link:hover {
+    background: var(--accent, #8b1e3f);
+    color: #fff;
+}
+
+.chat-log-ref-link:focus-visible {
+    outline: 2px solid var(--accent, #8b1e3f);
+    outline-offset: 2px;
+}
+
+.chat-log-badge-reviewed {
+    background: rgba(46, 125, 80, 0.12);
+    color: #2e7d50;
+}
+
+.chat-log-card.is-reviewed {
+    opacity: 0.78;
+}
+
+.chat-log-reviewed-btn.is-reviewed {
+    border-color: #2e7d50;
+    background: rgba(46, 125, 80, 0.12);
+    color: #2e7d50;
+}
+
+body.dark-mode .chat-log-ref-link {
+    background: rgba(255, 170, 190, 0.12);
+    color: #ffb3c4;
+    border-color: #ffb3c4;
+}
+
+body.dark-mode .chat-log-badge-reviewed,
+body.dark-mode .chat-log-reviewed-btn.is-reviewed {
+    color: #7fd8a0;
+    border-color: #7fd8a0;
+}

@@ -1,5 +1,6 @@
 import { buildTimesheet } from './timesheet/timesheetModel.js';
 import { writeTimesheet } from './timesheet/timesheetWriter.js';
+import { loadXlsx } from './vendorLoader.js';
 
 const HOURS_PEOPLE = [
     ['kagan_samet', 'Kağan Samet'], ['asaf', 'Asaf'], ['eyup', 'Eyüp'], ['oguz', 'Oğuz'], ['eray', 'Eray']
@@ -92,7 +93,7 @@ function triggerFileDownload(doc, fileName, bytes) {
     if (typeof timer?.unref === 'function') timer.unref();
 }
 
-function handleTimesheetExport(root, personKey) {
+async function handleTimesheetExport(root, personKey) {
     const status = root.querySelector('[data-work-hours-status]');
     const payload = renderedPayloads.get(root);
     if (!payload || typeof payload.selectedDate !== 'string') {
@@ -103,9 +104,16 @@ function handleTimesheetExport(root, personKey) {
     const personEntry = HOURS_PEOPLE.find(([key]) => key === personKey);
     const personName = personEntry?.[1] || personKey;
     const view = root.ownerDocument?.defaultView || globalThis;
-    const XLSX = view.XLSX;
+    // view.XLSX === null means the library is explicitly unavailable: do not lazy-load it.
+    // writeTimesheet then throws the synchronous "XLSX yüklenemedi" error before any download.
+    const xlsxExplicitlyUnavailable = Object.hasOwn(view, 'XLSX') && view.XLSX === null;
+    let XLSX = view.XLSX;
 
     try {
+        if (!XLSX && !xlsxExplicitlyUnavailable) {
+            status.textContent = 'Excel kütüphanesi yükleniyor…';
+            XLSX = await loadXlsx(view);
+        }
         const timesheet = buildTimesheet({
             month: payload.selectedDate.slice(0, 7),
             today: payload.today,
@@ -150,7 +158,7 @@ export function initWorkHours(doc = document) {
     root.addEventListener('click', async (event) => {
         const exportButton = event.target.closest('[data-export-timesheet]');
         if (exportButton) {
-            handleTimesheetExport(root, exportButton.dataset.exportTimesheet);
+            void handleTimesheetExport(root,exportButton.dataset.exportTimesheet);
             return;
         }
         const button = event.target.closest('[data-save]');

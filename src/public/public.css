@@ -1802,3 +1802,17 @@ html[dir="rtl"] .inquiry-section {
         width: 100%;
     }
 }
+
+.submission-notification-callout {
+    margin: 1rem 0;
+    padding: 0.85rem 1rem;
+    border: 1px solid var(--public-burgundy-border);
+    border-left: 4px solid var(--public-burgundy);
+    border-radius: 8px;
+    background: var(--public-burgundy-soft);
+    color: #20232a;
+    font-size: 0.95rem;
+    line-height: 1.55;
+    text-align: left;
+    overflow-wrap: anywhere;
+}

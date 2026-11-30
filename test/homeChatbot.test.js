@@ -625,6 +625,96 @@ test('chatbotOpenTracking link action renders localized label for tr and updates
     assert.equal(linkAction.textContent.trim(), CHATBOT_MESSAGES.ar.chatbotOpenTracking);
 });
 
+test('quick_reply actions render as text-only pills; tapping one sends it as the student message and disables the used row', async (context) => {
+    const html = await readWorkspaceFile('index.html');
+    const requests = [];
+    const { doc, dom } = mountChatbotDom(context, html, {
+        locale: 'en',
+        fetcher: async (url, options) => {
+            const body = JSON.parse(options.body);
+            requests.push(body);
+            if (requests.length === 1) {
+                return createJsonResponse({
+                    reply: 'Which application type?',
+                    actions: [
+                        { type: 'quick_reply', text: 'Initial application' },
+                        { type: 'quick_reply', text: '  Renewal application  ' },
+                        { type: 'quick_reply', text: '<img src=x onerror=alert(1)>' },
+                        { type: 'quick_reply', text: '   ' },
+                        { type: 'quick_reply', text: 42 },
+                        { type: 'quick_reply' }
+                    ]
+                }, 200);
+            }
+            return createJsonResponse({ reply: 'Thanks.', actions: [] }, 200);
+        }
+    });
+
+    const panel = doc.getElementById('home-chatbot-panel');
+    doc.getElementById('home-chatbot-launcher').click();
+    panel.querySelector('.chatbot-chip[data-chip-key="chipStatus"]').click();
+    await flushPromises();
+
+    const row = panel.querySelector('.chatbot-actions');
+    const pills = [...row.querySelectorAll('button.chatbot-action-btn.chatbot-action-quick-reply')];
+    assert.deepEqual(
+        pills.map((pill) => pill.textContent),
+        ['Initial application', 'Renewal application', '<img src=x onerror=alert(1)>']
+    );
+    assert.ok(pills.every((pill) => pill.type === 'button' && !pill.disabled));
+    assert.equal(panel.querySelector('.chatbot-actions img'), null, 'quick reply text is never parsed as HTML');
+    assert.equal(row.classList.contains('is-used'), false);
+
+    pills[1].click();
+    await flushPromises();
+
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1].messages.at(-1).role, 'user');
+    assert.equal(requests[1].messages.at(-1).content, 'Renewal application');
+    assert.ok(pills.every((pill) => pill.disabled), 'all pills in the row are disabled after one tap');
+    assert.ok(row.classList.contains('is-used'));
+    assert.ok(panel.textContent.includes('Renewal application'));
+
+    pills[0].click();
+    pills[2].dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+    await flushPromises();
+    assert.equal(requests.length, 2, 'used pills cannot be re-sent');
+});
+
+test('a second quick_reply tap is ignored while the first tap request is still pending', async (context) => {
+    const html = await readWorkspaceFile('index.html');
+    const requests = [];
+    let resolvePending;
+    const { doc } = mountChatbotDom(context, html, {
+        locale: 'tr',
+        fetcher: async (url, options) => {
+            requests.push(JSON.parse(options.body));
+            if (requests.length === 1) {
+                return createJsonResponse({
+                    reply: 'Nerede kalıyorsunuz?',
+                    actions: [{ type: 'quick_reply', text: 'Yurt' }, { type: 'quick_reply', text: 'Otel' }]
+                }, 200);
+            }
+            return new Promise((resolve) => { resolvePending = resolve; });
+        }
+    });
+
+    const panel = doc.getElementById('home-chatbot-panel');
+    doc.getElementById('home-chatbot-launcher').click();
+    panel.querySelector('.chatbot-chip[data-chip-key="chipStatus"]').click();
+    await flushPromises();
+
+    const [yurt, otel] = panel.querySelectorAll('.chatbot-action-quick-reply');
+    yurt.click();
+    await flushPromises();
+    assert.equal(requests.length, 2);
+    otel.click();
+    await flushPromises();
+    assert.equal(requests.length, 2, 'second pill ignored while sending / after row used');
+    resolvePending(createJsonResponse({ reply: 'Tamam.', actions: [] }, 200));
+    await flushPromises();
+});
+
 test('resolveSafeHref only renders same-origin path link actions and drops unsafe or external hrefs', async (context) => {
     const html = await readWorkspaceFile('index.html');
     let nextActions = [];

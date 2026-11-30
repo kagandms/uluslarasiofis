@@ -585,6 +585,22 @@ export function initHomeChatbot({ locale, root = globalThis.document, mountEleme
                         localizedLogBindings.push({ element: link, type: 'actionLabel', key: labelKey });
                     }
                     actionRow.append(link);
+                } else if (action.type === 'quick_reply') {
+                    if (typeof action.text !== 'string' || action.text.trim().length === 0) continue;
+                    const replyText = action.text.trim();
+                    const replyButton = document.createElement('button');
+                    replyButton.type = 'button';
+                    replyButton.className = 'chatbot-action-btn chatbot-action-quick-reply';
+                    replyButton.textContent = replyText;
+                    replyButton.addEventListener('click', () => {
+                        if (isSending || destroyed || replyButton.disabled) return;
+                        for (const sibling of actionRow.querySelectorAll('.chatbot-action-quick-reply')) {
+                            sibling.disabled = true;
+                        }
+                        actionRow.classList.add('is-used');
+                        void sendChatMessage(replyText, { clearInput: false });
+                    });
+                    actionRow.append(replyButton);
                 }
             }
 

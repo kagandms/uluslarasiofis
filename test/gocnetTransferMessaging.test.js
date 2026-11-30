@@ -316,3 +316,186 @@ test('YÖKSİS GöçNet save handler and record saver accept 7 to 10 digits incl
         dom.window.close();
     }
 });
+
+const portalSecuritySource = readFileSync(new URL('../ykn_eklenti-main/portal-security.js', import.meta.url), 'utf8');
+
+function evaluatePortalSecurity() {
+    const context = vm.createContext({ URL, Date, Set, Object, Number, String, Array });
+    vm.runInContext(portalSecuritySource, context);
+    return context.YKN_PORTAL_SECURITY;
+}
+
+test('portal-security accepts YOKSIS_GOCNET_AUTO_SAVE_UPLOAD payloads only within the documented shape', () => {
+    const security = evaluatePortalSecurity();
+    const valid = {
+        action: 'YOKSIS_GOCNET_AUTO_SAVE_UPLOAD',
+        requestId: 'auto-save-1',
+        targetTabId: 42,
+        attemptId: '3f2b1c9e-7a4d-4e8f-9b1a-2c3d4e5f6a7b',
+        applicationNumber: '2026-08-1234567',
+        phoneNational: '5321234567',
+        existingRecord: false,
+        pdfBase64: 'JVBERi0xLjQK',
+        pdfSha256: 'a'.repeat(64),
+        pdfFileName: 'cagri_yilmaz_p12345.pdf'
+    };
+    assert.equal(security.isValidPortalMessage(valid), true);
+
+    const { phoneNational, existingRecord, pdfFileName, ...requiredOnly } = valid;
+    assert.equal(security.isValidPortalMessage(requiredOnly), true, 'optional fields may be omitted');
+    assert.equal(security.isValidPortalMessage({ ...valid, phoneNational: '1234567' }), true);
+
+    assert.equal(security.isValidPortalMessage({ ...valid, targetTabId: -1 }), false);
+    assert.equal(security.isValidPortalMessage({ ...valid, targetTabId: '42' }), false);
+    assert.equal(security.isValidPortalMessage({ ...valid, attemptId: 'not-a-uuid' }), false);
+    assert.equal(security.isValidPortalMessage({ ...valid, applicationNumber: '1999-01-1234567' }), false);
+    assert.equal(security.isValidPortalMessage({ ...valid, applicationNumber: '2026-08-123' }), false);
+    assert.equal(security.isValidPortalMessage({ ...valid, pdfSha256: 'A'.repeat(64) }), false);
+    assert.equal(security.isValidPortalMessage({ ...valid, pdfSha256: 'a'.repeat(63) }), false);
+    assert.equal(security.isValidPortalMessage({ ...valid, pdfBase64: '' }), false);
+    assert.equal(security.isValidPortalMessage({ ...valid, pdfBase64: 'x'.repeat(12_582_913) }), false);
+    assert.equal(security.isValidPortalMessage({ ...valid, phoneNational: '700000' }), false);
+    assert.equal(security.isValidPortalMessage({ ...valid, phoneNational: '12345678901' }), false);
+    assert.equal(security.isValidPortalMessage({ ...valid, phoneNational: 5321234567 }), false);
+    assert.equal(security.isValidPortalMessage({ ...valid, pdfFileName: 'x'.repeat(256) }), false);
+    assert.equal(security.isValidPortalMessage({ ...valid, existingRecord: 'no' }), false);
+    assert.equal(security.isValidPortalMessage({ ...valid, requestId: '' }), false);
+});
+
+const storageLifecycleSource = readFileSync(new URL('../ykn_eklenti-main/storage-lifecycle.js', import.meta.url), 'utf8');
+const backgroundSource = readFileSync(new URL('../ykn_eklenti-main/background.js', import.meta.url), 'utf8');
+
+function createBackgroundAutoSaveHarness({ phoneVerified = true } = {}) {
+    const messageListeners = [];
+    const events = [];
+    const context = vm.createContext({
+        URL, Date, Set, Map, Object, Number, String, Array, Promise,
+        setTimeout, clearTimeout, setInterval, clearInterval,
+        console: { info() {}, warn() {}, error() {} },
+        chrome: {
+            runtime: {
+                lastError: null,
+                onStartup: { addListener() {} },
+                onInstalled: { addListener() {} },
+                onMessage: { addListener(listener) { messageListeners.push(listener); } },
+                getManifest: () => ({
+                    content_scripts: [{
+                        matches: ['https://portal.example.edu/*', 'http://localhost/*'],
+                        js: ['portal-security.js', 'bridge.js']
+                    }]
+                }),
+                getPlatformInfo: (cb) => cb?.({})
+            },
+            storage: {
+                local: { get: (_k, cb) => cb?.({}), set: (_v, cb) => cb?.(), remove: (_k, cb) => cb?.() },
+                session: { get: (_k, cb) => cb?.({}), set: (_v, cb) => cb?.(), remove: (_k, cb) => cb?.() }
+            },
+            tabs: {
+                onUpdated: { addListener() {} },
+                query: (_q, cb) => cb([{ id: 77, url: 'https://yoksis.yok.gov.tr/menu/gocnet.zul' }]),
+                get: (tabId, cb) => cb({ id: tabId, url: 'https://yoksis.yok.gov.tr/menu/gocnet.zul' }),
+                sendMessage: (tabId, msg, optionsOrCb, maybeCb) => {
+                    const cb = typeof optionsOrCb === 'function' ? optionsOrCb : maybeCb;
+                    if (msg?.action === 'YOKSIS_GOCNET_AUTO_SAVE_UPLOAD') {
+                        events.push({ type: 'tab', tabId, action: msg.action, portalTabId: msg.portalTabId, hasPdf: typeof msg.pdfBase64 === 'string' });
+                        cb({ requestId: msg.requestId, state: 'dispatched', saveClicked: true, recordId: '70010' });
+                        return;
+                    }
+                    cb({ success: false });
+                }
+            },
+            scripting: {
+                executeScript: async (injection) => {
+                    if (injection?.files) return [];
+                    const command = injection?.args?.[0];
+                    events.push({ type: 'zk', action: command?.action });
+                    if (command?.action === 'setGocnetPhone') {
+                        return [{ result: { success: phoneVerified, verified: phoneVerified } }];
+                    }
+                    return [{ result: { success: false, verified: false } }];
+                }
+            }
+        }
+    });
+    context.globalThis = context;
+    vm.runInContext(portalSecuritySource, context);
+    vm.runInContext(storageLifecycleSource, context);
+    vm.runInContext(backgroundSource, context);
+    const listener = messageListeners[0];
+    assert.equal(typeof listener, 'function');
+    const dispatchFromPortal = (msg) => new Promise((resolveResponse) => {
+        const keepOpen = listener(msg, { tab: { id: 12, url: 'https://portal.example.edu/yetkili/' }, frameId: 0 },
+            (value) => resolveResponse(JSON.parse(JSON.stringify(value ?? null))));
+        if (!keepOpen) resolveResponse(null);
+    });
+    return { events, dispatchFromPortal };
+}
+
+test('background YOKSIS_GOCNET_AUTO_SAVE_UPLOAD writes the phone before forwarding the PDF to the bound YÖKSİS tab', async () => {
+    const { events, dispatchFromPortal } = createBackgroundAutoSaveHarness();
+    const response = await dispatchFromPortal({
+        source: 'IKAMET_PORTAL',
+        action: 'YOKSIS_GOCNET_AUTO_SAVE_UPLOAD',
+        requestId: 'bg-auto-1',
+        targetTabId: 77,
+        attemptId: '3f2b1c9e-7a4d-4e8f-9b1a-2c3d4e5f6a7b',
+        applicationNumber: '2026-08-1234567',
+        phoneNational: '5321234567',
+        existingRecord: false,
+        pdfBase64: 'JVBERi0xLjQK',
+        pdfSha256: 'a'.repeat(64),
+        pdfFileName: 'cagri_yilmaz_p12345.pdf'
+    });
+    assert.deepEqual(response, {
+        success: true,
+        requestId: 'bg-auto-1',
+        state: 'dispatched',
+        recordId: '70010',
+        yoksisTabId: 77
+    });
+    assert.deepEqual(events, [
+        { type: 'zk', action: 'setGocnetPhone' },
+        { type: 'tab', tabId: 77, action: 'YOKSIS_GOCNET_AUTO_SAVE_UPLOAD', portalTabId: 12, hasPdf: true }
+    ]);
+});
+
+test('background YOKSIS_GOCNET_AUTO_SAVE_UPLOAD stops with phone_write_failed and never forwards the PDF', async () => {
+    const { events, dispatchFromPortal } = createBackgroundAutoSaveHarness({ phoneVerified: false });
+    const response = await dispatchFromPortal({
+        source: 'IKAMET_PORTAL',
+        action: 'YOKSIS_GOCNET_AUTO_SAVE_UPLOAD',
+        requestId: 'bg-auto-2',
+        targetTabId: 77,
+        attemptId: '3f2b1c9e-7a4d-4e8f-9b1a-2c3d4e5f6a7b',
+        applicationNumber: '2026-08-1234567',
+        phoneNational: '5321234567',
+        pdfBase64: 'JVBERi0xLjQK',
+        pdfSha256: 'a'.repeat(64)
+    });
+    assert.deepEqual(response, {
+        success: false,
+        requestId: 'bg-auto-2',
+        state: 'unknown',
+        reason: 'phone_write_failed',
+        yoksisTabId: 77
+    });
+    assert.deepEqual(events, [{ type: 'zk', action: 'setGocnetPhone' }]);
+});
+
+test('background YOKSIS_GOCNET_AUTO_SAVE_UPLOAD rejects malformed PDF hashes before touching YÖKSİS', async () => {
+    const { events, dispatchFromPortal } = createBackgroundAutoSaveHarness();
+    const response = await dispatchFromPortal({
+        source: 'IKAMET_PORTAL',
+        action: 'YOKSIS_GOCNET_AUTO_SAVE_UPLOAD',
+        requestId: 'bg-auto-3',
+        targetTabId: 77,
+        attemptId: '3f2b1c9e-7a4d-4e8f-9b1a-2c3d4e5f6a7b',
+        applicationNumber: '2026-08-1234567',
+        phoneNational: '5321234567',
+        pdfBase64: 'JVBERi0xLjQK',
+        pdfSha256: 'A'.repeat(64)
+    });
+    assert.equal(response.success, false);
+    assert.equal(response.requestId, 'bg-auto-3');
+    assert.deepEqual(events, []);
+});

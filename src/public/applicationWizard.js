@@ -831,6 +831,14 @@ export function createSubmissionConfirmation(document, application, messages, op
     newApplicationLink.textContent = messages.submissionNewStudentApplicationAction;
     confirmation.append(newApplicationLink);
     if (application.submitted_at) confirmation.append(createSubmissionTime(document, application.submitted_at, messages));
+    const notificationCallout = createTranslatedElement(
+        document,
+        'p',
+        'submissionNotificationCallout',
+        messages.submissionNotificationCallout
+    );
+    notificationCallout.className = 'submission-notification-callout';
+    confirmation.append(notificationCallout);
     const trackingLink = document.createElement('a');
     trackingLink.href = '/basvurum/';
     trackingLink.className = 'application-button application-button-primary';

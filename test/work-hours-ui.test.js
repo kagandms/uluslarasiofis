@@ -113,7 +113,8 @@ test('renders one enabled Puantaj Oluştur button per person, template note, and
 
 test('shows error message and skips download when XLSX is unavailable', async () => {
     const originalFetch = globalThis.fetch;
-    const { dom, downloads } = createDom({ xlsx: undefined });
+    // null = explicitly unavailable: the lazy loader must not be used as a fallback.
+    const { dom, downloads } = createDom({ xlsx: null });
 
     globalThis.fetch = async () => ({
         ok: true,
@@ -133,6 +134,7 @@ test('shows error message and skips download when XLSX is unavailable', async ()
 
         const root = dom.window.document.getElementById('staff-work-hours');
         root.querySelector('[data-export-timesheet="eyup"]').click();
+        await flushMicrotasks();
 
         assert.equal(downloads.length, 0);
         const status = root.querySelector('[data-work-hours-status]').textContent;

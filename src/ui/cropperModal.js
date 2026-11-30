@@ -1,4 +1,5 @@
 import { IMAGE_CONFIG } from '../config/constants.js';
+import { loadCropper } from '../staff/vendorLoader.js';
 
 let cropperInstance = null;
 let baseRotation = 0;
@@ -80,7 +81,8 @@ export function showCropperForFile(img, options) {
         if (btnCropUpdate) btnCropUpdate.style.display = 'none';
     }
 
-    cropperInstance = new window.Cropper(cropperImage, {
+    const createCropper = (CropperCtor) => {
+    cropperInstance = new CropperCtor(cropperImage, {
         viewMode: 1,
         dragMode: 'move',
         autoCropArea: 0.9,
@@ -100,6 +102,18 @@ export function showCropperForFile(img, options) {
             window.dispatchEvent(new CustomEvent('cropperReady'));
         }
     });
+    };
+
+    if (typeof window.Cropper === 'function') {
+        createCropper(window.Cropper);
+        return;
+    }
+    const requestedImage = img;
+    void loadCropper(window).then((CropperCtor) => {
+        // Skip if the modal was closed/replaced or an instance already exists.
+        if (currentImageObj !== requestedImage || cropperInstance || !cropperModal.classList.contains('show')) return;
+        createCropper(CropperCtor);
+    }).catch(() => {});
 }
 
 export function getCroppedImage(callback) {

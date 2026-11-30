@@ -1441,6 +1441,37 @@ test('optimistic locking conflict during autosave surfaces localized conflict al
     document.defaultView.close();
 });
 
+test('submission confirmation shows the Telegram / e-mail notification callout right before the tracking link in all five languages', () => {
+    const expectedCallouts = {
+        tr: 'Durum değişikliklerini anında öğrenmek için "Başvurumu Sorgula" sayfasından Telegram veya e-posta bildirimlerini açabilirsiniz.',
+        en: 'To receive instant updates when your status changes, you can enable Telegram or e-mail notifications on the "Track my application" page.',
+        ru: 'Чтобы сразу получать уведомления об изменении статуса, вы можете включить уведомления в Telegram или по e-mail на странице «Проверить статус заявки».',
+        tk: 'Arzaňyzyň ýagdaýy üýtgände dessine habar almak üçin «Arzamyň ýagdaýyny barla» sahypasyndan Telegram ýa-da e-poçta habarnamalaryny açyp bilersiňiz.',
+        ar: 'لتلقي إشعارات فورية عند تغيّر حالة طلبك، يمكنك تفعيل إشعارات تيليجرام أو البريد الإلكتروني من صفحة «تتبّع طلبي».'
+    };
+    assert.deepEqual([...SUPPORTED_LOCALES].sort(), Object.keys(expectedCallouts).sort());
+    for (const locale of SUPPORTED_LOCALES) {
+        const dom = new JSDOM(`<!doctype html><html lang="${locale}"><body><section></section></body></html>`);
+        const doc = dom.window.document;
+        const messages = { ...(SESSION3_MESSAGES[locale] || SESSION3_MESSAGES.tr), ...(PUBLIC_MESSAGES[locale] || PUBLIC_MESSAGES.tr) };
+        assert.equal(messages.submissionNotificationCallout, expectedCallouts[locale], locale);
+
+        const root = doc.querySelector('section');
+        root.append(createSubmissionConfirmation(doc, {
+            reference_number: 'ITU-7K9M-4X2P',
+            student_number: 'STU-LANG-1',
+            status: 'submitted',
+            submitted_at: '2026-10-02T12:00:00.000Z'
+        }, messages));
+
+        const callout = root.querySelector('p.submission-notification-callout[data-i18n="submissionNotificationCallout"]');
+        assert.ok(callout, locale);
+        assert.equal(callout.textContent, expectedCallouts[locale]);
+        assert.equal(callout.nextElementSibling, root.querySelector('a[data-i18n="trackingViewAction"]'), locale);
+        dom.window.close();
+    }
+});
+
 test('submission confirmation displays reference number and access credentials reminder across all supported languages', () => {
     for (const locale of SUPPORTED_LOCALES) {
         const dom = new JSDOM(`<!doctype html><html lang="${locale}"><body><section></section></body></html>`);

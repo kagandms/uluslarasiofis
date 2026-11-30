@@ -8,6 +8,14 @@ import { applyAllMigrations } from './helpers/apply-migrations.js';
 import { withTestApplicationPrivacyNotice, withTestApplicationPrivacyNoticeVersion } from './helpers/application-privacy-notice.js';
 import { TestD1Database } from './helpers/d1-test-binding.js';
 
+const TRACKING_PAGE_NAMES = Object.freeze({
+    tr: 'Başvurumu Sorgula',
+    en: 'Track my application',
+    ru: 'Проверить статус заявки',
+    tk: 'Arzamyň ýagdaýyny barla',
+    ar: 'تتبّع طلبي'
+});
+
 function createEnvironment() {
     const database = new TestD1Database();
     applyAllMigrations(database);
@@ -187,6 +195,7 @@ test('readPublicTrackingByReference includes rejection reason and document messa
         assert.equal(summary.includes(rejectionCanary), false, `${language} summary leaked rejection reason`);
         assert.equal(summary.includes(docMessageCanary), false, `${language} summary leaked document message`);
         assert.equal(summary.includes(referenceNumber), false, `${language} summary leaked reference number`);
-        assert.ok(summary.includes('/basvurum/'), `${language} summary must direct to /basvurum/`);
+        assert.ok(!summary.includes('/basvuru'), `${language} summary must not expose raw internal paths`);
+        assert.ok(summary.includes(TRACKING_PAGE_NAMES[language]), `${language} summary must name the localized tracking page`);
     }
 });

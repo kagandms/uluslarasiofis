@@ -14,6 +14,7 @@
         'CHECK_GOCNET_TRANSFER',
         'LOOKUP_GOCNET_RECORD',
         'SAVE_GOCNET_RECORD',
+        'YOKSIS_GOCNET_AUTO_SAVE_UPLOAD',
         'UPLOAD_GOCNET_DOCUMENT',
         'ACK_GOCNET_SAVE',
         'ACK_GOCNET_UPLOAD'
@@ -174,6 +175,20 @@
             return hasOnlyLookupGocnetKeys(request)
                 && typeof request.applicationNumber === 'string'
                 && /^20\d{2}-\d{2}-\d{5,8}$/.test(request.applicationNumber);
+        }
+        if (request.action === 'YOKSIS_GOCNET_AUTO_SAVE_UPLOAD') {
+            return Number.isInteger(request.targetTabId) && request.targetTabId >= 0
+                && typeof request.attemptId === 'string'
+                && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(request.attemptId)
+                && typeof request.applicationNumber === 'string' && /^20\d{2}-\d{2}-\d{5,8}$/.test(request.applicationNumber)
+                && typeof request.pdfSha256 === 'string' && /^[a-f0-9]{64}$/.test(request.pdfSha256)
+                && typeof request.pdfBase64 === 'string' && request.pdfBase64.length > 0
+                && request.pdfBase64.length <= 12_582_912
+                && (request.phoneNational === undefined
+                    || (typeof request.phoneNational === 'string' && /^\d{7,10}$/.test(request.phoneNational)))
+                && (request.pdfFileName === undefined
+                    || (typeof request.pdfFileName === 'string' && request.pdfFileName.length <= 255))
+                && (request.existingRecord === undefined || typeof request.existingRecord === 'boolean');
         }
         if (['SAVE_GOCNET_RECORD', 'UPLOAD_GOCNET_DOCUMENT', 'ACK_GOCNET_SAVE', 'ACK_GOCNET_UPLOAD'].includes(request.action)) {
             if (!Number.isInteger(request.targetTabId) || request.targetTabId < 0

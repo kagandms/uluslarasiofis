@@ -529,3 +529,139 @@ test('search input debounces 300ms, enforces >=2 chars and max 80 chars, and cle
     assert.equal(root.querySelector('[data-chatlog-search="true"]').value, '');
     assert.equal(root.querySelector('[data-action="clear-chatlog-filters"]').hidden, true);
 });
+
+function createFeatureFetcher(detail = SAMPLE_DETAIL) {
+    return async (url) => {
+        const parsed = new URL(String(url), 'https://portal.test');
+        if (parsed.pathname === '/api/staff/chat-stats') return createJsonResponse(SAMPLE_STATS);
+        if (parsed.pathname === '/api/staff/chat-sessions') {
+            return createJsonResponse({ items: SAMPLE_SESSIONS, nextCursor: null, total: 2 });
+        }
+        if (parsed.pathname === '/api/staff/chat-sessions/sess-1') return createJsonResponse(detail);
+        throw new Error(`Unexpected request: ${url}`);
+    };
+}
+
+function createMemoryStorage(initial = {}) {
+    const data = new Map(Object.entries(initial));
+    return {
+        getItem: (key) => (data.has(key) ? data.get(key) : null),
+        setItem: (key, value) => { data.set(key, String(value)); },
+        removeItem: (key) => { data.delete(key); }
+    };
+}
+
+test('JSON export button is disabled without sessions and downloads the expected payload', async (context) => {
+    const { root } = createStaffDom(context);
+    const downloads = [];
+    const controller = mountChatLogManager(root, {
+        fetcher: createFeatureFetcher(),
+        storage: createMemoryStorage(),
+        downloadFile: (filename, content) => downloads.push({ filename, content })
+    });
+    context.after(() => controller?.destroy());
+
+    const initialButton = root.querySelector('[data-chat-log-export]');
+    assert.equal(initialButton.disabled, true);
+    assert.equal(initialButton.textContent, 'Dışa aktar (JSON)');
+    assert.ok(initialButton.classList.contains('chat-log-export-btn'));
+
+    await flushPromises();
+    const button = root.querySelector('[data-chat-log-export]');
+    assert.equal(button.disabled, false);
+    button.click();
+
+    assert.equal(downloads.length, 1);
+    assert.match(downloads[0].filename, /^topi-sohbetleri-\d{4}-\d{2}-\d{2}\.json$/);
+    const payload = JSON.parse(downloads[0].content);
+    assert.deepEqual(Object.keys(payload), ['exported_at', 'filters', 'stats', 'total', 'count', 'sessions', 'selected_detail']);
+    assert.deepEqual(payload.filters, { filter: 'all', lang: 'all', period: 'all', q: '' });
+    assert.equal(payload.count, 2);
+    assert.equal(payload.total, 2);
+    assert.equal(payload.sessions.length, 2);
+    assert.equal(payload.stats.today.answers, 12);
+    assert.equal(payload.selected_detail, null);
+    assert.equal(root.querySelector('.staff-inquiries-status').textContent, '2 sohbet JSON olarak indirildi.');
+});
+
+test('"İncelendi" toggle persists to storage, updates aria-pressed and marks list cards', async (context) => {
+    const { root } = createStaffDom(context);
+    const storage = createMemoryStorage();
+    const controller = mountChatLogManager(root, { fetcher: createFeatureFetcher(), storage });
+    context.after(() => controller?.destroy());
+    await flushPromises();
+
+    root.querySelector('[data-session-id="sess-1"] .staff-chatlog-item-btn').click();
+    await flushPromises();
+
+    let toggle = root.querySelector('[data-chat-log-reviewed-toggle]');
+    assert.equal(toggle.getAttribute('aria-pressed'), 'false');
+    assert.equal(toggle.textContent, 'İncelendi olarak işaretle');
+    toggle.click();
+
+    toggle = root.querySelector('[data-chat-log-reviewed-toggle]');
+    assert.equal(toggle.getAttribute('aria-pressed'), 'true');
+    assert.equal(toggle.textContent, 'İncelendi ✓');
+    assert.ok(toggle.classList.contains('is-reviewed'));
+    assert.deepEqual(JSON.parse(storage.getItem('staff_topi_chat_reviewed_v1')), ['sess-1']);
+
+    root.querySelector('[data-action="close-session"]').click();
+    const reviewedCard = root.querySelector('[data-session-id="sess-1"]');
+    assert.ok(reviewedCard.classList.contains('is-reviewed'));
+    assert.equal(reviewedCard.querySelector('.chat-log-badge-reviewed')?.textContent, 'İncelendi');
+    assert.equal(root.querySelector('[data-session-id="sess-2"]').querySelector('.chat-log-badge-reviewed'), null);
+});
+
+test('"İncelendi" state is restored from storage and tolerates throwing storage', async (context) => {
+    const { root } = createStaffDom(context);
+    const controller = mountChatLogManager(root, {
+        fetcher: createFeatureFetcher(),
+        storage: createMemoryStorage({ staff_topi_chat_reviewed_v1: '["sess-2"]' })
+    });
+    context.after(() => controller?.destroy());
+    await flushPromises();
+    assert.ok(root.querySelector('[data-session-id="sess-2"]').classList.contains('is-reviewed'));
+    controller.destroy();
+
+    const brokenStorage = {
+        getItem() { throw new Error('denied'); },
+        setItem() { throw new Error('denied'); }
+    };
+    const second = mountChatLogManager(root, { fetcher: createFeatureFetcher(), storage: brokenStorage });
+    context.after(() => second?.destroy());
+    await flushPromises();
+    root.querySelector('[data-session-id="sess-1"] .staff-chatlog-item-btn').click();
+    await flushPromises();
+    root.querySelector('[data-chat-log-reviewed-toggle]').click();
+    assert.equal(root.querySelector('[data-chat-log-reviewed-toggle]').getAttribute('aria-pressed'), 'true');
+});
+
+test('ITU reference numbers in messages become buttons, other markup stays text, and click dispatches an event', async (context) => {
+    const { document, root } = createStaffDom(context);
+    const detail = {
+        session: SAMPLE_DETAIL.session,
+        turns: [{
+            ...SAMPLE_DETAIL.turns[0],
+            user_text: '<script>alert(1)</script> durum itu-ab12-cd34 nedir?',
+            assistant_text: 'Başvuru ITU-AB12-CD34 inceleniyor, ITU-ZZZZ-9999 ayrı.'
+        }]
+    };
+    const controller = mountChatLogManager(root, { fetcher: createFeatureFetcher(detail), storage: createMemoryStorage() });
+    context.after(() => controller?.destroy());
+    await flushPromises();
+    root.querySelector('[data-session-id="sess-1"] .staff-chatlog-item-btn').click();
+    await flushPromises();
+
+    assert.equal(root.querySelector('.staff-chatlog-detail script'), null);
+    const userText = root.querySelector('.staff-chatlog-bubble-user .staff-chatlog-bubble-text');
+    assert.ok(userText.textContent.includes('<script>alert(1)</script>'));
+    const refs = [...root.querySelectorAll('button[data-chat-ref]')];
+    assert.deepEqual(refs.map((el) => el.dataset.chatRef), ['itu-ab12-cd34', 'ITU-AB12-CD34', 'ITU-ZZZZ-9999']);
+    assert.ok(refs.every((el) => el.type === 'button' && el.classList.contains('chat-log-ref-link')));
+
+    const events = [];
+    document.addEventListener('staff-chat:open-reference', (event) => events.push(event.detail.referenceNumber));
+    refs[0].click();
+    refs[2].click();
+    assert.deepEqual(events, ['ITU-AB12-CD34', 'ITU-ZZZZ-9999']);
+});

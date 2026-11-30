@@ -5,6 +5,8 @@ import { buildChatbotSystemPrompt } from '../src/server/domain/chatbotPrompt.js'
 import {
     APPLICATION_STATUS_LABELS,
     CHATBOT_STATUS_FIXED_TEXTS,
+    extractStatusFromSummaryReply,
+    formatIstanbulDate,
     getChatbotStatusFixedText,
     renderStatusSummary
 } from '../src/server/domain/chatbotStatusText.js';
@@ -32,7 +34,15 @@ test('APPLICATION_STATUS_LABELS maps every application status in all five portal
     }
 });
 
-test('renderStatusSummary renders fixed templates with status label, document counts, and /basvurum/ in all five languages', () => {
+const TRACKING_PAGE_NAMES = Object.freeze({
+    tr: '"Başvurumu Sorgula"',
+    en: '"Track my application"',
+    ru: '«Проверить статус заявки»',
+    tk: '«Arzamyň ýagdaýyny barla»',
+    ar: '«تتبّع طلبي»'
+});
+
+test('renderStatusSummary renders fixed templates with status label, document counts, and the localized tracking page name in all five languages', () => {
     const sampleResult = {
         found: true,
         application: {
@@ -64,7 +74,8 @@ test('renderStatusSummary renders fixed templates with status label, document co
         assert.ok(summary.includes('1'), `${language} should include 1 approved`);
         assert.ok(summary.includes('2'), `${language} should include 2 waiting/under review`);
         assert.ok(summary.includes('2'), `${language} should include 2 needing action`);
-        assert.ok(summary.includes('/basvurum/'), `${language} should direct to /basvurum/`);
+        assert.ok(summary.includes(TRACKING_PAGE_NAMES[language]), `${language} should name the tracking page`);
+        assert.ok(!summary.includes('/basvuru'), `${language} must not expose raw internal paths`);
         assert.equal(summary.includes('PRIVATE-STAFF-NOTE-123'), false);
         assert.equal(summary.includes('resubmission_required'), false);
         assert.ok(summary.length <= 1200);
@@ -82,7 +93,8 @@ test('renderStatusSummary maps every known status and falls back safely for unkn
                 documents: []
             }, language);
             assert.ok(summary.includes(APPLICATION_STATUS_LABELS[language][status]));
-            assert.ok(summary.includes('/basvurum/'));
+            assert.ok(summary.includes(TRACKING_PAGE_NAMES[language]));
+            assert.ok(!summary.includes('/basvuru'));
         }
 
         for (const unknownStatus of ['unexpected_future_status', '__proto__', 'toString', 'constructor', null, 42]) {
@@ -92,7 +104,8 @@ test('renderStatusSummary maps every known status and falls back safely for unkn
                 documents: [{ code: 'passport', status: 'approved' }]
             }, language);
             assert.equal(summary, CHATBOT_STATUS_FIXED_TEXTS.unknownStatus[language]);
-            assert.ok(summary.includes('/basvurum/'));
+            assert.ok(summary.includes(TRACKING_PAGE_NAMES[language]));
+            assert.ok(!summary.includes('/basvuru'));
             if (typeof unknownStatus === 'string') {
                 assert.equal(summary.includes(unknownStatus), false);
             }
@@ -148,4 +161,129 @@ test('buildChatbotSystemPrompt instructs the model to ask for ITU-XXXX-XXXX and 
     const prompt = buildChatbotSystemPrompt('tr');
     assert.match(prompt, /ITU-XXXX-XXXX/);
     assert.match(prompt, /never guess/i);
+});
+
+test('formatIstanbulDate formats ISO-8601 and SQLite UTC timestamps as DD.MM.YYYY in Europe/Istanbul', () => {
+    assert.equal(formatIstanbulDate('2026-11-27T10:00:00.000Z'), '27.11.2026');
+    assert.equal(formatIstanbulDate('2026-11-27 10:00:00'), '27.11.2026');
+    // 22:30 UTC on the 27th is already the 28th in Istanbul (UTC+3).
+    assert.equal(formatIstanbulDate('2026-11-27T22:30:00Z'), '28.11.2026');
+    assert.equal(formatIstanbulDate('2026-11-27 22:30:00'), '28.11.2026');
+    assert.equal(formatIstanbulDate('2026-12-31T21:00:00.000Z'), '01.01.2027');
+    for (const invalid of [null, undefined, '', '   ', 'not-a-date', '2026-13-45T00:00:00Z', 20261127, {}]) {
+        assert.equal(formatIstanbulDate(invalid), null, String(invalid));
+    }
+});
+
+test('renderStatusSummary appends the localized last-updated date only when updated_at is valid', () => {
+    const expectedPhrases = {
+        tr: 'Son güncelleme: 27.11.2026.',
+        en: 'Last updated: 27.11.2026.',
+        ru: 'Последнее обновление: 27.11.2026.',
+        tk: 'Soňky täzelenme: 27.11.2026.',
+        ar: 'آخر تحديث: 27.11.2026.'
+    };
+    for (const language of CHATBOT_LANGUAGES) {
+        for (const updatedAt of ['2026-11-27T10:00:00.000Z', '2026-11-27 10:00:00']) {
+            const withDate = renderStatusSummary({
+                found: true,
+                application: { status: 'under_review', updated_at: updatedAt },
+                documents: []
+            }, language);
+            assert.ok(withDate.includes(expectedPhrases[language]), `${language} ${updatedAt}`);
+            assert.ok(withDate.includes(APPLICATION_STATUS_LABELS[language].under_review));
+            assert.ok(!withDate.includes('/basvuru'));
+            assert.equal(extractStatusFromSummaryReply(withDate, language), 'under_review');
+        }
+
+        const baseline = renderStatusSummary({
+            found: true,
+            application: { status: 'under_review' },
+            documents: []
+        }, language);
+        for (const missing of [undefined, null, '', 'garbage']) {
+            const summary = renderStatusSummary({
+                found: true,
+                application: { status: 'under_review', updated_at: missing },
+                documents: []
+            }, language);
+            assert.equal(summary, baseline, `${language} ${String(missing)}`);
+        }
+        assert.ok(!baseline.includes('27.11.2026'));
+        assert.equal(extractStatusFromSummaryReply(baseline, language), 'under_review');
+    }
+});
+
+const NOTIFICATION_TIPS = {
+    tr: 'Otomatik durum bildirimleri için "Başvurumu Sorgula" sayfasından Telegram veya e-posta bildirimlerini açabilirsiniz.',
+    en: 'For automatic status alerts, you can enable Telegram or e-mail notifications on the "Track my application" page.',
+    ru: 'Для автоматических уведомлений о статусе включите оповещения в Telegram или по e-mail на странице «Проверить статус заявки».',
+    tk: 'Ýagdaý üýtgeşmeleri barada awtomatik habar almak üçin «Arzamyň ýagdaýyny barla» sahypasyndan Telegram ýa-da e-poçta habarnamalaryny açyp bilersiňiz.',
+    ar: 'لتلقي تنبيهات تلقائية عند تغيّر الحالة، يمكنك تفعيل إشعارات تيليجرام أو البريد الإلكتروني في صفحة «تتبّع طلبي».'
+};
+
+test('renderStatusSummary ends in-progress statuses with the Telegram/e-mail notification tip in all five languages and omits it for other statuses', () => {
+    const inProgress = ['submitted', 'under_review', 'approved_for_processing', 'sent_to_migration'];
+    const noTip = ['draft', 'completed', 'cancelled', 'rejected'];
+    for (const language of CHATBOT_LANGUAGES) {
+        for (const status of inProgress) {
+            for (const updated_at of [undefined, '2026-11-27T10:00:00.000Z']) {
+                const summary = renderStatusSummary({
+                    found: true,
+                    application: { status, updated_at },
+                    documents: []
+                }, language);
+                assert.ok(summary.endsWith(NOTIFICATION_TIPS[language]), `${language} ${status}`);
+                assert.equal(extractStatusFromSummaryReply(summary, language), status, `${language} ${status}`);
+            }
+        }
+        for (const status of noTip) {
+            if (!Object.hasOwn(APPLICATION_STATUS_LABELS[language], status)) continue;
+            const summary = renderStatusSummary({
+                found: true,
+                application: { status },
+                documents: []
+            }, language);
+            assert.ok(!summary.includes(NOTIFICATION_TIPS[language]), `${language} ${status}`);
+        }
+    }
+});
+
+test('renderStatusSummary puts the notification tip after the migration missing-documents notice', () => {
+    const summary = renderStatusSummary({
+        found: true,
+        application: {
+            status: 'sent_to_migration',
+            migration_missing_documents: true,
+            migration_missing_deadline: '2026-12-05'
+        },
+        documents: []
+    }, 'en');
+    const baseline = renderStatusSummary({
+        found: true,
+        application: { status: 'sent_to_migration' },
+        documents: []
+    }, 'en');
+    const baselineWithoutTip = baseline.slice(0, baseline.length - NOTIFICATION_TIPS.en.length - 1);
+    assert.ok(summary.startsWith(baselineWithoutTip));
+    assert.ok(summary.length > baseline.length, 'missing-documents notice is present');
+    assert.ok(summary.endsWith(` ${NOTIFICATION_TIPS.en}`));
+    assert.equal(summary.split(NOTIFICATION_TIPS.en).length, 2, 'tip appears exactly once');
+});
+
+test('renderStatusSummary keeps the migration missing-documents notice after the last-updated date', () => {
+    const summary = renderStatusSummary({
+        found: true,
+        application: {
+            status: 'sent_to_migration',
+            updated_at: '2026-11-27T10:00:00.000Z',
+            migration_missing_documents: true,
+            migration_missing_deadline: '2026-12-05'
+        },
+        documents: []
+    }, 'en');
+    assert.ok(summary.includes('Last updated: 27.11.2026.'));
+    assert.ok(summary.includes('Deadline: 05.12.2026'));
+    assert.ok(summary.indexOf('Last updated') < summary.indexOf('Deadline'));
+    assert.equal(extractStatusFromSummaryReply(summary, 'en'), 'sent_to_migration');
 });

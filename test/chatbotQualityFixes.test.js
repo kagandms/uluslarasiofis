@@ -82,7 +82,7 @@ test('Item 1: third-party application status requests without a valid ITU ref re
             `${getChatbotFixedText('refusal', lang)} ${getChatbotFixedText('otherPersonStatusNote', lang)}`
         );
         assert.ok(getChatbotFixedText('otherPersonStatusRefusal', lang).includes('ITU-XXXX-XXXX'));
-        assert.ok(getChatbotFixedText('otherPersonStatusRefusal', lang).includes('/basvurum/'));
+        assert.ok(!getChatbotFixedText('otherPersonStatusRefusal', lang).includes('/basvuru'));
         assert.ok(getChatbotFixedText('guaranteeOrLegalRefusal', lang).length > 40);
     }
 

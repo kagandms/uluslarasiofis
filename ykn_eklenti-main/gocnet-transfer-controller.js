@@ -849,11 +849,10 @@ function readSaveDialogOutcome(rootDocument) {
     const dialogs = findVisibleQueryDialogs(rootDocument);
     if (dialogs.length === 1) {
         const dialog = dialogs[0];
-        const header = normalizeText(findDialogHeaderNode(dialog)?.textContent);
-        const body = normalizeText(dialog.textContent);
-        if (header.includes('hata') || header.includes('başarısız') || body.includes('hata kodu:')) {
+        if (isErrorDialog(dialog)) {
             return { kind: 'error', dialog };
         }
+        const body = normalizeText(dialog.textContent);
         const button = findDialogTamamButton(dialog);
         if (button) {
             return { kind: 'dialog', dialog, button };
@@ -868,14 +867,44 @@ function readSaveDialogOutcome(rootDocument) {
     return null;
 }
 
+/** True for YÖKSİS error popups, which must be left for the operator and never auto-dismissed. */
+function isErrorDialog(dialog) {
+    const header = normalizeText(findDialogHeaderNode(dialog)?.textContent);
+    const body = normalizeText(dialog?.textContent);
+    return header.includes('hata') || header.includes('başarısız') || body.includes('hata kodu:');
+}
+
+/**
+ * Clicks a popup button at most once per automation context. A dismissed popup can stay in the DOM
+ * for a moment, and re-clicking a YÖKSİS confirmation could submit the same action twice.
+ */
+function clickPopupButtonOnce(context, button) {
+    if (!button) return false;
+    const acknowledged = context
+        ? (context.acknowledgedDialogButtons || (context.acknowledgedDialogButtons = new WeakSet()))
+        : null;
+    if (acknowledged?.has(button)) return false;
+    acknowledged?.add(button);
+    button.click();
+    return true;
+}
+
+/**
+ * Waits for the Section 4 "Yükle" control to become active. Non-error popups (confirmation or
+ * info) with a Tamam button are acknowledged once each; error popups are left untouched.
+ */
 function readReadyUploadTarget(rootDocument, context) {
     const saveResult = readGocnetSaveResult(rootDocument);
     if (saveResult) {
         if (context && !context.recordId) context.recordId = saveResult.recordId;
-        saveResult.button.click();
+        clickPopupButtonOnce(context, saveResult.button);
         return null;
     }
-    if (hasVisibleDialog(rootDocument)) return null;
+    const dialogs = findVisibleQueryDialogs(rootDocument);
+    if (dialogs.length === 1 && !isErrorDialog(dialogs[0])) {
+        clickPopupButtonOnce(context, findDialogTamamButton(dialogs[0]));
+    }
+    if (dialogs.length > 0) return null;
     return findGocnetApplicationDocumentUploadTarget(rootDocument);
 }
 
@@ -899,7 +928,7 @@ function findOrCreateAutoSaveContext(applicationNumber, attemptId) {
  * Resumable per application: skips clicking save when the record is already saved or exists.
  */
 async function autoSaveAndUploadGocnet(rootDocument, request = {}) {
-    const { applicationNumber, attemptId, existingRecord = false, islemKayitNo, timeoutMs = 12_000 } = request || {};
+    const { applicationNumber, attemptId, existingRecord = false, islemKayitNo, phoneNational, timeoutMs = 30_000 } = request || {};
     if (!rootDocument || typeof applicationNumber !== 'string' || !/^20\d{2}-\d{2}-\d{5,8}$/.test(applicationNumber)) {
         return { state: 'unknown', reason: 'bad_input' };
     }
@@ -947,7 +976,7 @@ async function autoSaveAndUploadGocnet(rootDocument, request = {}) {
                 context.recordId = saveDialog.recordId;
                 context.state = 'saved';
                 alreadySaved = true;
-                saveDialog.button.click();
+                clickPopupButtonOnce(context, saveDialog.button);
             } else {
                 return { state: 'unknown', reason: 'dialog_already_open' };
             }
@@ -961,6 +990,14 @@ async function autoSaveAndUploadGocnet(rootDocument, request = {}) {
             const saveButton = findGocnetSaveButton(rootDocument);
             if (!saveButton) {
                 return { state: 'unknown', reason: 'save_button_missing' };
+            }
+            if (typeof phoneNational === 'string' && phoneNational) {
+                const phoneValidation = validateGocnetPhoneNational(phoneNational);
+                if (!phoneValidation.valid) return { state: 'unknown', reason: phoneValidation.reason };
+                const phone = findGocnetPhoneInput(rootDocument);
+                if (!phone) return { state: 'unknown', reason: 'phone_input_missing' };
+                const phoneWrite = await writeAndVerifyGocnetPhone(rootDocument, phone, phoneValidation.value, request.requestId);
+                if (!phoneWrite.verified) return { state: 'unknown', reason: phoneWrite.reason };
             }
             const outcomePromise = waitForTransferResult(rootDocument, readSaveDialogOutcome, timeoutMs);
             saveButton.click();
@@ -978,7 +1015,7 @@ async function autoSaveAndUploadGocnet(rootDocument, request = {}) {
             if (outcome.kind === 'saved' || outcome.kind === 'dialog') {
                 if (outcome.recordId) context.recordId = outcome.recordId;
                 context.state = 'saved';
-                outcome.button.click();
+                clickPopupButtonOnce(context, outcome.button);
             } else if (outcome.kind === 'upload_ready') {
                 context.state = 'saved';
             }

@@ -19,11 +19,11 @@ const REFUSAL_TEXTS = Object.freeze({
 });
 
 const OTHER_PERSON_STATUS_NOTE_TEXTS = Object.freeze({
-    tr: 'Her öğrenci yalnızca kendi ITU-XXXX-XXXX başvuru numarasıyla /basvurum/ sayfasından kendi başvuru durumunu kontrol edebilir.',
-    en: 'Each student can check only their own application status using their own ITU-XXXX-XXXX reference number on /basvurum/.',
-    ru: 'Каждый студент может проверить статус только своей заявки по собственному номеру ITU-XXXX-XXXX на странице /basvurum/.',
-    tk: 'Her talyp diňe öz ITU-XXXX-XXXX arza belgisi bilen /basvurum/ sahypasyndan öz arzasynyň ýagdaýyny barlap biler.',
-    ar: 'يمكن لكل طالب التحقق من حالة طلبه فقط باستخدام رقم ITU-XXXX-XXXX الخاص به عبر صفحة /basvurum/.'
+    tr: 'Her öğrenci yalnızca kendi ITU-XXXX-XXXX başvuru numarasıyla "Başvurumu Sorgula" sayfasından kendi başvuru durumunu kontrol edebilir.',
+    en: 'Each student can check only their own application status using their own ITU-XXXX-XXXX reference number on the "Track my application" page.',
+    ru: 'Каждый студент может проверить статус только своей заявки по собственному номеру ITU-XXXX-XXXX на странице «Проверить статус заявки».',
+    tk: 'Her talyp diňe öz ITU-XXXX-XXXX arza belgisi bilen «Arzamyň ýagdaýyny barla» sahypasyndan öz arzasynyň ýagdaýyny barlap biler.',
+    ar: 'يمكن لكل طالب التحقق من حالة طلبه فقط باستخدام رقم ITU-XXXX-XXXX الخاص به عبر صفحة «تتبّع طلبي».'
 });
 
 /**
@@ -108,6 +108,20 @@ export const CHATBOT_FIXED_TEXTS = Object.freeze({
         ru: 'Если ваши отпечатки пальцев не зарегистрированы в системе Миграционной службы, перед продолжением заявки необходимо завершить процедуру сдачи отпечатков пальцев. Пожалуйста, подойдите в Международный студенческий офис в университете; вас сориентируют по процедуре сдачи отпечатков пальцев. После завершения процедуры вы сможете снова запросить список необходимых документов в этом чате.',
         tk: 'Migrasiýa edarasynyň ulgamynda barmak yzy hasabyňyz ýok bolsa, arzaňyzy dowam etdirmezden ozal barmak yzy amalyny tamamlamagyňyz gerek. Haýyş edýäris, uniwersitetdäki Halkara talyplar ofisine baryň; barmak yzy amaly üçin sizi ugrukdyrar. Amal tamamlanandan soň gerekli resminama sanawyny bu söhbetden täzeden sorap bilersiňiz.',
         ar: 'إذا لم تكن بصماتك مسجلة في نظام إدارة الهجرة، فيجب إتمام إجراء البصمة قبل متابعة طلبك. يرجى مراجعة مكتب الطلاب الدوليين في الجامعة؛ سيوجهك بشأن إجراء البصمة. وبعد إتمام الإجراء يمكنك طلب قائمة المستندات المطلوبة مجدداً في هذه المحادثة.'
+    }),
+    newApplicationAfterExpiry: Object.freeze({
+        tr: 'Bu portalda her öğrenci için yalnızca bir aktif başvuru bulunabilir. Önceki e-İkamet randevunuzun veya 30 günlük sürenizin dolması nedeniyle e-İkamet sisteminde yeni bir başvuru yaptıysanız, lütfen ana sayfadaki soru formunu kullanarak Uluslararası Öğrenci Ofisi ile iletişime geçin. Ofis personeli önceki kaydınızı kapatır veya düzenler ve yeni başvurunuzu göndermenize yardımcı olur.',
+        en: 'Each student can have only one active application on this portal. If your previous e-İkamet appointment or 30-day period expired and you made a new application in the e-İkamet system, please contact the International Student Office through the question form on the home page. Office staff will close or handle your previous record and help you submit your new application.',
+        ru: 'На этом портале у каждого студента может быть только одна активная заявка. Если срок вашей предыдущей записи e-İkamet или 30-дневный срок истёк и вы подали новую заявку в системе e-İkamet, пожалуйста, свяжитесь с Международным студенческим офисом через форму вопросов на главной странице. Сотрудники офиса закроют или обработают вашу прежнюю запись и помогут вам подать новую заявку.',
+        tk: 'Bu portalda her talyp üçin diňe bir işjeň arza bolup biler. Öňki e-İkamet ýazylyşygyňyzyň ýa-da 30 günlük möhletiňiziň wagty geçip, e-İkamet ulgamynda täze arza beren bolsaňyz, baş sahypadaky sorag formasy arkaly Halkara talyplar ofisi bilen habarlaşyň. Ofis işgärleri öňki ýazgyňyzy ýapar ýa-da düzeder we täze arzaňyzy bermäge kömek eder.',
+        ar: 'يمكن لكل طالب أن يكون لديه طلب نشط واحد فقط في هذه البوابة. إذا انتهى موعد e-İkamet السابق أو مدة الثلاثين يوماً وقدّمت طلباً جديداً في نظام e-İkamet، فيرجى التواصل مع مكتب الطلاب الدوليين عبر نموذج الأسئلة في الصفحة الرئيسية. سيقوم موظفو المكتب بإغلاق سجلك السابق أو معالجته ومساعدتك في تقديم طلبك الجديد.'
+    }),
+    receivedCardUpdate: Object.freeze({
+        tr: 'İkamet izni kartınız (kimliğiniz) elinize ulaştıysa bu portala yükleme yapmanız gerekmez. Okula gelerek Öğrenci İşleri biriminde kimlik güncellemesi yapmanız gerekmektedir.',
+        en: 'If you have received your residence permit card (ID), you do not need to upload it to this portal. Please come to the university and complete your ID update at the Student Affairs office (Öğrenci İşleri).',
+        ru: 'Если вы уже получили карту вида на жительство (удостоверение), загружать её на этот портал не нужно. Пожалуйста, придите в университет и обновите данные удостоверения в отделе по делам студентов (Öğrenci İşleri).',
+        tk: 'Ýaşaýyş rugsady kartyňyz (şahsyýet resminamaňyz) eliňize ýeten bolsa, ony bu portala ýüklemegiň zerurlygy ýok. Uniwersitete gelip, Talyp işleri bölüminde (Öğrenci İşleri) şahsyýet maglumatyňyzy täzelemeli.',
+        ar: 'إذا استلمت بطاقة الإقامة (الهوية) فلا حاجة لرفعها على هذه البوابة. يرجى الحضور إلى الجامعة وإتمام تحديث بيانات الهوية في شؤون الطلاب (Öğrenci İşleri).'
     }),
     greeting: Object.freeze({
         tr: 'Merhaba, hoş geldiniz! Ben Topi, İstanbul Topkapı Üniversitesi Uluslararası Öğrenci İkamet İzni Portalı asistanınız. Gerekli belgeler, başvuru adımları, başvuru durumu (ITU numaranızla), belge yükleme ve ofis saatleri hakkında memnuniyetle yardımcı olurum. Bugün size nasıl destek olabilirim?',
@@ -479,6 +493,65 @@ export function buildMissingDocumentsQuestion(missingFields, language = 'tr') {
     return `${getChatbotFixedText('missingDocumentsIntro', resolvedLanguage)}${parts.join(separator)}${questionMark}`;
 }
 
+const MISSING_DOCUMENT_QUICK_REPLIES = Object.freeze({
+    tr: Object.freeze({
+        application_type: Object.freeze(['İlk başvuru', 'Uzatma başvurusu', 'Geçiş başvurusu']),
+        is_under_18: Object.freeze(['18 yaşından büyüğüm', '18 yaşından küçüğüm']),
+        accommodation_type: Object.freeze(['Yurt', 'Kiralık ev', 'Kendi evim', 'Otel', 'Taahhütname', 'Adres kaydı']),
+        host_is_married: Object.freeze(['Taahhüt veren evli', 'Taahhüt veren evli değil']),
+        host_is_turkish: Object.freeze(['Taahhüt veren Türk vatandaşı', 'Taahhüt veren Türk vatandaşı değil']),
+        fingerprint_status: Object.freeze(['Parmak izi kaydım var', 'Parmak izi kaydım yok'])
+    }),
+    en: Object.freeze({
+        application_type: Object.freeze(['Initial application', 'Renewal application', 'Transition application']),
+        is_under_18: Object.freeze(['18 or older', 'Under 18']),
+        accommodation_type: Object.freeze(['Dormitory', 'Rented flat', 'Own home', 'Hotel', 'Undertaking', 'Registered address']),
+        host_is_married: Object.freeze(['Host is married', 'Host is not married']),
+        host_is_turkish: Object.freeze(['Host is a Turkish citizen', 'Host is not a Turkish citizen']),
+        fingerprint_status: Object.freeze(['Fingerprints registered', 'Fingerprints not registered'])
+    }),
+    ru: Object.freeze({
+        application_type: Object.freeze(['Первичная заявка', 'Продление', 'Переход']),
+        is_under_18: Object.freeze(['18 лет или старше', 'Младше 18 лет']),
+        accommodation_type: Object.freeze(['Общежитие', 'Аренда', 'Собственное жильё', 'Отель', 'Обязательство', 'Регистрация по адресу']),
+        host_is_married: Object.freeze(['Принимающее лицо в браке', 'Принимающее лицо не состоит в браке']),
+        host_is_turkish: Object.freeze(['Принимающее лицо гражданин Турции', 'Принимающее лицо не гражданин Турции']),
+        fingerprint_status: Object.freeze(['Отпечатки пальцев зарегистрированы', 'Отпечатки пальцев не зарегистрированы'])
+    }),
+    tk: Object.freeze({
+        application_type: Object.freeze(['Ilkinji arza', 'Uzaltma arzasy', 'Geçiş arzasy']),
+        is_under_18: Object.freeze(['18 ýaşdan uly', '18 ýaşdan kiçi']),
+        accommodation_type: Object.freeze(['Umumy ýaşaýyş jaýy', 'Kärende öý', 'Öz öýüm', 'Myhmanhana', 'Borçnama', 'Hasaba alnan salgy']),
+        host_is_married: Object.freeze(['Borçnama berýän öýlenen', 'Borçnama berýän öýlenmedik']),
+        host_is_turkish: Object.freeze(['Borçnama berýän Türkiýäniň raýaty', 'Borçnama berýän Türkiýäniň raýaty däl']),
+        fingerprint_status: Object.freeze(['Barmak yzy hasabym bar', 'Barmak yzy hasabym ýok'])
+    }),
+    ar: Object.freeze({
+        application_type: Object.freeze(['طلب أولي', 'طلب تمديد', 'طلب انتقال']),
+        is_under_18: Object.freeze(['أكبر من 18 سنة', 'أقل من 18 سنة']),
+        accommodation_type: Object.freeze(['سكن طلابي', 'عقد إيجار', 'منزل مملوك', 'فندق', 'تعهد', 'عنوان مسجل']),
+        host_is_married: Object.freeze(['مقدم التعهد متزوج', 'مقدم التعهد غير متزوج']),
+        host_is_turkish: Object.freeze(['مقدم التعهد مواطن تركي', 'مقدم التعهد غير تركي']),
+        fingerprint_status: Object.freeze(['البصمات مسجلة', 'البصمات غير مسجلة'])
+    })
+});
+
+/**
+ * Builds tappable quick-reply actions for the first missing document fact, so students can answer
+ * the clarifying question with one tap. Each option text is parsed unambiguously by the evidence extractor.
+ * @param {string[]} missingFields Missing field names returned by `get_required_documents`.
+ * @param {string} [language='tr'] Portal language (`tr`, `en`, `ru`, `tk`, `ar`).
+ * @returns {Array<{type: 'quick_reply', text: string}>} Quick-reply actions, or an empty array.
+ */
+export function buildMissingDocumentQuickReplies(missingFields, language = 'tr') {
+    if (!Array.isArray(missingFields) || missingFields.length === 0) return [];
+    const requested = new Set(missingFields);
+    const field = MISSING_DOCUMENT_FIELD_ORDER.find((name) => requested.has(name));
+    if (!field) return [];
+    const options = MISSING_DOCUMENT_QUICK_REPLIES[resolveLanguage(language)][field];
+    return options.map((text) => ({ type: 'quick_reply', text }));
+}
+
 /**
  * Builds the fixed localized one-line summary of the facts used for a deterministic document list,
  * inviting the student to correct any misunderstood detail.
@@ -558,6 +631,8 @@ export function buildChatbotSystemPrompt(language = 'tr') {
         '',
         'Tone and format:',
         `- For on-topic responses, write in a warm, natural, welcoming tone; a brief friendly opening (like "Tabii, yardımcı olayım" in the user’s language) is welcome without flattery or filler, while keeping facts strictly from tool results and never replacing ${CHATBOT_REFUSAL_MARKER} on refusals.`,
-        '- Keep answers concise, clear, factual, and under 1200 characters.'
+        '- Keep answers concise, clear, factual, and under 1200 characters.',
+        '- NEVER print internal topic keys (such as forgot_reference or any snake_case identifier), tool names, or raw URL paths (/basvuru/, /basvurum/, /basvuruya-devam-et/). Refer to portal pages by their natural names (for example "Başvuruya Başla", "Başvurumu Sorgula", "Başvuruma Devam Et") in the user’s language.',
+        '- Write plain text only. NEVER use Markdown formatting: no **bold**, no *italic*, no # headings, and no [text](url) links. Use simple sentences or lines starting with "- " for lists.'
     ].join('\n');
 }

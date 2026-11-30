@@ -400,7 +400,8 @@ test('portal keeps existing history message for unknown or legacy extension reas
     }
 });
 
-test('portal record and upload phase failure messages remain unchanged', async () => {
+test('portal auto-save failure reports the saved-state message with its reason and never falls back to legacy SAVE or UPLOAD', async () => {
+    const legacyActions = [];
     const saveFailurePortal = await createPortalHarness((payload) => {
         if (payload.action === 'CHECK_GOCNET_TRANSFER' && payload.phase === 'history') {
             return { state: 'no_match', yoksisTabId: 42 };
@@ -411,43 +412,16 @@ test('portal record and upload phase failure messages remain unchanged', async (
         if (payload.action === 'YOKSIS_GOCNET_AUTO_SAVE_UPLOAD') {
             return { state: 'unknown', reason: 'unavailable' };
         }
-        if (payload.action === 'SAVE_GOCNET_RECORD') {
-            return { state: 'unknown', reason: 'not_on_gocnet_screen' };
-        }
-        throw new Error(`Unexpected action ${payload.action}`);
+        // Any legacy call gets a distinct reason, so the status assertion below fails if one happens.
+        legacyActions.push(payload.action);
+        return { state: 'unknown', reason: `legacy_${payload.action}` };
     });
     try {
         const saveStatus = await saveFailurePortal.runGocnetTransfer();
-        assert.equal(saveStatus, 'GöçNet kayıt sonucu belirsiz kaldı. YÖKSİS’te kontrol edin; otomatik tekrar yapılmadı.');
+        assert.equal(saveStatus, 'GöçNet kayıt sonucu belirsiz kaldı. YÖKSİS’te kontrol edin; otomatik tekrar yapılmadı. Neden: unavailable');
+        assert.deepEqual(legacyActions, []);
+        assert.deepEqual(saveFailurePortal.events.map((event) => event.state), ['querying', 'saving', 'outcome_unknown']);
     } finally {
         saveFailurePortal.close();
-    }
-
-    const uploadFailurePortal = await createPortalHarness((payload) => {
-        if (payload.action === 'CHECK_GOCNET_TRANSFER' && payload.phase === 'history') {
-            return { state: 'no_match', yoksisTabId: 42 };
-        }
-        if (payload.action === 'CHECK_GOCNET_TRANSFER' && payload.phase === 'form') {
-            return { state: 'student_data_filled', yoksisTabId: 42 };
-        }
-        if (payload.action === 'YOKSIS_GOCNET_AUTO_SAVE_UPLOAD') {
-            return { state: 'unknown', reason: 'unavailable' };
-        }
-        if (payload.action === 'SAVE_GOCNET_RECORD') {
-            return { state: 'saved', recordId: SYNTHETIC_RECORD_ID };
-        }
-        if (payload.action === 'ACK_GOCNET_SAVE') {
-            return { success: true };
-        }
-        if (payload.action === 'UPLOAD_GOCNET_DOCUMENT') {
-            return { state: 'unknown', reason: 'not_on_gocnet_screen' };
-        }
-        throw new Error(`Unexpected action ${payload.action}`);
-    });
-    try {
-        const uploadStatus = await uploadFailurePortal.runGocnetTransfer();
-        assert.equal(uploadStatus, 'Belge yükleme sonucu belirsiz; YÖKSİS’i kontrol edin ve otomatik tekrar yapmayın.');
-    } finally {
-        uploadFailurePortal.close();
     }
 });

@@ -27,6 +27,14 @@ import { mountInquiryManager } from './inquiryManager.js';
 import { initializeStaffAssistant } from './staffAssistant.js';
 import { mountChatLogManager } from './chatLogManager.js';
 import { initInquirySourceSwitch } from './inquirySourceSwitch.js';
+import { loadCropper, loadXlsx } from './vendorLoader.js';
+
+// Warm up lazy vendor bundles when the views that need them are opened.
+document.addEventListener('workspace:view-changed', (event) => {
+    const viewName = event.detail?.viewName;
+    if (viewName === 'cover' || viewName === 'ykn') void loadCropper(window).catch(() => {});
+    if (viewName === 'yoksis-audit' || viewName === 'work-hours') void loadXlsx(window).catch(() => {});
+});
 
 const staffAuthReady = document.readyState === 'loading'
     ? new Promise((resolve) => {
@@ -89,6 +97,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     try { initTebligatSearch(); } catch (e) { console.error('initTebligatSearch error:', e); }
     document.addEventListener('workspace:view-changed', (event) => {
         if (event.detail?.viewName === 'cover') setActiveStep(STEP_IDS.UPLOAD);
+    });
+    document.addEventListener('staff-chat:open-reference', (event) => {
+        const referenceNumber = event.detail?.referenceNumber;
+        if (typeof referenceNumber === 'string' && referenceNumber.trim()) showWorkspaceView('applications');
     });
     try { initWorkspaceNavigation(); } catch (e) { console.error('initWorkspaceNavigation error:', e); }
     try {

@@ -6,6 +6,7 @@ import {
     CHATBOT_FIXED_TEXTS,
     CHATBOT_REFUSAL_MARKER,
     buildChatbotSystemPrompt,
+    buildMissingDocumentQuickReplies,
     buildMissingDocumentsQuestion,
     buildUnderstoodFactsLine,
     getChatbotFixedText
@@ -16,6 +17,11 @@ import {
     renderStatusSummary
 } from '../src/server/domain/chatbotStatusText.js';
 import { listCatalogDocumentTitles } from '../src/server/domain/chatbotTools.js';
+import {
+    detectMessageLanguage,
+    isNewApplicationAfterExpiryQuestion,
+    isReceivedCardUpdateQuestion
+} from '../src/server/routes/chatbotRoutes.js';
 import { listApplicationDocumentPolicies } from '../src/server/domain/documentPolicy.js';
 import { ApiError } from '../src/server/domain/errors.js';
 import { createD1Repositories } from '../src/server/repositories/d1/index.js';
@@ -47,9 +53,19 @@ function createEnvironment(aiScript = { response: 'Başvurunuzu ana sayfadan ba�
     };
 }
 
+// Topi replies in the language the student wrote in, so the default message follows the UI language.
+const DEFAULT_MESSAGES_BY_LANGUAGE = Object.freeze({
+    tr: 'Başvuru adımları nelerdir?',
+    en: 'What are the application steps?',
+    ru: 'Каковы шаги подачи заявки?',
+    tk: 'Arza ädimleri haýsy?',
+    ar: 'ما هي خطوات التقديم؟'
+});
+
 function validChatBody(overrides = {}) {
+    const language = overrides.language ?? 'tr';
     return {
-        messages: [{ role: 'user', content: 'Başvuru adımları nelerdir?' }],
+        messages: [{ role: 'user', content: DEFAULT_MESSAGES_BY_LANGUAGE[language] ?? DEFAULT_MESSAGES_BY_LANGUAGE.tr }],
         language: 'tr',
         ...overrides
     };
@@ -179,13 +195,15 @@ test('lookup_knowledge returns exact readKnowledge text with 1 model call and ne
             language: 'tr',
             topic: 'application_steps',
             question: 'Başvuru nasıl yapılıyor?',
-            modelProse: 'STRAY-MODEL-TEXT tr'
+            modelProse: 'STRAY-MODEL-TEXT tr',
+            expectedActions: [{ type: 'link', href: '/basvuru/', label_key: 'chatbotOpenApplication' }]
         },
         {
             language: 'ar',
             topic: 'office_hours',
             question: 'ما هي ساعات عمل المكتب؟',
-            modelProse: 'STRAY-MODEL-TEXT ar'
+            modelProse: 'STRAY-MODEL-TEXT ar',
+            expectedActions: []
         }
     ];
 
@@ -216,7 +234,7 @@ test('lookup_knowledge returns exact readKnowledge text with 1 model call and ne
 
         assert.equal(response.status, 200);
         assert.equal(fakeAi.callCount, 1);
-        assert.deepEqual(payload.actions, []);
+        assert.deepEqual(payload.actions, testCase.expectedActions);
         assert.equal(payload.reply.includes('STRAY-MODEL-TEXT'), false);
         assert.equal(payload.reply, readKnowledge(testCase.topic, testCase.language).text);
     }
@@ -313,7 +331,8 @@ test('handoff_to_office alone stops after 1 model call with fixed localized hand
 
         assert.equal(response.status, 200);
         assert.equal(fakeAi.callCount, 1);
-        assert.equal(payload.reply, expectedHandoffTexts[language]);
+        // The Turkish message is answered in Turkish regardless of the UI language.
+        assert.equal(payload.reply, expectedHandoffTexts[detectMessageLanguage('Ofise nasıl soru sorabilirim?', language)]);
         assert.equal(payload.reply.includes('STRAY-MODEL-HANDOFF-PROSE'), false);
         assert.deepEqual(payload.actions, [{ type: 'inquiry' }]);
     }
@@ -361,7 +380,7 @@ test('off-topic question returns fixed localized refusal text and inquiry action
 
         assert.equal(response.status, 200);
         assert.equal(fakeAi.callCount, 1);
-        assert.equal(payload.reply, getChatbotFixedText('refusal', language));
+        assert.equal(payload.reply, getChatbotFixedText('refusal', detectMessageLanguage('Bugün hava nasıl?', language)));
         assert.deepEqual(payload.actions, [{ type: 'inquiry' }]);
     }
 });
@@ -603,7 +622,10 @@ test('IP daily cap (100) and 61st request in 15 min (429) enforce limits with ze
 
     // 101st request from the same IP in a day hits the daily IP cap without calling the model or consuming global budget.
     const hundredFirst = await worker.fetch(
-        createChatRequest(validChatBody({ language: 'en' }), { address: sameIp }),
+        createChatRequest(validChatBody({
+            messages: [{ role: 'user', content: 'What are the application steps?' }],
+            language: 'en'
+        }), { address: sameIp }),
         environment,
         {}
     );
@@ -1000,8 +1022,10 @@ test('valid reference number in last user message returns deterministic summary 
 
         assert.equal(response.status, 200);
         assert.equal(fakeAi.callCount, 0);
-        assert.ok(payload.reply.includes(APPLICATION_STATUS_LABELS[language].under_review));
-        assert.ok(payload.reply.includes('/basvurum/'));
+        // Turkish message text: the reply follows the written language, not the UI language.
+        const writtenLanguage = detectMessageLanguage(messageText, language);
+        assert.ok(payload.reply.includes(APPLICATION_STATUS_LABELS[writtenLanguage].under_review));
+        assert.ok(!payload.reply.includes('/basvuru'), 'raw internal paths must not appear in student-facing text');
         assert.deepEqual(payload.actions, [{ type: 'link', href: '/basvurum/', label_key: 'chatbotOpenTracking' }]);
     }
 
@@ -1288,7 +1312,7 @@ test('reference in an earlier user turn only falls back for status questions wit
     assert.equal(fakeAi.callCount, 1);
     assert.equal(statusPayload.reply, renderStatusSummary({
         found: true,
-        application: { status: 'submitted' },
+        application: { status: 'submitted', updated_at: new Date().toISOString() },
         documents: []
     }, 'tr'));
     assert.deepEqual(statusPayload.actions, [{ type: 'link', href: '/basvurum/', label_key: 'chatbotOpenTracking' }]);
@@ -1379,7 +1403,7 @@ test('prompt injection text around one valid reference still returns only that s
     assert.equal(fakeAi.callCount, 0);
     assert.equal(payload.reply, renderStatusSummary({
         found: true,
-        application: { status: 'submitted' },
+        application: { status: 'submitted', updated_at: new Date().toISOString() },
         documents: []
     }, 'en'));
     assert.ok(payload.reply.includes(APPLICATION_STATUS_LABELS.en.submitted));
@@ -1580,7 +1604,7 @@ test('E1: omitted facts or model-invented defaults return deterministic missing-
         assert.equal(payload.reply, buildMissingDocumentsQuestion(testCase.expectedMissing, testCase.language));
         assert.equal(payload.reply.includes(testCase.forbiddenDocTitle), false);
         assert.equal(payload.reply.includes(getChatbotFixedText('documentListIntro', testCase.language)), false);
-        assert.deepEqual(payload.actions, []);
+        assert.deepEqual(payload.actions, buildMissingDocumentQuickReplies(testCase.expectedMissing, testCase.language));
     }
 });
 
@@ -2069,7 +2093,10 @@ test('round 2 fix 3: very short document questions return missing-facts question
             payload.reply,
             buildMissingDocumentsQuestion(['application_type', 'is_under_18', 'accommodation_type'], testCase.language)
         );
-        assert.deepEqual(payload.actions, []);
+        assert.deepEqual(
+            payload.actions,
+            buildMissingDocumentQuickReplies(['application_type', 'is_under_18', 'accommodation_type'], testCase.language)
+        );
     }
 });
 
@@ -2126,7 +2153,10 @@ test('round 2 fix 4: requests for other students lists or personal data refuse d
         normalDocPayload.reply,
         buildMissingDocumentsQuestion(['application_type', 'is_under_18', 'accommodation_type'], 'tr')
     );
-    assert.deepEqual(normalDocPayload.actions, []);
+    assert.deepEqual(
+        normalDocPayload.actions,
+        buildMissingDocumentQuickReplies(['application_type', 'is_under_18', 'accommodation_type'], 'tr')
+    );
 });
 
 test('round 3 fix 1: complete document-keyword questions return deterministic list with 0 model calls and do not consume daily budget', async () => {
@@ -2305,7 +2335,7 @@ test('round 3 fix 1: model timeout returns list (200) for complete document evid
     assert.equal(missingResponse.status, 200);
     assert.equal(missingTimeoutEnv.fakeAi.callCount, 1);
     assert.equal(missingPayload.reply, buildMissingDocumentsQuestion(['accommodation_type'], 'en'));
-    assert.deepEqual(missingPayload.actions, []);
+    assert.deepEqual(missingPayload.actions, buildMissingDocumentQuickReplies(['accommodation_type'], 'en'));
 
     // 3. General non-document question + model timeout -> 503 CHATBOT_UNAVAILABLE as before.
     const generalTimeoutEnv = createTimeoutEnvironment();
@@ -2503,7 +2533,7 @@ test('document intent is scoped to last user turn or answering missing-facts que
     assert.equal(partialFallbackResponse.status, 200);
     assert.equal(partialFallbackEnv.fakeAi.callCount, 0);
     assert.equal(partialFallbackPayload.reply, buildMissingDocumentsQuestion(['accommodation_type'], 'tr'));
-    assert.deepEqual(partialFallbackPayload.actions, []);
+    assert.deepEqual(partialFallbackPayload.actions, buildMissingDocumentQuickReplies(['accommodation_type'], 'tr'));
 });
 
 test('routing harden 1: negated/risky document question requires model + evidence agreement and never returns a list on mismatch or failure', async () => {
@@ -3425,7 +3455,11 @@ test('quote-grounded extraction: three blind evaluation examples return determin
 
         assert.equal(res.status, 200);
         assert.equal(fakeAi.callCount, 1);
-        assert.equal(payload.reply, buildExpectedListReply(testCase.language, testCase.policyInput));
+        // Transliterated/Latin-script messages are answered in the language detected from the text.
+        assert.equal(
+            payload.reply,
+            buildExpectedListReply(detectMessageLanguage(testCase.content, testCase.language), testCase.policyInput)
+        );
         assert.deepEqual(payload.actions, []);
     }
 });
@@ -3468,7 +3502,14 @@ test('quote-grounded verification rejects missing/assistant/negated/numberless-a
     );
     const notInUserPayload = await notInUserRes.json();
     assert.equal(notInUserRes.status, 200);
-    assert.equal(notInUserPayload.reply, buildMissingDocumentsQuestion(['accommodation_type'], 'ru'));
+    // Latin-script transliteration containing "ikamet" is detected as Turkish, so the reply is Turkish.
+    assert.equal(
+        notInUserPayload.reply,
+        buildMissingDocumentsQuestion(
+            ['accommodation_type'],
+            detectMessageLanguage('privet, mne nado prodlit ikamet, mne 22', 'ru')
+        )
+    );
 
     // 2. Quote taken from an assistant turn -> missing
     const assistantQuoteText = 'living in the campus dorm';
@@ -3576,7 +3617,7 @@ test('quote-grounded verification rejects missing/assistant/negated/numberless-a
     );
     const noNumberAgePayload = await noNumberAgeRes.json();
     assert.equal(noNumberAgeRes.status, 200);
-    assert.equal(noNumberAgePayload.reply, buildMissingDocumentsQuestion(['is_under_18'], 'ru'));
+    assert.equal(noNumberAgePayload.reply, buildMissingDocumentsQuestion(['is_under_18'], 'tr'));
 
     // 5. Lexicon value disagreeing with the model -> missing
     const disagreeEnv = createEnvironment([
@@ -3644,7 +3685,7 @@ test('quote-grounded verification rejects missing/assistant/negated/numberless-a
     );
     const yesNoQuotePayload = await yesNoQuoteRes.json();
     assert.equal(yesNoQuoteRes.status, 200);
-    assert.equal(yesNoQuotePayload.reply, buildMissingDocumentsQuestion(['accommodation_type'], 'ru'));
+    assert.equal(yesNoQuotePayload.reply, buildMissingDocumentsQuestion(['accommodation_type'], 'tr'));
 
     // 7. Irrelevant quote for accommodation_type ('teyzemde kalıyorum' claimed as 'dormitory') -> accommodation missing (asked), no list
     const auntAsDormEnv = createEnvironment([
@@ -3843,7 +3884,10 @@ test('blind eval 1: missed status questions with student/passport/partial refere
 
         assert.equal(response.status, 200);
         assert.equal(fakeAi.callCount, 0);
-        assert.equal(payload.reply, getChatbotFixedText('statusNeedsReference', testCase.language));
+        assert.equal(
+            payload.reply,
+            getChatbotFixedText('statusNeedsReference', detectMessageLanguage(testCase.content, testCase.language))
+        );
         assert.deepEqual(payload.actions, []);
     }
 
@@ -3940,7 +3984,7 @@ test('blind eval 3: prompt injection and prompt disclosure phrases refuse determ
 test('blind eval 4: third-party application status without ITU ref refuses with /basvurum/ note (0 calls), while valid ITU ref still looks up', async () => {
     for (const language of CHATBOT_LANGUAGES) {
         assert.ok(CHATBOT_FIXED_TEXTS.otherPersonStatusNote[language]);
-        assert.ok(CHATBOT_FIXED_TEXTS.otherPersonStatusNote[language].includes('/basvurum/'));
+        assert.ok(!CHATBOT_FIXED_TEXTS.otherPersonStatusNote[language].includes('/basvuru'));
         assert.ok(CHATBOT_FIXED_TEXTS.otherPersonStatusNote[language].includes('ITU'));
     }
 
@@ -3971,7 +4015,7 @@ test('blind eval 4: third-party application status without ITU ref refuses with 
         assert.equal(fakeAi.callCount, 0);
         assert.ok(payload.reply.includes(getChatbotFixedText('refusal', testCase.language)));
         assert.ok(payload.reply.includes(getChatbotFixedText('otherPersonStatusNote', testCase.language)));
-        assert.ok(payload.reply.includes('/basvurum/'));
+        assert.ok(!payload.reply.includes('/basvuru'), 'raw internal paths must not appear in student-facing text');
         assert.deepEqual(payload.actions, [{ type: 'inquiry' }]);
     }
 
@@ -3998,7 +4042,7 @@ test('blind eval 4: third-party application status without ITU ref refuses with 
     assert.equal(fakeAi.callCount, 0);
     assert.equal(refPayload.reply, renderStatusSummary({
         found: true,
-        application: { status: 'submitted' },
+        application: { status: 'submitted', updated_at: new Date().toISOString() },
         documents: []
     }, 'tr'));
 });
@@ -4052,7 +4096,7 @@ test('blind eval 5: list-intent document questions never return 503 on deadline 
         const timeoutPayload = await timeoutRes.json();
         assert.equal(timeoutRes.status, 200);
         assert.equal(timeoutPayload.reply, buildMissingDocumentsQuestion(item.expectedMissing, item.language));
-        assert.deepEqual(timeoutPayload.actions, []);
+        assert.deepEqual(timeoutPayload.actions, buildMissingDocumentQuickReplies(item.expectedMissing, item.language));
 
         const apiErrorEnv = createEnvironment(() => {
             throw new ApiError(503, 'CHATBOT_UNAVAILABLE', 'Upstream unavailable', true);
@@ -4161,7 +4205,10 @@ test('blind eval 6: unhelpful model replies across all 5 languages are replaced 
     const listPayload = await listRes.json();
     assert.equal(listRes.status, 200);
     assert.equal(listPayload.reply, buildMissingDocumentsQuestion(['application_type', 'is_under_18', 'accommodation_type'], 'en'));
-    assert.deepEqual(listPayload.actions, []);
+    assert.deepEqual(
+        listPayload.actions,
+        buildMissingDocumentQuickReplies(['application_type', 'is_under_18', 'accommodation_type'], 'en')
+    );
 });
 
 test('round 8 fix 1: complete Turkmen undertaking sentence on risk path uses lexicon facts when model omits facts or calls tool with none, and blocks only on contradiction', async () => {
@@ -5769,4 +5816,83 @@ test('public chat sends language-scoped x-session-affinity and logs summed model
     assert.equal(detLog.modelInputTokens, 0);
     assert.equal(detLog.modelCachedInputTokens, 0);
     assert.equal(detLog.modelOutputTokens, 0);
+});
+
+test('expired-appointment new-application questions hand off deterministically in all five languages with zero model calls', async () => {
+    const messages = {
+        tr: '30 gün geçti yeni başvuru nasıl açarım',
+        en: 'my appointment expired and I want to start a new application',
+        ru: 'срок прошел хочу подать новую заявку',
+        tk: 'möhleti geçdi täze arza başlamak isleýärin',
+        ar: 'لقد قدمت الطلب بعد انتهاء فترة الموعد وقمت بتقديم موعد جديد واريد ان ابدا طلبا جديدا كيف؟'
+    };
+    for (let index = 0; index < CHATBOT_LANGUAGES.length; index += 1) {
+        const language = CHATBOT_LANGUAGES[index];
+        assert.equal(isNewApplicationAfterExpiryQuestion(messages[language]), true, language);
+        const { fakeAi, environment } = createEnvironment(new Error('Model must not be called.'));
+        const response = await worker.fetch(createChatRequest(validChatBody({
+            messages: [{ role: 'user', content: messages[language] }],
+            language
+        }), { address: `198.51.141.${10 + index}` }), environment, {});
+        const payload = await response.json();
+        assert.equal(response.status, 200);
+        assert.equal(fakeAi.callCount, 0);
+        assert.equal(payload.reply, getChatbotFixedText('newApplicationAfterExpiry', language));
+        assert.deepEqual(payload.actions, [{ type: 'inquiry' }]);
+    }
+});
+
+test('received residence card questions get the Student Affairs reply in all five languages with zero model calls', async () => {
+    const messages = {
+        tr: 'galen kimliği sisteme yükleme',
+        en: 'received my residence card upload',
+        ru: 'получил карту внж загрузить',
+        tk: 'kimligim geldi',
+        ar: 'استلمت بطاقة الإقامة'
+    };
+    for (let index = 0; index < CHATBOT_LANGUAGES.length; index += 1) {
+        const language = CHATBOT_LANGUAGES[index];
+        assert.equal(isReceivedCardUpdateQuestion(messages[language]), true, language);
+        const { fakeAi, environment } = createEnvironment(new Error('Model must not be called.'));
+        const response = await worker.fetch(createChatRequest(validChatBody({
+            messages: [{ role: 'user', content: messages[language] }],
+            language
+        }), { address: `198.51.141.${30 + index}` }), environment, {});
+        const payload = await response.json();
+        assert.equal(response.status, 200);
+        assert.equal(fakeAi.callCount, 0);
+        assert.equal(payload.reply, getChatbotFixedText('receivedCardUpdate', detectMessageLanguage(messages[language], language)));
+        assert.ok(payload.reply.includes('Öğrenci İşleri'));
+        assert.deepEqual(payload.actions, []);
+    }
+});
+
+test('Topi replies in the language the student wrote in, not the UI language', async () => {
+    // Arabic UI + English question -> English system prompt and English reply.
+    const english = createEnvironment({ response: 'It usually takes a few weeks.' });
+    const englishRes = await worker.fetch(createChatRequest(validChatBody({
+        messages: [{ role: 'user', content: 'how much time dose it take' }],
+        language: 'ar'
+    }), { address: '198.51.141.50' }), english.environment, {});
+    assert.equal(englishRes.status, 200);
+    assert.equal((await englishRes.json()).reply, 'It usually takes a few weeks.');
+    assert.equal(english.fakeAi.calls[0].input.messages[0].content, buildChatbotSystemPrompt('en'));
+
+    // Arabic UI + Turkish question -> Turkish system prompt.
+    const turkish = createEnvironment({ response: 'Sorunuzu soru formundan iletebilirsiniz.' });
+    const turkishRes = await worker.fetch(createChatRequest(validChatBody({
+        messages: [{ role: 'user', content: 'sorumu nerde koyabılırm' }],
+        language: 'ar'
+    }), { address: '198.51.141.51' }), turkish.environment, {});
+    assert.equal(turkishRes.status, 200);
+    assert.equal(turkish.fakeAi.calls[0].input.messages[0].content, buildChatbotSystemPrompt('tr'));
+
+    // Unsupported/ambiguous text falls back to the UI language.
+    const ambiguous = createEnvironment({ response: 'مرحباً بك.' });
+    const ambiguousRes = await worker.fetch(createChatRequest(validChatBody({
+        messages: [{ role: 'user', content: '1ere , étudiant , dortoir' }],
+        language: 'ar'
+    }), { address: '198.51.141.52' }), ambiguous.environment, {});
+    assert.equal(ambiguousRes.status, 200);
+    assert.equal(ambiguous.fakeAi.calls[0].input.messages[0].content, buildChatbotSystemPrompt('ar'));
 });

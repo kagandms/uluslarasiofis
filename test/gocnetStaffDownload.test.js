@@ -129,15 +129,9 @@ test('clicking GöçNet transfer downloads isim_soyisim_pasaportno.pdf and hands
                 response = { state: 'no_match', yoksisTabId: 42 };
             } else if (action === 'CHECK_GOCNET_TRANSFER' && phase === 'form') {
                 response = { state: 'student_data_filled', yoksisTabId: 42 };
-            } else if (action === 'SAVE_GOCNET_RECORD') {
-                response = { state: 'saved', recordId: '987654' };
-            } else if (action === 'ACK_GOCNET_SAVE') {
-                response = { success: true };
-            } else if (action === 'UPLOAD_GOCNET_DOCUMENT') {
+            } else if (action === 'YOKSIS_GOCNET_AUTO_SAVE_UPLOAD') {
                 uploadedPayloads.push(message.payload);
-                response = { state: 'uploaded', documentId: '112233' };
-            } else if (action === 'ACK_GOCNET_UPLOAD') {
-                response = { success: true };
+                response = { state: 'uploaded', recordId: '987654' };
             }
             queueMicrotask(() => {
                 env.dom.window.dispatchEvent(new env.dom.window.MessageEvent('message', {
@@ -227,7 +221,7 @@ test('missing student name or passport shows clear error and triggers no downloa
     }
 });
 
-test('GöçNet transfer uses YOKSIS_GOCNET_AUTO_SAVE_UPLOAD after history check and skips SAVE_GOCNET_RECORD on uploaded', async () => {
+test('GöçNet transfer runs history and form checks, then YOKSIS_GOCNET_AUTO_SAVE_UPLOAD, with no legacy SAVE_GOCNET_RECORD call', async () => {
     const pdfBytes = await createSamplePdfBytes();
     const env = setupDomEnvironment();
     const downloads = [];
@@ -253,6 +247,8 @@ test('GöçNet transfer uses YOKSIS_GOCNET_AUTO_SAVE_UPLOAD after history check 
             let response = { state: 'unknown' };
             if (action === 'CHECK_GOCNET_TRANSFER' && phase === 'history') {
                 response = { state: 'no_match', yoksisTabId: 42 };
+            } else if (action === 'CHECK_GOCNET_TRANSFER' && phase === 'form') {
+                response = { state: 'student_data_filled', yoksisTabId: 42 };
             } else if (action === 'YOKSIS_GOCNET_AUTO_SAVE_UPLOAD') {
                 autoSavePayloads.push(message.payload);
                 response = { state: 'uploaded', recordId: '555666' };
@@ -284,10 +280,13 @@ test('GöçNet transfer uses YOKSIS_GOCNET_AUTO_SAVE_UPLOAD after history check 
 
         const status = await waitForSelector(env.root, '.staff-gocnet-transfer-status');
         assert.match(status.textContent, /Belge GöçNet’e yüklendi; son kontrol ofis görevlisinde\./);
-        assert.deepEqual(actions, ['CHECK_GOCNET_TRANSFER', 'YOKSIS_GOCNET_AUTO_SAVE_UPLOAD']);
+        assert.deepEqual(actions, ['CHECK_GOCNET_TRANSFER', 'CHECK_GOCNET_TRANSFER', 'YOKSIS_GOCNET_AUTO_SAVE_UPLOAD']);
         assert.equal(actions.includes('SAVE_GOCNET_RECORD'), false);
+        assert.equal(actions.includes('UPLOAD_GOCNET_DOCUMENT'), false);
         assert.equal(autoSavePayloads.length, 1);
         assert.equal(autoSavePayloads[0].applicationNumber, '2026-12-1234567');
+        assert.equal(autoSavePayloads[0].targetTabId, 42);
+        assert.match(autoSavePayloads[0].phoneNational, /^\d{7,10}$/);
         assert.equal(autoSavePayloads[0].existingRecord, false);
         assert.equal(autoSavePayloads[0].pdfFileName, 'cagri_yilmaz_p12345.pdf');
         const downloadedBytes = new Uint8Array(await downloads[0].file.arrayBuffer());
@@ -298,7 +297,7 @@ test('GöçNet transfer uses YOKSIS_GOCNET_AUTO_SAVE_UPLOAD after history check 
     }
 });
 
-test('GöçNet transfer falls back to SAVE_GOCNET_RECORD and UPLOAD_GOCNET_DOCUMENT when auto-save returns bad_input', async () => {
+test('GöçNet transfer never falls back to legacy SAVE/UPLOAD when auto-save returns bad_input', async () => {
     const pdfBytes = await createSamplePdfBytes();
     const env = setupDomEnvironment();
     const actions = [];
@@ -326,14 +325,6 @@ test('GöçNet transfer falls back to SAVE_GOCNET_RECORD and UPLOAD_GOCNET_DOCUM
                 response = { state: 'unknown', reason: 'bad_input' };
             } else if (action === 'CHECK_GOCNET_TRANSFER' && phase === 'form') {
                 response = { state: 'student_data_filled', yoksisTabId: 42 };
-            } else if (action === 'SAVE_GOCNET_RECORD') {
-                response = { state: 'saved', recordId: '987654' };
-            } else if (action === 'ACK_GOCNET_SAVE') {
-                response = { success: true };
-            } else if (action === 'UPLOAD_GOCNET_DOCUMENT') {
-                response = { state: 'uploaded', documentId: '112233' };
-            } else if (action === 'ACK_GOCNET_UPLOAD') {
-                response = { success: true };
             }
             queueMicrotask(() => {
                 env.dom.window.dispatchEvent(new env.dom.window.MessageEvent('message', {
@@ -359,16 +350,70 @@ test('GöçNet transfer falls back to SAVE_GOCNET_RECORD and UPLOAD_GOCNET_DOCUM
         button.click();
 
         const status = await waitForSelector(env.root, '.staff-gocnet-transfer-status');
-        assert.match(status.textContent, /Belge GöçNet’e yüklendi; son kontrol ofis görevlisinde\./);
+        assert.ok(status.textContent.includes('GöçNet kayıt sonucu belirsiz kaldı. YÖKSİS’te kontrol edin; otomatik tekrar yapılmadı. Neden: bad_input'));
         assert.deepEqual(actions, [
             'CHECK_GOCNET_TRANSFER',
-            'YOKSIS_GOCNET_AUTO_SAVE_UPLOAD',
             'CHECK_GOCNET_TRANSFER',
-            'SAVE_GOCNET_RECORD',
-            'ACK_GOCNET_SAVE',
-            'UPLOAD_GOCNET_DOCUMENT',
-            'ACK_GOCNET_UPLOAD'
+            'YOKSIS_GOCNET_AUTO_SAVE_UPLOAD'
         ]);
+    } finally {
+        env.cleanup();
+    }
+});
+
+test('GöçNet transfer stops before auto-save when the YÖKSİS form check reports an existing record', async () => {
+    const pdfBytes = await createSamplePdfBytes();
+    const env = setupDomEnvironment();
+    const actions = [];
+    const applicationItem = {
+        id: 'app-5',
+        status: 'approved_for_processing',
+        submitted_at: '2026-11-01T10:00:00Z',
+        updated_at: '2026-11-01T10:00:00Z',
+        student_number: '20260005',
+        first_name: 'Çağrı',
+        last_name: 'Yılmaz',
+        passport_number: 'P12345',
+        phone: '+905321234567'
+    };
+
+    const originalPostMessage = env.dom.window.postMessage.bind(env.dom.window);
+    env.dom.window.postMessage = (message, targetOrigin) => {
+        if (message?.source === 'WEB_APP' && message.payload) {
+            const { action, requestId, phase } = message.payload;
+            actions.push(action);
+            let response = { state: 'unknown' };
+            if (action === 'CHECK_GOCNET_TRANSFER' && phase === 'history') {
+                response = { state: 'no_match', yoksisTabId: 42 };
+            } else if (action === 'CHECK_GOCNET_TRANSFER' && phase === 'form') {
+                response = { state: 'existing_record', yoksisTabId: 42 };
+            }
+            queueMicrotask(() => {
+                env.dom.window.dispatchEvent(new env.dom.window.MessageEvent('message', {
+                    source: env.dom.window,
+                    origin: env.dom.window.location.origin,
+                    data: { source: 'EXTENSION', type: 'RESPONSE', action, requestId, response }
+                }));
+            });
+            return;
+        }
+        originalPostMessage(message, targetOrigin);
+    };
+
+    try {
+        initializeStaffApplicationsManager(env.root, createMockApi(applicationItem, pdfBytes), {
+            downloadPdfFile() {}
+        });
+        env.dom.window.document.dispatchEvent(new env.dom.window.CustomEvent('workspace:view-changed', {
+            detail: { viewName: 'applications' }
+        }));
+
+        const button = await waitForSelector(env.root, '[data-action="gocnet-transfer"]');
+        button.click();
+
+        const status = await waitForSelector(env.root, '.staff-gocnet-transfer-status');
+        assert.ok(status.textContent.includes('YÖKSİS kayıt sorgusu mevcut kaydı gösterdi; işlem durdu.'));
+        assert.deepEqual(actions, ['CHECK_GOCNET_TRANSFER', 'CHECK_GOCNET_TRANSFER']);
     } finally {
         env.cleanup();
     }
