@@ -1,0 +1,376 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { generateApplicationReference } from '../src/server/auth/applicationAccessCode.js';
+import { hashSessionToken } from '../src/server/auth/sessionToken.js';
+import { createD1Repositories } from '../src/server/repositories/d1/index.js';
+import worker from '../src/server/worker.js';
+import { applyAllMigrations } from './helpers/apply-migrations.js';
+import { TestD1Database } from './helpers/d1-test-binding.js';
+
+const STAFF_TOKEN = 'reviewer-session-token-000000000000000000';
+const OWNER_TOKEN = 'owner-session-token-000000000000000000000';
+
+function createEnvironment() {
+    const database = new TestD1Database();
+    applyAllMigrations(database);
+    return {
+        database,
+        environment: {
+            DB: database,
+            APP_ENV: 'test',
+            STAFF_SHARED_USERNAME: 'reviewer-1'
+        }
+    };
+}
+
+function createRequest(path, { method = 'GET', body, cookie, origin = 'https://portal.test' } = {}) {
+    const headers = new Headers();
+    if (origin !== null) headers.set('Origin', origin);
+    if (body !== undefined) headers.set('Content-Type', 'application/json');
+    if (cookie) headers.set('Cookie', cookie);
+    return new Request(`https://portal.test${path}`, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body)
+    });
+}
+
+async function seedStaff(environment, database, { id = 'reviewer-1', token = STAFF_TOKEN, role = 'reviewer' } = {}) {
+    environment.STAFF_SHARED_USERNAME = id;
+    await database.prepare(`
+        INSERT OR IGNORE INTO staff_users (id, username, normalized_username, password_hash, display_name, role)
+        VALUES (?, ?, ?, 'test-hash', 'Görevli Kullanıcı', ?)
+    `).bind(id, id, id.toLowerCase(), role).run();
+    await database.prepare(`
+        INSERT INTO staff_sessions (id, staff_user_id, token_hash, expires_at, last_seen_at)
+        VALUES (?, ?, ?, '2099-01-01T00:00:00.000Z', ?)
+    `).bind(crypto.randomUUID(), id, await hashSessionToken(token), new Date().toISOString()).run();
+    return `staff_session=${token}`;
+}
+
+async function seedOwnerSession(database, applicationId, token = OWNER_TOKEN) {
+    await database.prepare(`
+        INSERT INTO application_sessions (id, application_id, token_hash, expires_at)
+        VALUES (?, ?, ?, '2099-01-01T00:00:00.000Z')
+    `).bind(crypto.randomUUID(), applicationId, await hashSessionToken(token)).run();
+    return `application_session=${token}`;
+}
+
+async function seedOnlineApplication(database, {
+    id,
+    status = 'under_review',
+    referenceNumber = null
+}) {
+    const studentNumber = `PRE-${id}`;
+    await database.prepare(`
+        INSERT INTO students (id, student_number, normalized_student_number)
+        VALUES (?, ?, ?)
+    `).bind(`student-${id}`, studentNumber, studentNumber.toUpperCase()).run();
+    await database.prepare(`
+        INSERT INTO applications (
+            id, student_id, application_type, status, is_under_18,
+            address_evidence_type, document_policy_version, reference_number, first_name, last_name
+        ) VALUES (?, ?, 'initial', ?, 0, 'rental_contract', 1, ?, 'Sentetik', 'Öğrenci')
+    `).bind(id, `student-${id}`, status, referenceNumber).run();
+    return id;
+}
+
+function preReviewPath(applicationId) {
+    return `/api/staff/applications/${applicationId}/pre-review`;
+}
+
+const VALID_SUMMARY = Object.freeze({
+    overall_level: 'warning',
+    by_code: {
+        passport: {
+            level: 'warning',
+            flags: [{ code: 'passport_validity', level: 'warning', message: 'Pasaport geçerlilik süresi 60 günden az kaldı.' }]
+        },
+        residence_application_form: { level: 'clean', flags: [] }
+    },
+    ocr_pages_used: 2
+});
+
+test('migration 0050 adds nullable pre-review columns, a level CHECK, and a level index', async () => {
+    const { database } = createEnvironment();
+    const columns = database.prepare('PRAGMA table_info(applications)').all().results;
+    for (const name of ['pre_review_level', 'pre_review_summary_json', 'pre_review_updated_at']) {
+        const column = columns.find((entry) => entry.name === name);
+        assert.ok(column, `${name} column exists`);
+        assert.equal(column.notnull, 0, `${name} is nullable`);
+        assert.equal(column.dflt_value, null, `${name} has no default`);
+    }
+    const indexes = database.prepare('PRAGMA index_list(applications)').all().results.map((entry) => entry.name);
+    assert.ok(indexes.includes('idx_applications_pre_review_level'));
+
+    const applicationId = await seedOnlineApplication(database, { id: 'pr-schema-1' });
+    assert.throws(() => database.prepare(
+        'UPDATE applications SET pre_review_level = ? WHERE id = ?'
+    ).bind('critical', applicationId).run(), /CHECK constraint/);
+});
+
+test('POST pre-review requires a staff session, same origin, and a strictly valid body', async () => {
+    const { environment, database } = createEnvironment();
+    const applicationId = await seedOnlineApplication(database, { id: 'pr-auth-1' });
+    const studentCookie = await seedOwnerSession(database, applicationId);
+    const cookie = await seedStaff(environment, database);
+
+    const unauthenticated = await worker.fetch(createRequest(preReviewPath(applicationId), {
+        method: 'POST', body: VALID_SUMMARY
+    }), environment);
+    assert.equal(unauthenticated.status, 401);
+    assert.equal((await unauthenticated.json()).error.code, 'UNAUTHORIZED');
+
+    const studentSession = await worker.fetch(createRequest(preReviewPath(applicationId), {
+        method: 'POST', cookie: studentCookie, body: VALID_SUMMARY
+    }), environment);
+    assert.equal(studentSession.status, 401);
+
+    const crossOrigin = await worker.fetch(createRequest(preReviewPath(applicationId), {
+        method: 'POST', cookie, origin: 'https://attacker.test', body: VALID_SUMMARY
+    }), environment);
+    assert.equal(crossOrigin.status, 403);
+    assert.equal((await crossOrigin.json()).error.code, 'CROSS_ORIGIN_REQUEST');
+
+    const invalidBodies = [
+        { ...VALID_SUMMARY, overall_level: 'critical' },
+        { ...VALID_SUMMARY, overall_level: undefined },
+        { overall_level: 'clean' },
+        { ...VALID_SUMMARY, student_name: 'Sentetik Öğrenci' },
+        { ...VALID_SUMMARY, by_code: [] },
+        { ...VALID_SUMMARY, by_code: null },
+        { ...VALID_SUMMARY, ocr_pages_used: 21 },
+        { ...VALID_SUMMARY, ocr_pages_used: -1 },
+        { ...VALID_SUMMARY, ocr_pages_used: 1.5 },
+        { ...VALID_SUMMARY, ocr_pages_used: '2' },
+        { ...VALID_SUMMARY, by_code: { passport: { level: 'loud', flags: [] } } },
+        { ...VALID_SUMMARY, by_code: { passport: { level: 'clean', flags: 'none' } } },
+        { ...VALID_SUMMARY, by_code: { 'bad code!': { level: 'clean', flags: [] } } },
+        { ...VALID_SUMMARY, by_code: { passport: { level: 'clean', flags: [], passport_number: 'X1234567' } } },
+        { ...VALID_SUMMARY, by_code: { passport: { level: 'clean', flags: [{ code: 'x', level: 'warning', message: '' }] } } },
+        { ...VALID_SUMMARY, by_code: { passport: { level: 'clean', flags: [{ code: 'x', level: 'warning', message: 'a'.repeat(501) }] } } },
+        { ...VALID_SUMMARY, by_code: { passport: { level: 'clean', flags: [{ code: 'x', level: 'warning' }] } } },
+        { ...VALID_SUMMARY, by_code: { passport: { level: 'clean', flags: [{ code: 'x', level: 'warning', message: 'm', name: 'Ad' }] } } }
+    ];
+    for (const body of invalidBodies) {
+        const response = await worker.fetch(createRequest(preReviewPath(applicationId), {
+            method: 'POST', cookie, body
+        }), environment);
+        assert.equal(response.status, 400, JSON.stringify(body));
+        assert.equal((await response.json()).error.code, 'VALIDATION_ERROR');
+    }
+
+    const malformedJson = new Request(`https://portal.test${preReviewPath(applicationId)}`, {
+        method: 'POST',
+        headers: new Headers({ Origin: 'https://portal.test', Cookie: cookie, 'Content-Type': 'application/json' }),
+        body: '{not json'
+    });
+    assert.equal((await worker.fetch(malformedJson, environment)).status, 400);
+
+    const unknownApplication = await worker.fetch(createRequest(preReviewPath('missing-application'), {
+        method: 'POST', cookie, body: VALID_SUMMARY
+    }), environment);
+    assert.equal(unknownApplication.status, 404);
+    assert.equal((await unknownApplication.json()).error.code, 'APPLICATION_NOT_FOUND');
+
+    const row = database.prepare('SELECT pre_review_level, pre_review_summary_json FROM applications WHERE id = ?')
+        .bind(applicationId).first();
+    assert.equal(row.pre_review_level, null);
+    assert.equal(row.pre_review_summary_json, null);
+});
+
+test('a summary above the 32 KB cap is rejected with 413 and nothing is stored', async () => {
+    const { environment, database } = createEnvironment();
+    const applicationId = await seedOnlineApplication(database, { id: 'pr-size-1' });
+    const cookie = await seedStaff(environment, database);
+    const longFlags = Array.from({ length: 50 }, (_, index) => ({
+        code: `flag_${index}`, level: 'warning', message: 'a'.repeat(500)
+    }));
+    const oversized = {
+        overall_level: 'warning',
+        by_code: {
+            passport: { level: 'warning', flags: longFlags },
+            residence_application_form: { level: 'warning', flags: longFlags.slice(0, 50) }
+        }
+    };
+    const serializedLength = new TextEncoder().encode(JSON.stringify(oversized)).length;
+    assert.ok(serializedLength > 32 * 1024 && serializedLength < 64 * 1024, `payload is ${serializedLength} bytes`);
+
+    const response = await worker.fetch(createRequest(preReviewPath(applicationId), {
+        method: 'POST', cookie, body: oversized
+    }), environment);
+    assert.equal(response.status, 413);
+    assert.equal((await response.json()).error.code, 'REQUEST_TOO_LARGE');
+    assert.equal(database.prepare('SELECT pre_review_level FROM applications WHERE id = ?').bind(applicationId).first().pre_review_level, null);
+});
+
+test('a valid POST stores the level and summary, and the staff detail returns them', async () => {
+    const { environment, database } = createEnvironment();
+    const applicationId = await seedOnlineApplication(database, { id: 'pr-save-1' });
+    const cookie = await seedStaff(environment, database);
+
+    const before = await worker.fetch(createRequest(`/api/staff/applications/${applicationId}`, { cookie }), environment);
+    assert.equal(before.status, 200);
+    const beforeBody = await before.json();
+    assert.equal(beforeBody.application.pre_review_level, null);
+    assert.equal(beforeBody.application.pre_review_summary, null);
+    assert.equal(beforeBody.application.pre_review_updated_at, null);
+
+    const saved = await worker.fetch(createRequest(preReviewPath(applicationId), {
+        method: 'POST', cookie, body: VALID_SUMMARY
+    }), environment);
+    assert.equal(saved.status, 200);
+    const savedBody = await saved.json();
+    assert.equal(savedBody.ok, true);
+    assert.equal(savedBody.pre_review_level, 'warning');
+    assert.deepEqual(savedBody.pre_review_summary, VALID_SUMMARY);
+    assert.match(savedBody.pre_review_updated_at, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
+
+    const row = database.prepare(`
+        SELECT pre_review_level, pre_review_summary_json, pre_review_updated_at FROM applications WHERE id = ?
+    `).bind(applicationId).first();
+    assert.equal(row.pre_review_level, 'warning');
+    assert.deepEqual(JSON.parse(row.pre_review_summary_json), VALID_SUMMARY);
+    assert.equal(row.pre_review_updated_at, savedBody.pre_review_updated_at);
+
+    const detail = await worker.fetch(createRequest(`/api/staff/applications/${applicationId}`, { cookie }), environment);
+    assert.equal(detail.status, 200);
+    const detailBody = await detail.json();
+    assert.equal(detailBody.application.pre_review_level, 'warning');
+    assert.deepEqual(detailBody.application.pre_review_summary, VALID_SUMMARY);
+    assert.equal(detailBody.application.pre_review_updated_at, savedBody.pre_review_updated_at);
+
+    const replacement = { overall_level: 'clean', by_code: {}, ocr_pages_used: null };
+    const replaced = await worker.fetch(createRequest(preReviewPath(applicationId), {
+        method: 'POST', cookie, body: replacement
+    }), environment);
+    assert.equal(replaced.status, 200);
+    const replacedRow = database.prepare('SELECT pre_review_level FROM applications WHERE id = ?').bind(applicationId).first();
+    assert.equal(replacedRow.pre_review_level, 'clean');
+});
+
+test('saving a pre-review does not change status, updated_at, or lock_version', async () => {
+    const { environment, database } = createEnvironment();
+    const applicationId = await seedOnlineApplication(database, { id: 'pr-lock-1' });
+    const cookie = await seedStaff(environment, database);
+    const before = database.prepare('SELECT status, updated_at, lock_version FROM applications WHERE id = ?')
+        .bind(applicationId).first();
+
+    const response = await worker.fetch(createRequest(preReviewPath(applicationId), {
+        method: 'POST', cookie, body: VALID_SUMMARY
+    }), environment);
+    assert.equal(response.status, 200);
+    const after = database.prepare('SELECT status, updated_at, lock_version FROM applications WHERE id = ?')
+        .bind(applicationId).first();
+    assert.deepEqual(after, before);
+});
+
+test('staff queue filters by pre_review level and returns the summary on each item', async () => {
+    const { environment, database } = createEnvironment();
+    const cookie = await seedStaff(environment, database);
+    const levels = { 'queue-clean': 'clean', 'queue-warning': 'warning', 'queue-high': 'high_risk', 'queue-none': null };
+    for (const [id, level] of Object.entries(levels)) {
+        await seedOnlineApplication(database, { id });
+        if (level) {
+            await worker.fetch(createRequest(preReviewPath(id), {
+                method: 'POST', cookie, body: { overall_level: level, by_code: {}, ocr_pages_used: null }
+            }), environment);
+        }
+    }
+    const allIds = Object.keys(levels).sort();
+
+    const queueFor = async (body) => {
+        const response = await worker.fetch(createRequest('/api/staff/applications/query', {
+            method: 'POST', cookie, body
+        }), environment);
+        assert.equal(response.status, 200);
+        return response.json();
+    };
+    const idsOf = (queue) => queue.items.map((item) => item.id).sort();
+
+    assert.deepEqual(idsOf(await queueFor({ pre_review: 'clean' })), ['queue-clean']);
+    assert.deepEqual(idsOf(await queueFor({ pre_review: 'warning' })), ['queue-warning']);
+    assert.deepEqual(idsOf(await queueFor({ pre_review: 'high_risk' })), ['queue-high']);
+    const allQueue = await queueFor({ pre_review: 'all' });
+    assert.deepEqual(idsOf(allQueue), allIds);
+    assert.equal(allQueue.pagination.total_items, 4);
+    assert.deepEqual(idsOf(await queueFor({})), allIds);
+    assert.deepEqual(idsOf(await queueFor({ pre_review: null })), allIds);
+
+    const highRiskQueue = await queueFor({ pre_review: 'high_risk' });
+    assert.equal(highRiskQueue.pagination.total_items, 1);
+    const highRiskItem = highRiskQueue.items[0];
+    assert.equal(highRiskItem.pre_review_level, 'high_risk');
+    assert.equal(highRiskItem.pre_review_summary.overall_level, 'high_risk');
+    assert.match(highRiskItem.pre_review_updated_at, /^\d{4}-\d{2}-\d{2}T/);
+
+    const unassessed = (await queueFor({})).items.find((item) => item.id === 'queue-none');
+    assert.equal(unassessed.pre_review_level, null);
+    assert.equal(unassessed.pre_review_summary, null);
+    assert.equal(unassessed.pre_review_updated_at, null);
+});
+
+test('staff queue rejects unknown pre_review values with 400', async () => {
+    const { environment, database } = createEnvironment();
+    const cookie = await seedStaff(environment, database);
+    await seedOnlineApplication(database, { id: 'queue-validation-1' });
+    for (const value of ['bogus', 'Clean', 'warning ', 5, ['clean']]) {
+        const response = await worker.fetch(createRequest('/api/staff/applications/query', {
+            method: 'POST', cookie, body: { pre_review: value }
+        }), environment);
+        assert.equal(response.status, 400, JSON.stringify(value));
+        assert.equal((await response.json()).error.code, 'VALIDATION_ERROR');
+    }
+});
+
+test('the repository rejects an unknown pre-review filter value before building SQL', async () => {
+    const { database } = createEnvironment();
+    const repositories = createD1Repositories(database);
+    await assert.rejects(
+        () => repositories.applications.queryStaffApplications({ pageSize: 25, offset: 0, preReview: 'bogus' }),
+        TypeError
+    );
+});
+
+test('public student endpoints never expose pre-review data', async () => {
+    const { environment, database } = createEnvironment();
+    const cookie = await seedStaff(environment, database);
+    const reference = generateApplicationReference();
+    const applicationId = await seedOnlineApplication(database, {
+        id: 'pr-public-1', referenceNumber: reference, status: 'under_review'
+    });
+    const ownerCookie = await seedOwnerSession(database, applicationId);
+    const leakMarker = 'PUBLIC-LEAK-MARKER-BELGE-KUTUSU';
+    const saved = await worker.fetch(createRequest(preReviewPath(applicationId), {
+        method: 'POST',
+        cookie,
+        body: {
+            overall_level: 'high_risk',
+            by_code: {
+                passport: {
+                    level: 'high_risk',
+                    flags: [{ code: 'wrong_document_slot', level: 'high_risk', message: leakMarker }]
+                }
+            },
+            ocr_pages_used: 1
+        }
+    }), environment);
+    assert.equal(saved.status, 200);
+
+    const publicResponses = [
+        await worker.fetch(createRequest('/api/public/applications/tracking-lookup', {
+            method: 'POST', body: { reference_number: reference }
+        }), environment),
+        await worker.fetch(createRequest('/api/public/applications/current/tracking', { cookie: ownerCookie }), environment),
+        await worker.fetch(createRequest('/api/public/applications/current/status', { cookie: ownerCookie }), environment)
+    ];
+    // The reference lookup must actually find the record, otherwise the leak checks below prove nothing.
+    assert.equal((await publicResponses[0].clone().json()).found, true);
+    for (const response of publicResponses) {
+        assert.equal(response.status, 200);
+        const text = await response.text();
+        assert.doesNotMatch(text, /pre_review/);
+        assert.doesNotMatch(text, /overall_level/);
+        assert.doesNotMatch(text, new RegExp(leakMarker));
+    }
+});
