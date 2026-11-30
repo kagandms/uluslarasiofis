@@ -134,6 +134,15 @@ test('residence form deadline: over 30 days is high risk, 25 to 30 days is a war
     assert.equal(form(isoDaysBefore(REF, 0)).level, 'clean');
 });
 
+test('registration number tolerates spaces around the dashes of a PDF text layer', () => {
+    for (const text of ['Başvuru No: 2026 - 11 - 12345', '2026 -11- 12345', '2026-11 - 1234567']) {
+        assert.equal(evaluateDocumentPreReview({ code: 'residence_application_form', pageCount: 4, extractedText: text }, ctx).level, 'clean', text);
+    }
+    // Two-digit month and a 5 to 8 digit serial are still required.
+    assert.equal(evaluateDocumentPreReview({ code: 'residence_application_form', pageCount: 4, extractedText: 'Başvuru No: 2026 - 1 - 12345' }, ctx).level, 'high_risk');
+    assert.equal(evaluateDocumentPreReview({ code: 'residence_application_form', pageCount: 4, extractedText: 'Başvuru No: 2026 - 11 - 1234' }, ctx).level, 'high_risk');
+});
+
 test('residence form with 4 pages is clean (preferred)', () => {
     assert.deepEqual(evaluateDocumentPreReview({ code: 'residence_application_form', pageCount: 4, extractedText: 'Başvuru No: 2026-11-12345' }, ctx),
         { level: 'clean', flags: [] });
@@ -157,6 +166,28 @@ test('residence form with 1 page is high risk when application number or date is
     const missingNumber = evaluateDocumentPreReview({ code: 'residence_application_form', pageCount: 1, formDate: '2026-11-12', extractedText: 'Tarih 12.11.2026' }, ctx);
     assert.equal(missingNumber.level, 'high_risk');
     assert.deepEqual(codesOf(missingNumber), ['registration_number_missing', 'form_page_count']);
+});
+
+test('scanned single-page residence form with no text layer and no date is a warning, not high risk', () => {
+    const message = 'Tek sayfalık taranmış form yüklendi — başvuru numarası ve tarihini kontrol edin (tercih edilen 4 sayfa).';
+    const expected = [{ code: 'form_page_count', level: 'warning', message }];
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'residence_application_form', pageCount: 1 }, ctx), { level: 'warning', flags: expected });
+    for (const extractedText of [undefined, null, '', '   ']) {
+        const result = evaluateDocumentPreReview({ code: 'residence_application_form', pageCount: 1, extractedText }, ctx);
+        assert.deepEqual(result, { level: 'warning', flags: expected }, `extractedText ${JSON.stringify(extractedText)}`);
+    }
+});
+
+test('single-page residence form keeps high risk when extracted text is provided but incomplete', () => {
+    const result = evaluateDocumentPreReview({ code: 'residence_application_form', pageCount: 1, extractedText: 'Form başvuru sayfası' }, ctx);
+    assert.equal(result.level, 'high_risk');
+    assert.deepEqual(codesOf(result), ['registration_number_missing', 'form_page_count']);
+});
+
+test('single-page residence form keeps high risk when a date is supplied without a text layer', () => {
+    const result = evaluateDocumentPreReview({ code: 'residence_application_form', pageCount: 1, formDate: '2026-11-12' }, ctx);
+    assert.equal(result.level, 'high_risk');
+    assert.deepEqual(result.flags, [{ code: 'form_page_count', level: 'high_risk', message: 'Tek sayfalık formda başvuru numarası veya tarih eksik.' }]);
 });
 
 test('residence form with 2 or 3 pages is a warning', () => {
@@ -244,6 +275,39 @@ test('academic year follows applicationContext.academicYear when provided', () =
     const context = { referenceDate: REF, academicYear: '2025-2026' };
     assert.equal(evaluateDocumentPreReview({ code: 'student_certificate', extractedText: 'İstanbul Topkapı Üniversitesi 2025-2026', }, context).level, 'clean');
     assert.equal(evaluateDocumentPreReview({ code: 'student_certificate', extractedText: 'İstanbul Topkapı Üniversitesi 2024-2025', }, context).level, 'high_risk');
+});
+
+test('student certificate without an academic-year string uses dates printed in the text', () => {
+    const base = { code: 'student_certificate' };
+    const inWindow = [
+        'İstanbul Topkapı Üniversitesi. Belge tarihi: 15.10.2026',
+        'İstanbul Topkapı Üniversitesi. Düzenleme: 27/11/2026',
+        'İstanbul Topkapı Üniversitesi. Tarih 2026-10-03'
+    ];
+    for (const extractedText of inWindow) {
+        assert.deepEqual(evaluateDocumentPreReview({ ...base, extractedText }, ctx), { level: 'clean', flags: [] }, extractedText);
+    }
+    // One in-window date is enough, even next to an older date.
+    assert.deepEqual(evaluateDocumentPreReview({ ...base, extractedText: 'İstanbul Topkapı Üniversitesi 12.03.2026 ve 15.10.2026' }, ctx), { level: 'clean', flags: [] });
+});
+
+test('student certificate whose only printed dates are before the academic year is high risk', () => {
+    const result = evaluateDocumentPreReview({ code: 'student_certificate', extractedText: 'İstanbul Topkapı Üniversitesi. Tarih: 12.03.2026 / 10/02/2026' }, ctx);
+    assert.equal(result.level, 'high_risk');
+    assert.deepEqual(result.flags, [{ code: 'student_term', level: 'high_risk', message: 'Öğrenci belgesi mevcut eğitim dönemine (2026-2027) ait değil.' }]);
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'student_certificate', extractedText: 'İstanbul Topkapı Üniversitesi 2026-08-31' }, ctx).level, 'high_risk');
+});
+
+test('student certificate text dates are ignored when invalid, when mixed outside the window, or when a documentDate exists', () => {
+    // Invalid calendar dates are not dates.
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'student_certificate', extractedText: 'İstanbul Topkapı Üniversitesi 31.02.2026' }, ctx), { level: 'clean', flags: [] });
+    // Dates before and after the window, none inside it: neither rule applies.
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'student_certificate', extractedText: 'İstanbul Topkapı Üniversitesi 12.03.2026 ve 01.10.2027' }, ctx), { level: 'clean', flags: [] });
+    // An explicit documentDate is authoritative: an earlier documentDate still fails even with an in-window date in the text.
+    const withDocumentDate = evaluateDocumentPreReview({ code: 'student_certificate', extractedText: 'İstanbul Topkapı Üniversitesi 15.10.2026', documentDate: '2026-08-31' }, ctx);
+    assert.deepEqual(withDocumentDate.flags.map((flag) => flag.code), ['student_term']);
+    // An explicit earlier academic-year string keeps the text-date fallback out of play.
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'student_certificate', extractedText: 'İstanbul Topkapı Üniversitesi 2025-2026 Bahar. Tarih 15.10.2026' }, ctx).level, 'high_risk');
 });
 
 // Health insurance

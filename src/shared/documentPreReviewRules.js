@@ -15,12 +15,15 @@ const LEVEL_RANK = Object.freeze({
     [RISK_LEVELS.HIGH_RISK]: 2
 });
 
-const APPLICATION_NUMBER_PATTERN = /20\d{2}-\d{2}-\d{5,8}/;
+const APPLICATION_NUMBER_PATTERN = /20\d{2}\s*-\s*\d{2}\s*-\s*\d{5,8}/;
 const DOCUMENT_DATE_TEXT_PATTERN = /\b\d{1,2}[./-]\d{1,2}[./-]\d{4}\b|\b20\d{2}-\d{2}-\d{2}\b/;
 const AI_METADATA_PATTERN = /\b(?:chatgpt|openai|c2pa|dall-?e|midjourney)\b/i;
 const ACADEMIC_YEAR_IN_TEXT_PATTERN = /\b(20\d{2})\s*-\s*(20\d{2})\b/g;
 const ACADEMIC_YEAR_PATTERN = /^(20\d{2})-(20\d{2})$/;
 const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+// Issue dates printed in free text: DD.MM.YYYY or DD/MM/YYYY (same separator both times), and YYYY-MM-DD.
+const DMY_TEXT_DATE_PATTERN = /\b(\d{1,2})([./])(\d{1,2})\2(\d{4})\b/g;
+const ISO_TEXT_DATE_PATTERN = /\b(\d{4})-(\d{2})-(\d{2})\b/g;
 const HEALTH_CIRCULAR_DATE_PATTERN = /\b0?6\s*\/\s*0?6\s*\/\s*2014\b/;
 
 const MESSAGES = Object.freeze({
@@ -34,6 +37,7 @@ const MESSAGES = Object.freeze({
     formDeadlineExceeded: 'e-İkamet başvurusunun üzerinden 30 günden fazla geçmiş.',
     formDeadlineNear: '30 günlük Göç İdaresi gönderim süresinin bitimine az kaldı.',
     formSinglePageAccepted: 'Tek sayfalık form yüklendi (başvuru no ve tarih mevcut; tercih edilen 4 sayfa).',
+    formSinglePageScanned: 'Tek sayfalık taranmış form yüklendi — başvuru numarası ve tarihini kontrol edin (tercih edilen 4 sayfa).',
     formSinglePageIncomplete: 'Tek sayfalık formda başvuru numarası veya tarih eksik.',
     formShortPageCount: 'Başvuru formu 4 sayfadan eksik görünüyor.',
     applicationTypeMismatch: 'Başvuru formundaki başvuru türü seçilen başvuru türüyle uyuşmuyor.',
@@ -94,6 +98,20 @@ function isoToDayNumber(value) {
     const check = new Date(ms);
     if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) return null;
     return ms / DAY_MS;
+}
+
+/** @returns {number[]} Day numbers of every valid calendar date written in free text (DD.MM.YYYY, DD/MM/YYYY, YYYY-MM-DD). */
+function dateDaysInText(text) {
+    const days = [];
+    for (const match of text.matchAll(DMY_TEXT_DATE_PATTERN)) {
+        const day = isoToDayNumber(`${match[4]}-${match[3].padStart(2, '0')}-${match[1].padStart(2, '0')}`);
+        if (day !== null) days.push(day);
+    }
+    for (const match of text.matchAll(ISO_TEXT_DATE_PATTERN)) {
+        const day = isoToDayNumber(match[0]);
+        if (day !== null) days.push(day);
+    }
+    return days;
 }
 
 function localTodayDayNumber() {
@@ -193,7 +211,9 @@ function checkCommonRules(doc, env, flags) {
 function checkResidenceApplicationForm(doc, env, flags) {
     const text = typeof doc.extractedText === 'string' ? doc.extractedText : null;
     const hasApplicationNumber = text !== null && APPLICATION_NUMBER_PATTERN.test(text);
-    if (text !== null && !hasApplicationNumber) {
+    // One page with no text layer and no supplied date is a scan that cannot be read yet: manual-check warning, not a high risk.
+    const unreadableSinglePage = doc.pageCount === 1 && !isNonEmptyString(doc.extractedText) && !isNonEmptyString(doc.formDate);
+    if (text !== null && !hasApplicationNumber && !unreadableSinglePage) {
         flags.push(makeFlag('registration_number_missing', RISK_LEVELS.HIGH_RISK, MESSAGES.registrationMissing));
     }
 
@@ -212,6 +232,8 @@ function checkResidenceApplicationForm(doc, env, flags) {
             const hasDate = formDay !== null || (text !== null && DOCUMENT_DATE_TEXT_PATTERN.test(text));
             if (hasApplicationNumber && hasDate) {
                 flags.push(makeFlag('form_page_count', RISK_LEVELS.WARNING, MESSAGES.formSinglePageAccepted));
+            } else if (unreadableSinglePage) {
+                flags.push(makeFlag('form_page_count', RISK_LEVELS.WARNING, MESSAGES.formSinglePageScanned));
             } else {
                 flags.push(makeFlag('form_page_count', RISK_LEVELS.HIGH_RISK, MESSAGES.formSinglePageIncomplete));
             }
@@ -261,6 +283,16 @@ function checkStudentCertificate(doc, env, flags) {
 
     const documentDay = isoToDayNumber(doc.documentDate);
     if (documentDay !== null && documentDay >= env.year.windowStartDay && documentDay <= env.year.windowEndDay) return;
+
+    // e-Devlet certificates often omit the academic-year string and print only an issue date: use the dates in the text.
+    if (documentDay === null && yearRanges.length === 0) {
+        const textDays = text === null ? [] : dateDaysInText(text);
+        if (textDays.some((day) => day >= env.year.windowStartDay && day <= env.year.windowEndDay)) return;
+        if (textDays.length > 0 && textDays.every((day) => day < env.year.windowStartDay)) {
+            flags.push(makeFlag('student_term', RISK_LEVELS.HIGH_RISK, MESSAGES.studentWrongTerm(env.year.label)));
+        }
+        return;
+    }
 
     const datedBefore = documentDay !== null && documentDay < env.year.windowStartDay;
     const mentionsEarlierYear = yearRanges.some((range) => range.end <= env.year.start);
