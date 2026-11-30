@@ -20,7 +20,18 @@ export function splitNoteStatus(status) {
     return { status, has_note: 'all' };
 }
 
-/** Renders the common searchable, status-filtered, date-bounded staff queue form. */
+/** Ön Kontrol filtresi: Temiz / Uyarı / Riskli ayrımı; 'all' her kaydı getirir. */
+export const PRE_REVIEW_FILTER_OPTIONS = Object.freeze([
+    ['all', 'Tümü'],
+    ['clean', 'Temiz'],
+    ['warning', 'Uyarı'],
+    ['high_risk', 'Riskli']
+]);
+
+/** Renders the common searchable, status-filtered, date-bounded staff queue form.
+ * `preReviewOptions` (an optional [value, label] list, or any truthy value for the defaults) adds the
+ * Ön Kontrol select and makes onSubmit include `pre_review`; omitted, the form is unchanged.
+ */
 export function createApplicationQueueFilters(document, options) {
     const form = document.createElement('form');
     form.className = 'staff-applications-filters';
@@ -58,20 +69,44 @@ export function createApplicationQueueFilters(document, options) {
     toDate.value = options.query.to_date || '';
     toDate.id = `${options.idPrefix}-to-date`;
 
+    const preReviewOptionList = options.preReviewOptions
+        ? (Array.isArray(options.preReviewOptions) ? options.preReviewOptions : PRE_REVIEW_FILTER_OPTIONS)
+        : null;
+    let preReviewSelect = null;
+    if (preReviewOptionList) {
+        preReviewSelect = document.createElement('select');
+        preReviewSelect.className = 'glass-input';
+        preReviewSelect.name = 'pre_review';
+        preReviewSelect.id = `${options.idPrefix}-pre-review`;
+        for (const [value, label] of preReviewOptionList) {
+            const option = createText(document, 'option', label);
+            option.value = value;
+            option.selected = value === (options.query.pre_review || 'all');
+            preReviewSelect.append(option);
+        }
+    }
+
     const submit = createText(document, 'button', 'Filtrele');
     submit.type = 'submit';
     submit.className = 'btn btn-primary';
     submit.disabled = Boolean(options.disabled);
     form.addEventListener('submit', event => {
         event.preventDefault();
-        options.onSubmit({ q: search.value, status: status.value, from_date: fromDate.value, to_date: toDate.value });
+        const query = { q: search.value, status: status.value, from_date: fromDate.value, to_date: toDate.value };
+        if (preReviewSelect) query.pre_review = preReviewSelect.value;
+        options.onSubmit(query);
     });
-    form.append(
+    const fields = [
         createField(document, 'physical-filter-search', 'Başvuru ara', search),
-        createField(document, 'physical-filter-status', 'Durum', status),
+        createField(document, 'physical-filter-status', 'Durum', status)
+    ];
+    if (preReviewSelect) {
+        fields.push(createField(document, 'physical-filter-pre-review', 'Ön Kontrol', preReviewSelect));
+    }
+    fields.push(
         createField(document, 'physical-filter-start-date', 'Başlangıç tarihi', fromDate),
-        createField(document, 'physical-filter-end-date', 'Bitiş tarihi', toDate),
-        submit
+        createField(document, 'physical-filter-end-date', 'Bitiş tarihi', toDate)
     );
+    form.append(...fields, submit);
     return form;
 }
