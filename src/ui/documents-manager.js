@@ -1,4 +1,4 @@
-import { PDFJS_VERSION } from '../config/pdfjs-version.js';
+import { buildPdfJsDocumentOptions } from '../shared/pdfjs-options.js';
 import { loadPdfJs } from '../services/pdfjs-loader.js';
 import { DOCUMENT_CATEGORIES, OFFICE_DOCUMENTS } from '../config/documents-config.js';
 
@@ -53,13 +53,10 @@ async function renderThumbnails() {
 
             // 3. pdfjsLib ile ilk sayfayı render et
             try {
-                const pdf = await pdfjs.getDocument({
+                const pdf = await pdfjs.getDocument(buildPdfJsDocumentOptions({
                     url,
-                    isEvalSupported: false,
-                    cMapUrl: `/pdfjs-support/${PDFJS_VERSION}/cmaps/`,
-                    standardFontDataUrl: `/pdfjs-support/${PDFJS_VERSION}/standard_fonts/`,
-                    cMapPacked: true
-                }).promise;
+                    isEvalSupported: false
+                })).promise;
 
                 const page = await pdf.getPage(1);
                 const unscaled = page.getViewport({ scale: 1 });
