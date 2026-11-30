@@ -45,7 +45,10 @@ function createMinimalApplicationDatabase() {
             status TEXT DEFAULT 'submitted',
             submitted_at TEXT DEFAULT '2026-11-01T10:00:00.000Z',
             created_at TEXT DEFAULT '2026-11-01T10:00:00.000Z',
-            updated_at TEXT DEFAULT '2026-11-01T10:00:00.000Z'
+            updated_at TEXT DEFAULT '2026-11-01T10:00:00.000Z',
+            pre_review_level TEXT,
+            pre_review_summary_json TEXT,
+            pre_review_updated_at TEXT
         );
         CREATE TABLE application_deletions (
             application_id TEXT

@@ -19,7 +19,7 @@ import { readPrivateDocument } from './routes/documentRoutes.js';
 import { createCurrentResubmissionUploadIntent, finalizeCurrentResubmissionUpload, readCurrentResubmissionEligibility } from './routes/resubmissionUploadRoutes.js';
 import { createStaffDocumentPreview, createStaffApplicationArchiveManifest, downloadStaffApplicationDocument,
     streamStaffApplicationArchiveFile } from './routes/staffDocumentAccessRoutes.js';
-import { queryStaffApplications, readStaffApplicationDetail, updateStaffApplicationFields } from './routes/staffApplicationRoutes.js';
+import { queryStaffApplications, readStaffApplicationDetail, saveStaffApplicationPreReview, updateStaffApplicationFields } from './routes/staffApplicationRoutes.js';
 import { createStaffApplicationGocnetAttempt, recordStaffApplicationGocnetEvent } from './routes/staffApplicationGocnetRoutes.js';
 import { handleStaffApplicationSpreadsheet } from './routes/staffApplicationSpreadsheetRoutes.js';
 import { approveStaffApplicationDocument, unapproveStaffApplicationDocument, requestStaffDocumentResubmission, transitionStaffApplicationStatus } from './routes/staffReviewRoutes.js';
@@ -241,6 +241,13 @@ async function routeApi(request, environment, requestId, cache) {
         try { applicationId = decodeURIComponent(gocnetAttemptMatch[1]); }
         catch { throw new ApiError(404, 'APPLICATION_NOT_FOUND', 'Başvuru bulunamadı.'); }
         return createStaffApplicationGocnetAttempt(request, environment, applicationId, requestId);
+    }
+    const preReviewMatch = pathname.match(/^\/api\/staff\/applications\/([^/]+)\/pre-review$/);
+    if (preReviewMatch) {
+        let applicationId;
+        try { applicationId = decodeURIComponent(preReviewMatch[1]); }
+        catch { throw new ApiError(404, 'APPLICATION_NOT_FOUND', 'Başvuru bulunamadı.'); }
+        return saveStaffApplicationPreReview({ request, environment, applicationId });
     }
     const spreadsheetMatch = pathname.match(/^\/api\/staff\/applications\/([^/]+)\/spreadsheet$/);
     if (spreadsheetMatch) {

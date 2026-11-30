@@ -6,7 +6,10 @@ import { createAccessCodeRotationStatements } from './application-access-stateme
 import { APPLICATION_OWNER_GUARD } from './application-owner-guard.js';
 import { generateApplicationReference } from '../../auth/applicationAccessCode.js';
 import { searchTokens } from '../../../shared/searchFold.js';
+import { RISK_LEVELS } from '../../../shared/documentPreReviewRules.js';
 import { buildNameSearchClause } from './search-fold-sql.js';
+
+const PRE_REVIEW_LEVEL_VALUES = Object.freeze(Object.values(RISK_LEVELS));
 
 const PUBLIC_APPLICATION_FIELDS = Object.freeze({
     applicationType: 'application_type',
@@ -244,7 +247,7 @@ export function createApplicationRepository(database) {
             if (!selected) return null;
             return this.findById(selected.id);
         },
-        async queryStaffApplications({ statuses, isDraft = false, migrationMissingDocuments = false, searchPattern, searchNameTokens, submittedAtFrom = null, submittedAtUntil = null, hasNote = null, pageSize, offset }) {
+        async queryStaffApplications({ statuses, isDraft = false, migrationMissingDocuments = false, searchPattern, searchNameTokens, submittedAtFrom = null, submittedAtUntil = null, hasNote = null, preReview = 'all', pageSize, offset }) {
             const conditions = [
                 isDraft ? "applications.status = 'draft'" : "applications.status <> 'draft'",
                 'NOT EXISTS (SELECT 1 FROM application_deletions WHERE application_id=applications.id)'
@@ -300,11 +303,17 @@ export function createApplicationRepository(database) {
             } else if (hasNote === 'no') {
                 conditions.push(`NOT ${noteExistsClause}`);
             }
+            if (preReview !== null && preReview !== undefined && preReview !== 'all') {
+                if (!PRE_REVIEW_LEVEL_VALUES.includes(preReview)) throw new TypeError('Unexpected pre-review filter.');
+                conditions.push('applications.pre_review_level = ?');
+                queryValues.push(preReview);
+            }
             const whereClause = conditions.join(' AND ');
             const pageResult = await database.prepare(`
                 SELECT applications.id, students.student_number, applications.passport_number AS passport_number, applications.first_name,
                        applications.last_name, applications.application_type, applications.application_route, applications.status,
                        applications.submitted_at, applications.created_at, applications.updated_at,
+                       applications.pre_review_level, applications.pre_review_summary_json, applications.pre_review_updated_at,
                        application_spreadsheet_records.state AS spreadsheet_state,
                        application_spreadsheet_records.sheet_name AS spreadsheet_sheet_name,
                        mos.state AS migration_office_state,
@@ -781,6 +790,26 @@ export function createApplicationRepository(database) {
                 throw new Error('Staff application field correction audit did not complete.');
             }
             return this.findById(applicationId);
+        },
+        /**
+         * Stores the staff-only document pre-review summary. Only the three pre_review columns change:
+         * updated_at and lock_version are left alone so the annotation never reorders the queue or
+         * conflicts with a concurrent staff edit.
+         * @returns {Promise<object|null>} Refreshed application row, or null when the application is missing or deleted.
+         */
+        async savePreReview({ applicationId, level, summaryJson, updatedAt }) {
+            if (!PRE_REVIEW_LEVEL_VALUES.includes(level)) throw new TypeError('Unexpected pre-review level.');
+            if (typeof summaryJson !== 'string') throw new TypeError('Pre-review summary must be serialized JSON.');
+            const result = await database.prepare(`
+                UPDATE applications
+                SET pre_review_level = ?, pre_review_summary_json = ?, pre_review_updated_at = ?
+                WHERE id = ?
+                  AND NOT EXISTS (
+                      SELECT 1 FROM application_deletions
+                      WHERE application_id = applications.id
+                  )
+            `).bind(level, summaryJson, updatedAt, applicationId).run();
+            return result.meta.changes === 1 ? this.findById(applicationId) : null;
         },
         async listExpiredDrafts(cutoff, limit = 100) {
             const boundedLimit = Math.max(1, Math.min(500, Math.trunc(limit)));
