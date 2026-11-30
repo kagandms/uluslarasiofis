@@ -1043,3 +1043,126 @@ body.dark-mode .staff-field-edit-notice {
     background: rgb(40 167 69 / 0.18);
     color: #b7e4c7;
 }
+
+/* Ön Kontrol (document pre-review): compact risk badges, bar, and per-document flag lists. */
+.pre-review-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    margin-left: 0.4rem;
+    padding: 0.12rem 0.55rem;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    line-height: 1.4;
+    white-space: nowrap;
+    vertical-align: middle;
+}
+
+/* The colour dot is drawn with CSS so the badge text stays exactly the label. */
+.pre-review-badge::before {
+    content: "";
+    flex: none;
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    background: currentColor;
+}
+
+.pre-review-badge-clean {
+    background: #e7f6ec;
+    color: #17653a;
+    border-color: #b9e3c8;
+}
+
+.pre-review-badge-warning {
+    background: #fff5dc;
+    color: #7a5200;
+    border-color: #f2d48a;
+}
+
+.pre-review-badge-high_risk {
+    background: #fdeaea;
+    color: #9b1c1c;
+    border-color: #f2b8b8;
+}
+
+body.dark-mode .pre-review-badge-clean {
+    background: rgb(34 197 94 / 0.16);
+    color: #9be7b8;
+    border-color: rgb(134 239 172 / 0.35);
+}
+
+body.dark-mode .pre-review-badge-warning {
+    background: rgb(245 158 11 / 0.18);
+    color: #fcd27a;
+    border-color: rgb(252 211 77 / 0.35);
+}
+
+body.dark-mode .pre-review-badge-high_risk {
+    background: rgb(239 68 68 / 0.18);
+    color: #fca5a5;
+    border-color: rgb(252 165 165 / 0.35);
+}
+
+.staff-pre-review-status-wrap {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem;
+}
+
+.staff-pre-review-status-wrap .pre-review-badge {
+    margin-left: 0;
+}
+
+.staff-pre-review-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem;
+    margin: 0.75rem 0;
+}
+
+.staff-pre-review-bar .pre-review-badge {
+    margin-left: 0;
+}
+
+.staff-pre-review-status {
+    margin: 0;
+    font-size: 0.9rem;
+}
+
+.doc-pre-review {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.4rem;
+    margin: 0.5rem 0;
+}
+
+.doc-pre-review .pre-review-badge {
+    margin-left: 0;
+}
+
+.doc-pre-review-flags {
+    display: grid;
+    gap: 0.2rem;
+    max-width: 100%;
+    margin: 0;
+    padding: 0.5rem 0.75rem 0.5rem 1.6rem;
+    border: 1px solid rgb(0 0 0 / 0.08);
+    border-radius: 0.5rem;
+    background: rgb(0 0 0 / 0.03);
+    color: #374151;
+    font-size: 0.85rem;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+body.dark-mode .doc-pre-review-flags {
+    border-color: rgb(255 255 255 / 0.12);
+    background: rgb(255 255 255 / 0.05);
+    color: #e5e7eb;
+}

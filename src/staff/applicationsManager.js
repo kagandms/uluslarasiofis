@@ -11,8 +11,9 @@ import { readDocumentAccessMessage } from './documentAccessMessages.js';
 import { createApplicationPdfDownloadControl } from '../ui/applicationPdfDownloadControl.js';
 import { openTebligatDialog } from '../ui/tebligatDialog.js';
 import { canPrintTebligat } from '../shared/tebligatPage.js';
-import { createApplicationQueueFilters, splitNoteStatus } from './application-queue-filters.js';
-import { createStatusWithMigrationBadge } from './application-queue-table.js';
+import { createApplicationQueueFilters, PRE_REVIEW_FILTER_OPTIONS, splitNoteStatus } from './application-queue-filters.js';
+import { createPreReviewBadge, createStatusWithMigrationBadge, createStatusWithPreReviewBadge } from './application-queue-table.js';
+import { runApplicationPreReview } from './preReviewRunner.js';
 import { describeGocnetPreparationError, readRegistrationNumberFromForm, resolveRegistrationNumber } from './gocnet-transfer.js';
 import { requestGocnetCorrection } from './gocnet-correction-dialog.js';
 import { createRecordNoteButton, loadTableRecordNotes } from './record-note.js';
@@ -125,10 +126,24 @@ function createSelect(document, name, value, options) {
     return select;
 }
 
+/**
+ * Builds the queue request body. `pre_review` is sent only when it narrows the list, so the default
+ * payload keeps its existing keys.
+ */
+function buildQueueQuery(query) {
+    const { pre_review: preReview, ...rest } = query;
+    return {
+        ...rest,
+        ...splitNoteStatus(query.status),
+        ...(preReview && preReview !== 'all' ? { pre_review: preReview } : {})
+    };
+}
+
 function createSearchForm(document, state, onSubmit, onChange) {
     const form = createApplicationQueueFilters(document, {
         query: state.query,
         statusOptions: STATUS_FILTERS,
+        preReviewOptions: PRE_REVIEW_FILTER_OPTIONS,
         idPrefix: 'staff-application',
         disabled: state.loading,
         onSubmit
@@ -139,7 +154,8 @@ function createSearchForm(document, state, onSubmit, onChange) {
         q: search.value,
         status: form.elements.namedItem('status').value,
         from_date: form.elements.namedItem('from_date').value,
-        to_date: form.elements.namedItem('to_date').value
+        to_date: form.elements.namedItem('to_date').value,
+        pre_review: form.elements.namedItem('pre_review').value
     });
     search.addEventListener('input', () => onChange(readQuery(), true));
     form.querySelectorAll('select, input[type="date"]').forEach(input => {
@@ -259,11 +275,11 @@ function createQueueTable(document, items, onOpenDetail, onDownloadPdf, onDelete
         const values = [
             item.passport_number,
             [item.first_name, item.last_name].filter(Boolean).join(' ') || '—',
-            createStatusWithMigrationBadge(
+            createStatusWithPreReviewBadge(document, createStatusWithMigrationBadge(
                 document,
                 readStatusLabel(item.status),
                 item.status === 'sent_to_migration' ? item.migration_office : null
-            ),
+            ), item),
             formatDate(item.submitted_at || item.created_at),
             formatDate(item.updated_at)
         ];
@@ -824,6 +840,64 @@ function createResubmissionForm(document, item, state, handlers) {
     return form;
 }
 
+function readPreReviewProgress(progress) {
+    if (progress?.stage === 'ocr') return `Belge ${progress.index}/${progress.total} için OCR okunuyor…`;
+    if (progress?.stage === 'document') return `Belgeler kontrol ediliyor (${progress.index}/${progress.total})…`;
+    return 'Ön kontrol sürüyor…';
+}
+
+function readPreReviewError(error) {
+    const ownCode = typeof error?.code === 'string'
+        && (error.code.startsWith('PRE_REVIEW_') || error.code.startsWith('DOCUMENT_SCAN_'));
+    return ownCode ? error.message : 'Ön kontrol tamamlanamadı. Lütfen tekrar deneyin.';
+}
+
+/** Header action bar: runs the Ön Kontrol and shows the saved application-level level. */
+function createPreReviewBar(document, application, state, handlers) {
+    const bar = document.createElement('div');
+    bar.className = 'staff-pre-review-bar';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn btn-primary';
+    button.dataset.staffPreReviewRun = 'true';
+    button.textContent = 'Ön Kontrolü Çalıştır (+ OCR)';
+    button.disabled = !handlers.canRunPreReview || state.preReview.running || Boolean(state.actionPending);
+    button.addEventListener('click', () => handlers.onRunPreReview?.(application.id));
+    bar.append(button);
+    const badge = createPreReviewBadge(document, application.pre_review_level, application.pre_review_summary);
+    if (badge) bar.append(badge);
+    const progressText = state.preReview.progress;
+    const message = state.preReview.error || state.preReview.message || progressText;
+    if (message) {
+        const text = createText(document, 'p', 'staff-pre-review-status', message);
+        text.setAttribute('role', state.preReview.error ? 'alert' : 'status');
+        bar.append(text);
+    }
+    return bar;
+}
+
+/** Per-document Ön Kontrol block: colored badge plus one plain-text line per flag (textContent only). */
+function createDocumentPreReviewBlock(document, docResult) {
+    const badge = createPreReviewBadge(document, docResult.level, docResult);
+    if (!badge) return null;
+    const wrap = document.createElement('div');
+    wrap.className = 'doc-pre-review';
+    wrap.append(badge);
+    const flags = Array.isArray(docResult.flags) ? docResult.flags.filter((flag) => typeof flag?.message === 'string') : [];
+    if (flags.length > 0) {
+        const list = document.createElement('ul');
+        list.className = 'doc-pre-review-flags';
+        flags.forEach((flag) => list.append(createText(document, 'li', '', flag.message)));
+        wrap.append(list);
+    }
+    return wrap;
+}
+
+function readDocumentPreReview(state, code) {
+    const byCode = state.detail?.application?.pre_review_summary?.by_code;
+    return byCode && typeof byCode === 'object' && Object.hasOwn(byCode, code) ? byCode[code] : null;
+}
+
 function createDocumentSection(document, applicationId, documents, state, handlers) {
     const section = document.createElement('section');
     const list = document.createElement('div');
@@ -854,7 +928,11 @@ function createDocumentSection(document, applicationId, documents, state, handle
         }
         details.className = 'staff-application-details-grid staff-application-document-details-grid';
         fields.forEach(([fieldLabel, value]) => appendDetail(document, details, fieldLabel, value));
-        card.append(details, item.access_available === true
+        card.append(details);
+        const preReviewResult = readDocumentPreReview(state, item.code);
+        const preReviewBlock = preReviewResult ? createDocumentPreReviewBlock(document, preReviewResult) : null;
+        if (preReviewBlock) card.append(preReviewBlock);
+        card.append(item.access_available === true
             ? createDocumentAccessActions(document, item, { applicationId, applicationStatus: state.detail?.application?.status, handlers, isPending: Boolean(state.actionPending) })
             : createUnavailableDocumentState(document, item));
         if (item.scan_status === 'pending' && item.file_id) {
@@ -1122,6 +1200,7 @@ function renderDetail(root, state, handlers) {
         panel.append(createText(document, 'p', 'staff-applications-state', message));
     } else if (state.detail) {
         panel.append(
+            createPreReviewBar(document, state.detail.application, state, handlers),
             createApplicationArchiveAction(document, state.detail.application, state,
                 handlers.onDownloadArchive, handlers.onPrepareYoksisPdf, handlers.onDeleteApplication),
             createApplicationSummary(document, state.detail.application, state, handlers),
@@ -1211,6 +1290,9 @@ function createStaffApplicationsApi() {
         resetAccessCode(applicationId) {
             return postJson(`/api/staff/applications/${encodeURIComponent(applicationId)}/reset-access-code`, {});
         },
+        savePreReview(applicationId, payload) {
+            return postJson(`/api/staff/applications/${encodeURIComponent(applicationId)}/pre-review`, payload);
+        },
         readArchiveFile(applicationId, file, signal) {
             const query = new URLSearchParams({
                 revision: String(file.expected_revision_number), identity: file.object_identity
@@ -1278,7 +1360,8 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
         spreadsheetPending: new Set(), spreadsheetErrors: {},
         gocnetPending: new Set(), gocnetResults: {},
         recordNotes: new Map(), recordNotesResult: null,
-        query: { q: '', status: 'all', from_date: '', to_date: '', page: 1, page_size: 25 }
+        preReview: { running: false, progress: null, message: null, error: null },
+        query: { q: '', status: 'all', from_date: '', to_date: '', pre_review: 'all', page: 1, page_size: 25 }
     };
     let queueRequestId = 0;
     let searchTimer = null;
@@ -1327,6 +1410,9 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             onDownloadArchive: downloadArchive,
             onPrepareYoksisPdf: prepareYoksisPdf,
             onDeleteApplication: deleteApplication,
+            onRunPreReview: runPreReview,
+            canRunPreReview: typeof api?.createArchiveManifest === 'function' && typeof api?.readArchiveFile === 'function'
+                && typeof api?.savePreReview === 'function',
             onDismissToast: dismissToast,
             onBeginFieldEdit: fieldEditController.beginEdit,
             onUpdateFieldDraft: fieldEditController.updateDraftValue,
@@ -1748,7 +1834,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
         state.error = false;
         render();
         try {
-            const result = await api.queryApplications({ ...state.query, ...splitNoteStatus(state.query.status) });
+            const result = await api.queryApplications(buildQueueQuery(state.query));
             if (requestId !== queueRequestId || state.view !== 'queue') return;
             state.result = result;
             state.recordNotesResult = null;
@@ -1967,11 +2053,11 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             if (state.view === 'queue') void submitSearch(state.query);
         }, 250);
     }
-    async function submitSearch({ q, status, from_date, to_date }) {
+    async function submitSearch({ q, status, from_date, to_date, pre_review: preReview }) {
         if (searchTimer !== null) document.defaultView.clearTimeout(searchTimer);
         searchTimer = null;
         if (state.actionPending) return;
-        state.query = { ...state.query, q, status, from_date, to_date, page: 1 };
+        state.query = { ...state.query, q, status, from_date, to_date, pre_review: preReview ?? state.query.pre_review, page: 1 };
         await loadQueue();
     }
     async function changePage(page) {
@@ -1990,6 +2076,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
         state.rejectionReason = '';
         state.resubmissionDocument = null;
         state.resubmissionReason = '';
+        if (!state.preReview.running) state.preReview = { running: false, progress: null, message: null, error: null };
         state.view = 'detail';
         state.loading = true;
         state.error = false;
@@ -2022,13 +2109,54 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
     async function refreshQueueSnapshot() {
         if (typeof api.queryApplications !== 'function') return;
         try {
-            state.result = await api.queryApplications({ ...state.query, ...splitNoteStatus(state.query.status) });
+            state.result = await api.queryApplications(buildQueueQuery(state.query));
             state.recordNotesResult = null;
             state.recordNotes.clear();
         } catch {
             // The visible detail remains usable; queue reloads when staff returns to it.
         }
     }
+    /** Runs the Ön Kontrol for the open application, saves it, and mirrors the result into the detail and queue rows. */
+    async function runPreReview(applicationId) {
+        const application = state.detail?.application;
+        if (state.preReview.running || state.actionPending || !application || application.id !== applicationId) return;
+        if (!api.createArchiveManifest || !api.readArchiveFile || typeof api.savePreReview !== 'function') return;
+        state.preReview = { running: true, progress: 'Ön kontrol hazırlanıyor…', message: null, error: null };
+        render();
+        try {
+            if (!document.defaultView.pdfjsLib?.getDocument) await import('./pdfjs-bootstrap.js');
+            const result = await runApplicationPreReview({
+                application,
+                documents: state.detail.documents,
+                api,
+                pdfjsLib: document.defaultView.pdfjsLib,
+                onProgress: (progress) => {
+                    state.preReview.progress = readPreReviewProgress(progress);
+                    render();
+                }
+            });
+            await api.savePreReview(applicationId, result);
+            const summary = { by_code: result.by_code, ocr_pages_used: result.ocr_pages_used };
+            if (state.detail?.application?.id === applicationId) {
+                state.detail.application.pre_review_level = result.overall_level;
+                state.detail.application.pre_review_summary = summary;
+            }
+            const queueItem = state.result?.items?.find((item) => item.id === applicationId);
+            if (queueItem) {
+                queueItem.pre_review_level = result.overall_level;
+                queueItem.pre_review_summary = summary;
+            }
+            state.preReview.message = `Ön kontrol tamamlandı (${result.ocr_pages_used} sayfa OCR kullanıldı).`;
+        } catch (error) {
+            if (error?.name === 'AbortError') return;
+            state.preReview.error = readPreReviewError(error);
+        } finally {
+            state.preReview.running = false;
+            state.preReview.progress = null;
+            render();
+        }
+    }
+
     function readActionError(error) {
         if (error?.code === 'DOCUMENT_REVIEW_CONFLICT' || error?.code === 'APPLICATION_STATE_CONFLICT') {
             return 'Başvuru veya belge başka bir işlem nedeniyle değişti. Güncel durumu yeniden yüklendi.';

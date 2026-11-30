@@ -20,6 +20,62 @@ function resolveColumnClass(label) {
     return COLUMN_CLASS_BY_LABEL[label] || '';
 }
 
+const PRE_REVIEW_LABELS = new Map([['clean', 'Temiz'], ['warning', 'Uyarı'], ['high_risk', 'Riskli']]);
+
+/**
+ * Counts flags in a summary: a document result ({ flags }), an application summary ({ by_code }), a flag array, or a number.
+ * @returns {number|null} Flag count, or null when the summary carries no count.
+ */
+export function countPreReviewFlags(summary) {
+    if (typeof summary === 'number' && Number.isFinite(summary)) return summary;
+    if (Array.isArray(summary)) return summary.length;
+    if (Array.isArray(summary?.flags)) return summary.flags.length;
+    if (summary?.by_code && typeof summary.by_code === 'object') {
+        return Object.values(summary.by_code)
+            .reduce((total, entry) => total + (Array.isArray(entry?.flags) ? entry.flags.length : 0), 0);
+    }
+    return null;
+}
+
+/**
+ * Compact Ön Kontrol badge. Its text is only the label (Temiz / Uyarı / Riskli) plus a flag count when known;
+ * the colour dot comes from CSS so the text stays exactly the label.
+ * @param {Document} document Owner document. @param {'clean'|'warning'|'high_risk'} level Risk level.
+ * @param {object|number|Array|null} [summary] Flags source for the count (see countPreReviewFlags).
+ * @returns {HTMLSpanElement|null} Badge, or null for an unknown level.
+ */
+export function createPreReviewBadge(document, level, summary) {
+    const label = PRE_REVIEW_LABELS.get(level);
+    if (!label) return null;
+    const badge = document.createElement('span');
+    badge.className = `pre-review-badge pre-review-badge-${level}`;
+    const count = level === 'clean' ? null : countPreReviewFlags(summary);
+    badge.textContent = count ? `${label} (${count})` : label;
+    return badge;
+}
+
+/**
+ * Appends the Ön Kontrol badge after a status value when the row carries a pre-review level.
+ * @param {Document} document Owner document. @param {string|HTMLElement} statusValue Existing status cell content.
+ * @param {{ pre_review_level?: string, pre_review_summary?: object }|null|undefined} item Queue row.
+ * @returns {string|HTMLElement} The unchanged value, or a wrapper holding it and the badge.
+ */
+export function createStatusWithPreReviewBadge(document, statusValue, item) {
+    const badge = item ? createPreReviewBadge(document, item.pre_review_level, item.pre_review_summary) : null;
+    if (!badge) return statusValue;
+    const wrap = document.createElement('div');
+    wrap.className = 'staff-pre-review-status-wrap';
+    if (statusValue?.nodeType) {
+        wrap.append(statusValue);
+    } else {
+        const statusEl = document.createElement('span');
+        statusEl.textContent = statusValue || '—';
+        wrap.append(statusEl);
+    }
+    wrap.append(badge);
+    return wrap;
+}
+
 /** Formats a queue timestamp. @param {string} value ISO timestamp. @returns {string} Turkish date or placeholder. */
 export function formatQueueDate(value) {
     return formatApplicationTimestamp(value) || '—';
@@ -106,7 +162,8 @@ function createRow(document, item, options, index, noteEntries) {
         row.append(number);
     }
     const values = options.values ? options.values(item) : [item.student_number || '—', [item.first_name, item.last_name].filter(Boolean).join(' ') || '—',
-        item.application_type === 'transition' ? 'Geçiş başvurusu' : item.application_type === 'renewal' ? 'Uzatma' : 'İlk başvuru', options.statusLabel(item.status),
+        item.application_type === 'transition' ? 'Geçiş başvurusu' : item.application_type === 'renewal' ? 'Uzatma' : 'İlk başvuru',
+        createStatusWithPreReviewBadge(document, options.statusLabel(item.status), item),
         formatQueueDate(item.submitted_at), formatQueueDate(item.updated_at)];
     values.forEach((value, valueIndex) => {
         const cell = document.createElement('td');
