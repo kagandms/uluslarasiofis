@@ -1,9 +1,14 @@
-const CACHE_NAME = 'ikamet-cache-v11';
+const CACHE_NAME = 'ikamet-cache-v12';
 
 const PRECACHE_ASSETS = [
   '/manifest.json',
-  '/icon.png',
-  '/header_logo.jpg'
+  '/favicon-96x96.png'
+];
+
+const IMMUTABLE_ASSET_PREFIXES = [
+  '/assets/',
+  '/pdfjs-support/',
+  '/mediapipe-support/'
 ];
 
 self.addEventListener('install', (event) => {
@@ -71,6 +76,29 @@ self.addEventListener('fetch', (event) => {
           return networkResponse;
         })
         .catch(() => caches.match(event.request))
+    );
+    return;
+  }
+
+  // İçerik özetli/sürümlü değişmez varlıklar için: Önbellek Öncelikli (Cache-First) Stratejisi
+  // Önbellekte varsa arka planda gereksiz ağ doğrulaması yapmadan doğrudan yanıt ver.
+  if (IMMUTABLE_ASSET_PREFIXES.some((prefix) => url.pathname.startsWith(prefix))) {
+    event.respondWith(
+      caches.match(event.request).then((cachedResponse) => {
+        if (cachedResponse) {
+          return cachedResponse;
+        }
+        return fetch(event.request).then((networkResponse) => {
+          if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
+            const responseToCache = networkResponse.clone();
+            return caches.open(CACHE_NAME)
+              .then((cache) => cache.put(event.request, responseToCache))
+              .catch(() => {})
+              .then(() => networkResponse);
+          }
+          return networkResponse;
+        });
+      })
     );
     return;
   }

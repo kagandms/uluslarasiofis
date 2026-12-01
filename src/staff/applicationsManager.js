@@ -13,7 +13,7 @@ import { openTebligatDialog } from '../ui/tebligatDialog.js';
 import { canPrintTebligat } from '../shared/tebligatPage.js';
 import { createApplicationQueueFilters, PRE_REVIEW_FILTER_OPTIONS, splitNoteStatus } from './application-queue-filters.js';
 import { createPreReviewBadge, createStatusWithMigrationBadge, createStatusWithPreReviewBadge } from './application-queue-table.js';
-import { runTwoStageApplicationPreReview } from './preReviewRunner.js';
+import { getSharedPdfWorker, runTwoStageApplicationPreReview } from './preReviewRunner.js';
 import { describeGocnetPreparationError, readRegistrationNumberFromForm, resolveRegistrationNumber } from './gocnet-transfer.js';
 import { requestGocnetCorrection } from './gocnet-correction-dialog.js';
 import { createRecordNoteButton, loadTableRecordNotes } from './record-note.js';
@@ -1935,13 +1935,18 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             }
             if (capability.media_type === 'application/pdf') {
                 if (!document.defaultView.pdfjsLib?.getDocument) await import('./pdfjs-bootstrap.js');
-                pdfLoadingTask = document.defaultView.pdfjsLib.getDocument({
+                const pdfjsLib = document.defaultView.pdfjsLib;
+                const worker = typeof document.defaultView.__getSharedPdfWorker === 'function'
+                    ? document.defaultView.__getSharedPdfWorker(pdfjsLib)
+                    : getSharedPdfWorker(pdfjsLib);
+                pdfLoadingTask = pdfjsLib.getDocument({
                     data: new Uint8Array(await capability.blob.arrayBuffer()),
                     isEvalSupported: false,
                     cMapUrl: `/pdfjs-support/${PDFJS_VERSION}/cmaps/`,
                     standardFontDataUrl: `/pdfjs-support/${PDFJS_VERSION}/standard_fonts/`,
                     wasmUrl: `/pdfjs-support/${PDFJS_VERSION}/wasm/`,
-                    cMapPacked: true
+                    cMapPacked: true,
+                    ...(worker ? { worker } : {})
                 });
                 pdfDocument = await pdfLoadingTask.promise;
             }

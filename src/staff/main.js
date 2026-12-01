@@ -29,11 +29,37 @@ import { mountChatLogManager } from './chatLogManager.js';
 import { initInquirySourceSwitch } from './inquirySourceSwitch.js';
 import { loadCropper, loadXlsx } from './vendorLoader.js';
 
+let pdfBootstrapPromise = null;
+function warmUpPdfReader() {
+    if (window.pdfjsLib?.getDocument) return Promise.resolve(window.pdfjsLib);
+    if (!pdfBootstrapPromise) {
+        pdfBootstrapPromise = import('./pdfjs-bootstrap.js').catch((error) => {
+            pdfBootstrapPromise = null;
+            console.error('PDF reader failed to initialize.', { errorName: error?.name || 'UNKNOWN_ERROR' });
+            const status = document.getElementById('staff-global-error');
+            if (status) {
+                status.textContent = 'PDF okuyucu yüklenemedi. PDF belgeleri için sayfayı yenileyip tekrar deneyin.';
+                status.hidden = false;
+            }
+        });
+    }
+    return pdfBootstrapPromise;
+}
+
+function schedulePdfReaderWarmUp() {
+    if (typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(() => { void warmUpPdfReader(); }, { timeout: 1500 });
+    } else {
+        window.setTimeout(() => { void warmUpPdfReader(); }, 1500);
+    }
+}
+
 // Warm up lazy vendor bundles when the views that need them are opened.
 document.addEventListener('workspace:view-changed', (event) => {
     const viewName = event.detail?.viewName;
     if (viewName === 'cover' || viewName === 'ykn') void loadCropper(window).catch(() => {});
     if (viewName === 'yoksis-audit' || viewName === 'work-hours') void loadXlsx(window).catch(() => {});
+    if (viewName === 'ykn' || viewName === 'applications' || viewName === 'documents') void warmUpPdfReader();
 });
 
 const staffAuthReady = document.readyState === 'loading'
@@ -80,16 +106,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     initWorkHours();
     const yoksisAuditRoot = document.getElementById('staff-yoksis-audit');
     if (yoksisAuditRoot) initializeYoksisDocumentAuditManager(yoksisAuditRoot);
-    try {
-        await import('./pdfjs-bootstrap.js');
-    } catch (error) {
-        console.error('PDF reader failed to initialize.', { errorName: error?.name || 'UNKNOWN_ERROR' });
-        const status = document.getElementById('staff-global-error');
-        if (status) {
-            status.textContent = 'PDF okuyucu yüklenemedi. PDF belgeleri için sayfayı yenileyip tekrar deneyin.';
-            status.hidden = false;
-        }
-    }
     // --- Initializations ---
     try { initTheme(); } catch (e) { console.error('initTheme error:', e); }
     try { initLiveClock(); } catch (e) { console.error('initLiveClock error:', e); }
@@ -149,6 +165,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     try { initDraftAutoSave(); } catch (e) { console.error('initDraftAutoSave error:', e); }
     try { setActiveStep(STEP_IDS.UPLOAD); } catch (e) { console.error('setActiveStep error:', e); }
     try { renderStudentForms([{}]); } catch (e) { console.error('renderStudentForms error:', e); }
+    schedulePdfReaderWarmUp();
 
     const dailyCounterWidget = document.getElementById('daily-counter-widget');
     if (dailyCounterWidget) {

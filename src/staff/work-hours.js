@@ -6,8 +6,57 @@ const HOURS_PEOPLE = [
     ['kagan_samet', 'Kağan Samet'], ['asaf', 'Asaf'], ['eyup', 'Eyüp'], ['oguz', 'Oğuz'], ['eray', 'Eray']
 ];
 
+const REMINDER_VISIBILITY_COOLDOWN_MS = 60_000;
+
 const renderedPayloads = new WeakMap();
 const latestRequestIds = new WeakMap();
+const reminderSyncStates = new WeakMap();
+const inFlightReminderRefreshes = new WeakMap();
+
+function getIstanbulToday() {
+    return new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Europe/Istanbul',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+    }).format(new Date(Date.now()));
+}
+
+function getReminderState(doc) {
+    let state = reminderSyncStates.get(doc);
+    if (!state) {
+        state = {
+            lastSyncedAt: 0,
+            syncedToday: null,
+            allSavedForToday: false
+        };
+        reminderSyncStates.set(doc, state);
+    }
+    return state;
+}
+
+function resetReminderState(doc) {
+    const state = getReminderState(doc);
+    state.lastSyncedAt = 0;
+    state.syncedToday = null;
+    state.allSavedForToday = false;
+}
+
+function shouldSkipVisibilityRefresh(doc) {
+    const state = getReminderState(doc);
+    const currentToday = getIstanbulToday();
+    if (state.syncedToday && state.syncedToday !== currentToday) {
+        resetReminderState(doc);
+        return false;
+    }
+    if (state.allSavedForToday && state.syncedToday === currentToday) {
+        return true;
+    }
+    if (state.lastSyncedAt > 0 && Date.now() - state.lastSyncedAt < REMINDER_VISIBILITY_COOLDOWN_MS) {
+        return true;
+    }
+    return false;
+}
 
 function escapeHtml(value) {
     return String(value).replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
@@ -39,11 +88,16 @@ async function loadDate(root, date) {
 }
 
 function updateReminder(document, payload) {
+    const saved = new Set(payload.records.filter(record => record.work_date === payload.today).map(record => record.staff_key));
+    const allSavedForToday = Array.isArray(payload.people) && payload.people.length > 0
+        && payload.people.every(({ key }) => saved.has(key));
+    const state = getReminderState(document);
+    state.lastSyncedAt = Date.now();
+    state.syncedToday = typeof payload.today === 'string' && payload.today ? payload.today : getIstanbulToday();
+    state.allSavedForToday = allSavedForToday;
     const reminder = document.querySelector('[data-work-hours-reminder]');
     if (!reminder) return;
-    const saved = new Set(payload.records.filter(record => record.work_date === payload.today).map(record => record.staff_key));
-    reminder.hidden = Array.isArray(payload.people) && payload.people.length > 0
-        && payload.people.every(({ key }) => saved.has(key));
+    reminder.hidden = allSavedForToday;
 }
 
 function renderMonth(root, payload) {
@@ -130,27 +184,41 @@ async function handleTimesheetExport(root, personKey) {
     }
 }
 
-async function refreshReminder(document) {
-    try {
-        const response = await fetch('/api/staff/work-hours', { credentials: 'same-origin' });
-        if (!response.ok) throw new Error('Çalışma saati kayıtları alınamadı.');
-        updateReminder(document, await response.json());
-    } catch {
-        const reminder = document.querySelector('[data-work-hours-reminder]');
-        if (reminder) reminder.hidden = false;
-    }
+function refreshReminder(document) {
+    const existing = inFlightReminderRefreshes.get(document);
+    if (existing) return existing;
+    const request = (async () => {
+        try {
+            const response = await fetch('/api/staff/work-hours', { credentials: 'same-origin' });
+            if (!response.ok) throw new Error('Çalışma saati kayıtları alınamadı.');
+            updateReminder(document, await response.json());
+        } catch {
+            const reminder = document.querySelector('[data-work-hours-reminder]');
+            if (reminder) reminder.hidden = false;
+        } finally {
+            inFlightReminderRefreshes.delete(document);
+        }
+    })();
+    inFlightReminderRefreshes.set(document, request);
+    return request;
 }
 
 export function initWorkHours(doc = document) {
     const root = doc.getElementById('staff-work-hours');
     if (!root) return;
+    resetReminderState(doc);
     const dateInput = root.querySelector('[data-work-hours-date]');
-    dateInput.value = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    dateInput.value = getIstanbulToday();
     dateInput.max = dateInput.value;
     dateInput.addEventListener('change', () => loadDate(root, dateInput.value));
-    (doc.defaultView || globalThis).addEventListener?.('staff-work-hours:changed', () => loadDate(root, dateInput.value));
+    (doc.defaultView || globalThis).addEventListener?.('staff-work-hours:changed', () => {
+        resetReminderState(doc);
+        void loadDate(root, dateInput.value);
+    });
     doc.addEventListener('visibilitychange', () => {
-        if (!doc.hidden) void refreshReminder(doc);
+        if (!doc.hidden && !shouldSkipVisibilityRefresh(doc)) {
+            void refreshReminder(doc);
+        }
     });
     for (const id of ['btn-workspace-home', 'btn-go-home-global', 'staff-home-link']) {
         doc.getElementById(id)?.addEventListener('click', () => void refreshReminder(doc));
@@ -173,6 +241,7 @@ export function initWorkHours(doc = document) {
             });
             const payload = await response.json();
             if (!response.ok) throw new Error(payload?.error?.message || 'Kayıt yapılamadı.');
+            resetReminderState(doc);
             status.textContent = 'Kayıt kaydedildi.';
             await loadDate(root, dateInput.value);
         } catch (error) {

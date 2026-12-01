@@ -2,6 +2,7 @@ import { PUBLIC_MESSAGES } from '../public/i18n/messages.js';
 
 const QUEUED_POLL_INTERVAL_MS = 60_000;
 const IDLE_POLL_INTERVAL_MS = 300_000;
+const VIEW_CHANGE_MIN_INTERVAL_MS = 15_000;
 const NON_RETRYABLE_CODES = new Set(['unsupported_content', 'policy_blocked']);
 const MIGRATION_LOCKED_STATUSES = new Set(['sent_to_migration', 'migration_approved']);
 const TERMINAL_APPLICATION_STATUSES = new Set(['completed', 'cancelled', 'rejected']);
@@ -288,35 +289,80 @@ export function initializeScannerManager(root, api = createScannerApi()) {
     }
 
     let pollTimer = null;
-    function schedulePoll(delayMs) {
-        if (pollTimer) {
-            clearTimeout(pollTimer);
+    let nextPollDueAt = null;
+    let pollSkippedWhileHidden = false;
+    let isPausedWhileHidden = false;
+    let pollingSuspendedForAuth = false;
+    let inFlightLoad = null;
+    let lastLoadCompletedAt = 0;
+
+    function isTabHiddenForScheduling() {
+        return isPausedWhileHidden || (document.hidden === true && document.visibilityState === 'hidden');
+    }
+
+    function clearPollTimer() {
+        if (pollTimer !== null) {
+            const view = root.ownerDocument?.defaultView || window;
+            (view?.clearTimeout || clearTimeout)(pollTimer);
             pollTimer = null;
         }
+    }
+
+    function isAuthError(error) {
+        return error?.status === 401 || error?.status === 403;
+    }
+
+    function schedulePoll(delayMs) {
+        clearPollTimer();
         const view = root.ownerDocument?.defaultView || window;
         if (!view || view.closed) return;
+        const safeDelay = Math.max(0, delayMs);
+        nextPollDueAt = Date.now() + safeDelay;
+        pollSkippedWhileHidden = false;
+        if (isTabHiddenForScheduling()) return;
         pollTimer = view.setTimeout(() => {
+            pollTimer = null;
+            if (document.hidden) {
+                pollSkippedWhileHidden = true;
+                return;
+            }
+            nextPollDueAt = null;
             void loadStatus().catch(() => {});
-        }, delayMs);
+        }, safeDelay);
         if (typeof pollTimer?.unref === 'function') pollTimer.unref();
     }
 
-    async function loadStatus() {
+    function loadStatus() {
+        if (inFlightLoad) return inFlightLoad;
+        clearPollTimer();
+        pollSkippedWhileHidden = false;
+        nextPollDueAt = null;
         refresh.disabled = true;
-        try {
-            const status = await api.readStatus();
-            renderStatus(status);
-        } catch {
-            badge.className = 'staff-scanner-badge badge-danger';
-            badge.textContent = 'Tarama durumu alınamadı';
-            detailsRoot.replaceChildren();
-            const err = document.createElement('p');
-            err.textContent = 'Tarama durumu alınamadı. Yenileyin; belgeler güvenli kabul edilmedi.';
-            detailsRoot.append(err);
-            schedulePoll(IDLE_POLL_INTERVAL_MS);
-        } finally {
-            refresh.disabled = false;
-        }
+        const request = (async () => {
+            try {
+                const status = await api.readStatus();
+                pollingSuspendedForAuth = false;
+                lastLoadCompletedAt = Date.now();
+                renderStatus(status);
+            } catch (error) {
+                badge.className = 'staff-scanner-badge badge-danger';
+                badge.textContent = 'Tarama durumu alınamadı';
+                detailsRoot.replaceChildren();
+                const err = document.createElement('p');
+                err.textContent = 'Tarama durumu alınamadı. Yenileyin; belgeler güvenli kabul edilmedi.';
+                detailsRoot.append(err);
+                if (isAuthError(error)) {
+                    pollingSuspendedForAuth = true;
+                } else {
+                    schedulePoll(IDLE_POLL_INTERVAL_MS);
+                }
+            } finally {
+                inFlightLoad = null;
+                refresh.disabled = false;
+            }
+        })();
+        inFlightLoad = request;
+        return request;
     }
 
     function openScannerResubmissionForm(row, job, triggerButton) {
@@ -445,13 +491,35 @@ export function initializeScannerManager(root, api = createScannerApi()) {
         }
     }
 
-    refresh.addEventListener('click', loadStatus);
-
     const handleGlobalRefresh = () => { void loadStatus().catch(() => {}); };
+    refresh.addEventListener('click', handleGlobalRefresh);
     root.ownerDocument.addEventListener('scanner:refresh', handleGlobalRefresh);
     root.ownerDocument.addEventListener('staff-applications:view-changed', (event) => {
-        if (event.detail?.view !== 'detail') {
+        if (event.detail?.view === 'detail') return;
+        if (pollingSuspendedForAuth || isTabHiddenForScheduling()) return;
+        if (lastLoadCompletedAt > 0 && Date.now() - lastLoadCompletedAt < VIEW_CHANGE_MIN_INTERVAL_MS) {
+            return;
+        }
+        handleGlobalRefresh();
+    });
+    root.ownerDocument.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+            isPausedWhileHidden = true;
+            clearPollTimer();
+            return;
+        }
+        isPausedWhileHidden = false;
+        if (pollingSuspendedForAuth) return;
+        if (nextPollDueAt === null && !pollSkippedWhileHidden) return;
+        const now = Date.now();
+        if (pollSkippedWhileHidden || (nextPollDueAt !== null && now >= nextPollDueAt)) {
+            pollSkippedWhileHidden = false;
+            nextPollDueAt = null;
             handleGlobalRefresh();
+            return;
+        }
+        if (pollTimer === null && nextPollDueAt !== null) {
+            schedulePoll(nextPollDueAt - now);
         }
     });
 

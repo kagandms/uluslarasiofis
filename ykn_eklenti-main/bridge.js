@@ -2,7 +2,7 @@
 // İkamet Portalı (Web Sayfası) ile Eklenti (Background) arasında köprü görevi görür.
 (() => {
     if (window !== window.top) return;
-    const BRIDGE_VERSION = '3.0.0';
+    const BRIDGE_VERSION = '3.0.1';
     const isStaffRoute = () => window.location.pathname === '/yetkili'
         || window.location.pathname.startsWith('/yetkili/');
     if (!isStaffRoute()) return;
@@ -11,17 +11,76 @@
     window.__YKN_BRIDGE_VERSION__ = BRIDGE_VERSION;
 
     const isContextInvalidated = (error) => /extension context invalidated/i.test(String(error?.message || error || ''));
+    const SESSION_CACHE_TTL_MS = 30_000;
+    let cachedAuthenticatedUntil = 0;
+    let inFlightSessionCheck = null;
+    let sessionCacheGeneration = 0;
 
-    async function hasStaffSession() {
+    function invalidateStaffSessionCache() {
+        sessionCacheGeneration += 1;
+        cachedAuthenticatedUntil = 0;
+        inFlightSessionCheck = null;
+    }
+
+    function hasStaffSession() {
+        if (Date.now() < cachedAuthenticatedUntil) {
+            return Promise.resolve(true);
+        }
+        if (inFlightSessionCheck) {
+            return inFlightSessionCheck;
+        }
+        const requestGeneration = sessionCacheGeneration;
+        let fetchPromise;
         try {
-            const response = await fetch('/api/session', {
+            fetchPromise = Promise.resolve(fetch('/api/session', {
                 credentials: 'same-origin',
                 cache: 'no-store'
-            });
-            return response.ok;
+            }));
         } catch {
-            return false;
+            if (requestGeneration === sessionCacheGeneration) {
+                cachedAuthenticatedUntil = 0;
+            }
+            return Promise.resolve(false);
         }
+        const sessionCheck = fetchPromise
+            .then((response) => {
+                if (response?.ok && requestGeneration === sessionCacheGeneration) {
+                    cachedAuthenticatedUntil = Date.now() + SESSION_CACHE_TTL_MS;
+                    return true;
+                }
+                if (requestGeneration === sessionCacheGeneration) {
+                    cachedAuthenticatedUntil = 0;
+                }
+                return false;
+            })
+            .catch(() => {
+                if (requestGeneration === sessionCacheGeneration) {
+                    cachedAuthenticatedUntil = 0;
+                }
+                return false;
+            })
+            .finally(() => {
+                if (inFlightSessionCheck === sessionCheck) {
+                    inFlightSessionCheck = null;
+                }
+            });
+        inFlightSessionCheck = sessionCheck;
+        return sessionCheck;
+    }
+
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('click', (event) => {
+            const target = event?.target;
+            const element = target && typeof target.closest === 'function'
+                ? target
+                : target?.parentElement;
+            const clickedLogout = element && typeof element.closest === 'function'
+                ? Boolean(element.closest('#btn-staff-logout'))
+                : target?.id === 'btn-staff-logout';
+            if (clickedLogout) {
+                invalidateStaffSessionCache();
+            }
+        }, true);
     }
 
     const reportBridgeFailure = (payload, error) => {
@@ -172,6 +231,10 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage)
                     headers: { 'Content-Type': 'application/octet-stream' },
                     body: imageBytes
                 });
+                if (response.status === 401 || response.status === 403) {
+                    invalidateStaffSessionCache();
+                    return { success: false, error: 'Yetkili oturumu gerekli. Yeniden giriş yapıp tekrar deneyin.' };
+                }
                 if (!response.ok) return { success: false, error: 'OCR servisi şu anda kullanılamıyor.' };
                 const result = await response.json();
                 const text = result.text || result.responses?.[0]?.textAnnotations?.[0]?.description || '';

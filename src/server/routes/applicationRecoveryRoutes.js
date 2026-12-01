@@ -19,12 +19,13 @@ import {
 import { createRepositories, requireMethod, requireSameOrigin } from './shared.js';
 
 const encoder = new TextEncoder();
+const RECOVERY_OPTIONS_CACHE_CONTROL = 'public, max-age=300, s-maxage=3600';
 
 /**
- * Erişim kodu kurtarma kanallarının kullanılabilirliğini döndürür.
+ * Erişim kodu kurtarma kanallarının kullanılabilirliğini önbelleklenebilir JSON yanıtı olarak döndürür.
  * @param {Request} request Worker isteği.
  * @param {object} environment Worker bağlamı.
- * @returns {{email: boolean, telegram: {enabled: boolean, url: string|null}}} Kanal seçenekleri.
+ * @returns {Response} Kanal seçeneklerini içeren JSON yanıtı.
  * @throws {ApiError} İstek yöntemi GET değilse.
  */
 export function readApplicationRecoveryOptions(request, environment) {
@@ -33,13 +34,19 @@ export function readApplicationRecoveryOptions(request, environment) {
         ? environment.TELEGRAM_BOT_USERNAME.trim().replace(/^@/, '')
         : '';
     const isEnabled = /^[A-Za-z0-9_]{1,64}$/.test(rawUsername);
-    return {
+    return new Response(JSON.stringify({
         email: true,
         telegram: {
             enabled: isEnabled,
             url: isEnabled ? `https://t.me/${rawUsername}?start=recover` : null
         }
-    };
+    }), {
+        status: 200,
+        headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': RECOVERY_OPTIONS_CACHE_CONTROL
+        }
+    });
 }
 
 /**

@@ -17,6 +17,26 @@ const OCR_FORM_LONG_EDGE_PX = 2600;
 const OCR_FORM_MAX_SCALE = 3.5;
 const OCR_JPEG_QUALITY = 0.92;
 const BLOCKED_SCAN_STATUSES = Object.freeze(['pending', 'unsafe', 'failed']);
+const sharedPdfWorkers = new WeakMap();
+
+/**
+ * Returns a single reusable PDFWorker per PDF.js library instance, delegating to the
+ * tab-wide bootstrap getter when present so preview and pre-review share one Web Worker.
+ * @param {{ PDFWorker?: new () => { destroyed?: boolean } }|null|undefined} pdfjsLib
+ * @returns {{ destroyed?: boolean }|undefined}
+ */
+export function getSharedPdfWorker(pdfjsLib) {
+    if (typeof pdfjsLib?.PDFWorker !== 'function') return undefined;
+    if (typeof globalThis.window?.__getSharedPdfWorker === 'function') {
+        return globalThis.window.__getSharedPdfWorker(pdfjsLib);
+    }
+    let worker = sharedPdfWorkers.get(pdfjsLib);
+    if (!worker || worker.destroyed) {
+        worker = new pdfjsLib.PDFWorker();
+        sharedPdfWorkers.set(pdfjsLib, worker);
+    }
+    return worker;
+}
 
 function preReviewError(code, message) {
     return Object.assign(new Error(message), { code });
@@ -172,7 +192,11 @@ function ocrRenderLimits(code) {
 async function inspectPdf({ doc, bytes, sha256, pdfjsLib, createCanvas }) {
     let pdf = null;
     try {
-        pdf = await pdfjsLib.getDocument(buildPdfJsDocumentOptions({ data: bytes.slice() })).promise;
+        const worker = getSharedPdfWorker(pdfjsLib);
+        pdf = await pdfjsLib.getDocument(buildPdfJsDocumentOptions({
+            data: bytes.slice(),
+            ...(worker ? { worker } : {})
+        })).promise;
     } catch {
         throw preReviewError('PRE_REVIEW_PDF_UNREADABLE', `“${doc.code}” belgesi okunamadı; ön kontrol durduruldu.`);
     }
@@ -278,7 +302,11 @@ async function collectApplicationDocuments({ application, documents, api, pdfjsL
 async function ocrFirstPage({ candidate, pdfjsLib, ocrFetch, createCanvas }) {
     let pdf = null;
     try {
-        pdf = await pdfjsLib.getDocument(buildPdfJsDocumentOptions({ data: candidate.bytes.slice() })).promise;
+        const worker = getSharedPdfWorker(pdfjsLib);
+        pdf = await pdfjsLib.getDocument(buildPdfJsDocumentOptions({
+            data: candidate.bytes.slice(),
+            ...(worker ? { worker } : {})
+        })).promise;
     } catch {
         throw preReviewError('PRE_REVIEW_PDF_UNREADABLE', `“${candidate.doc.code}” belgesi okunamadı; ön kontrol durduruldu.`);
     }
