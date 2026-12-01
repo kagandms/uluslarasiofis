@@ -407,7 +407,8 @@ export async function queryStaffApplications(request, environment) {
             page_size: query.pageSize,
             total_items: result.totalItems,
             total_pages: result.totalItems === 0 ? 0 : Math.ceil(result.totalItems / query.pageSize)
-        }
+        },
+        pre_review_progress: result.preReviewProgress
     };
 }
 

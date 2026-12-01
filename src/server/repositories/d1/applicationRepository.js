@@ -309,6 +309,19 @@ export function createApplicationRepository(database) {
                 queryValues.push(preReview);
             }
             const whereClause = conditions.join(' AND ');
+            // Global pre-review progress ignores the queue filters but matches the non-draft online queue base:
+            // drafts and soft-deleted applications are excluded. It is one small aggregate and is not cached,
+            // so a pre-review saved a moment ago is reflected in the very next queue response.
+            const progressRow = await database.prepare(`
+                SELECT COUNT(*) AS total, COUNT(pre_review_level) AS scanned
+                FROM applications
+                WHERE applications.status <> 'draft'
+                  AND NOT EXISTS (SELECT 1 FROM application_deletions WHERE application_id = applications.id)
+            `).first();
+            const preReviewProgress = {
+                scanned: Number(progressRow?.scanned ?? 0),
+                total: Number(progressRow?.total ?? 0)
+            };
             const pageResult = await database.prepare(`
                 SELECT applications.id, students.student_number, applications.passport_number AS passport_number, applications.first_name,
                        applications.last_name, applications.application_type, applications.application_route, applications.status,
@@ -329,14 +342,14 @@ export function createApplicationRepository(database) {
             `).bind(...queryValues, pageSize, offset).all();
             // A short first page already is the whole result set; skip the full-table COUNT scan.
             if (offset === 0 && pageResult.results.length < pageSize) {
-                return { totalItems: pageResult.results.length, items: pageResult.results };
+                return { totalItems: pageResult.results.length, items: pageResult.results, preReviewProgress };
             }
             const countKey = `${whereClause}\u0000${JSON.stringify(queryValues)}`;
             let countCache = staffCountCache.get(database);
             if (!countCache) staffCountCache.set(database, countCache = new Map());
             const cached = countCache.get(countKey);
             if (cached && Date.now() - cached.at < STAFF_COUNT_CACHE_MS) {
-                return { totalItems: cached.total, items: pageResult.results };
+                return { totalItems: cached.total, items: pageResult.results, preReviewProgress };
             }
             // Only the search filter reads students.student_number; every other COUNT needs no join.
             const countSource = searchPattern ? 'applications JOIN students ON students.id = applications.student_id' : 'applications';
@@ -347,7 +360,7 @@ export function createApplicationRepository(database) {
             `).bind(...queryValues).first();
             if (countCache.size >= 50) countCache.clear();
             countCache.set(countKey, { total: countResult.total_items, at: Date.now() });
-            return { totalItems: countResult.total_items, items: pageResult.results };
+            return { totalItems: countResult.total_items, items: pageResult.results, preReviewProgress };
         },
         async acceptContactResponsibilityAcknowledgement({ applicationId, version, acceptedAt, requestId }) {
             const eventId = `${applicationId}:contact-responsibility:${version}`;

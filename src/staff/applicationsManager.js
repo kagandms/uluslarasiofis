@@ -511,6 +511,24 @@ function formatBatchCounts(batch) {
 }
 
 /**
+ * Status line for the batch bar. When the queue reports the system-wide pre_review_progress, it reads
+ * "Ön kontrol: scanned / total" over all online applications, followed by this run's counts once a row finished.
+ * Without that counter (legacy responses) it falls back to the page-local "Toplu ön kontrol: done / total · …".
+ * @returns {string} Status text.
+ */
+function formatBatchPreReviewStatus(state) {
+    const batch = state.batchPreReview;
+    const progress = state.result?.pre_review_progress;
+    if (!progress) return `Toplu ön kontrol: ${formatBatchCounts(batch)}`;
+    const parts = [`Ön kontrol: ${progress.scanned} / ${progress.total}`];
+    if (batch.done > 0) {
+        parts.push(`Temiz: ${batch.clean}`, `Uyarı: ${batch.warning}`, `Riskli: ${batch.highRisk}`);
+        if (batch.skipped > 0) parts.push(`Atlandı: ${batch.skipped}`);
+    }
+    return parts.join(' · ');
+}
+
+/**
  * Queue bar for the batch Ön Kontrol run over the current page. It is button-free while idle: it renders only
  * while a run is live (status + Durdur), after a run's result message, or after the user stopped a run (Devam et).
  * @returns {HTMLDivElement|null} Bar, or null when there is nothing to show.
@@ -522,8 +540,7 @@ function createBatchPreReviewBar(document, state, handlers) {
     bar.className = 'staff-batch-pre-review';
 
     if (batch.running) {
-        const status = createText(document, 'p', 'staff-batch-pre-review-status',
-            `Toplu ön kontrol: ${formatBatchCounts(batch)}`);
+        const status = createText(document, 'p', 'staff-batch-pre-review-status', formatBatchPreReviewStatus(state));
         status.setAttribute('role', 'status');
         bar.append(status);
         const stop = document.createElement('button');
@@ -537,7 +554,8 @@ function createBatchPreReviewBar(document, state, handlers) {
         return bar;
     }
 
-    const status = createText(document, 'p', 'staff-batch-pre-review-status', batch.message);
+    const finishedText = state.result?.pre_review_progress ? formatBatchPreReviewStatus(state) : batch.message;
+    const status = createText(document, 'p', 'staff-batch-pre-review-status', finishedText);
     status.setAttribute('role', 'status');
     bar.append(status);
     if (batch.stopped) {
@@ -605,6 +623,14 @@ function renderQueue(root, state, handlers) {
         }
         panel.append(createPagination(document, state.result.pagination, handlers.onPageChange));
     }
+    // A flagged-document preview opened from a reason card stays on the queue, using the same modal as the detail view.
+    const previewPanel = createPreviewPanel(document, state.preview, {
+        onClose: handlers.onClosePreview,
+        onRetry: handlers.onRetryPreview,
+        onPreviousPage: handlers.onPreviousPreviewPage,
+        onNextPage: handlers.onNextPreviewPage
+    });
+    if (previewPanel) panel.append(previewPanel);
     root.replaceChildren(panel);
     if (focusedName) {
         const replacement = panel.querySelector(`[name="${focusedName}"]`);
@@ -1436,6 +1462,8 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
     let scanPollStartedAt = 0;
     let previewRequestId = 0;
     let previewTriggerCode = null;
+    // Application of the open preview; it can come from the queue, where state.detail is not loaded.
+    let previewApplicationId = null;
     let previewRenderTask = null;
     const canRunPreReview = typeof api?.createArchiveManifest === 'function' && typeof api?.readArchiveFile === 'function'
         && typeof api?.savePreReview === 'function';
@@ -1501,6 +1529,10 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             onBulkMigrationExport: exportMigrationApplications,
             canRunBatchPreReview,
             onRunBatchPreReview: runBatchPreReviewManually, onStopBatchPreReview: stopBatchPreReview,
+            onClosePreview: closePreview,
+            onRetryPreview: () => openPreview(state.preview?.document, previewApplicationId),
+            onPreviousPreviewPage: () => changePreviewPage(-1),
+            onNextPreviewPage: () => changePreviewPage(1),
             preReviewCardOptions: {
                 openPreReviewCardId: state.openPreReviewCardId,
                 onToggleReasonCard: togglePreReviewCard,
@@ -1785,6 +1817,12 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
         const documentCode = previewTriggerCode;
         discardPreview();
         render();
+        if (state.view === 'queue') {
+            // Opened from a reason card: openPreReviewCardId is left as it is, so the card is still open; focus its Önizle button.
+            [...root.querySelectorAll('[data-action="preview-flagged-document"]')]
+                .find((button) => button.dataset.documentCode === documentCode)?.focus();
+            return;
+        }
         [...root.querySelectorAll('[data-action="preview-document"]')]
             .find((button) => button.dataset.documentCode === documentCode)?.focus();
     }
@@ -1793,11 +1831,12 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
         discardPreview();
         render();
     }
-    async function openPreview(documentItem) {
+    async function openPreview(documentItem, applicationId = state.detail?.application?.id) {
         if (!documentItem || documentItem.access_available !== true) return;
         discardPreview();
         const requestId = ++previewRequestId;
         previewTriggerCode = documentItem.code;
+        previewApplicationId = applicationId;
         state.preview = { status: 'loading', document: documentItem, capability: null, requestId };
         render();
         root.querySelector('[data-action="close-document-preview"]')?.focus();
@@ -1806,7 +1845,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
         let pdfLoadingTask = null;
         try {
             capability = validatePreviewCapability(await api.createPreviewCapability(
-                state.detail.application.id, documentItem.code
+                applicationId, documentItem.code
             ), document.defaultView.location.origin);
             if (state.preview?.requestId !== requestId) {
                 document.defaultView.URL.revokeObjectURL?.(capability.url);
@@ -2157,14 +2196,24 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
         state.openPreReviewCardId = state.openPreReviewCardId === applicationId ? null : applicationId;
         render();
     }
-    /** Opens the application detail and previews one of its flagged documents from the reason card. */
+    /**
+     * Previews one of a row's flagged documents from its reason card without leaving the queue. The card stays open
+     * (openPreReviewCardId is not cleared) so closing the preview returns to it; the detail view is not opened.
+     */
     async function previewFlaggedDocument(applicationId, documentCode) {
-        state.openPreReviewCardId = null;
-        await openDetail(applicationId);
-        // openDetail can be blocked by a pending action; only preview a document of the application that was asked for.
-        if (state.detail?.application?.id !== applicationId) return;
-        const targetDoc = state.detail?.documents?.find((doc) => doc.code === documentCode);
-        if (targetDoc) void openPreview(targetDoc);
+        let detail;
+        try {
+            detail = await api.readApplicationDetail(applicationId);
+        } catch {
+            state.archiveMessage = null;
+            state.archiveError = 'Belge önizlemesi açılamadı. Lütfen tekrar deneyin.';
+            render();
+            return;
+        }
+        // The user may have left the queue while the detail was loading; do not open a preview over another view.
+        if (state.view !== 'queue') return;
+        const targetDoc = detail?.documents?.find((doc) => doc.code === documentCode);
+        if (targetDoc) void openPreview(targetDoc, applicationId);
     }
     async function openDetail(applicationId) {
         if (state.actionPending || state.fieldEdit?.pending) return;
@@ -2292,6 +2341,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
         try {
             for (const item of targets) {
                 if (batch.stopRequested) break;
+                const wasUnscanned = !item.pre_review_level;
                 try {
                     const detail = await api.getApplication(item.id);
                     const result = await runTwoStageApplicationPreReview({
@@ -2306,6 +2356,9 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
                     item.pre_review_level = result.overall_level;
                     item.pre_review_summary = { by_code: result.by_code, ocr_pages_used: result.ocr_pages_used };
                     batch[counterKey] += 1;
+                    // Only a first-time review moves the system-wide "scanned" count; a re-run replaces an existing level.
+                    const progress = state.result?.pre_review_progress;
+                    if (wasUnscanned && progress) progress.scanned = Math.min(progress.total, progress.scanned + 1);
                 } catch {
                     batch.skipped += 1;
                 } finally {

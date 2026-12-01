@@ -12,6 +12,9 @@ const MIN_TEXT_LENGTH = 20;
 const BLANK_CHECK_SCALE = 0.5;
 const OCR_LONG_EDGE_PX = 2000;
 const OCR_MAX_SCALE = 3;
+// The residence form carries a small printed application number; a higher render resolution keeps it legible to OCR.
+const OCR_FORM_LONG_EDGE_PX = 2600;
+const OCR_FORM_MAX_SCALE = 3.5;
 const OCR_JPEG_QUALITY = 0.92;
 const BLOCKED_SCAN_STATUSES = Object.freeze(['pending', 'unsafe', 'failed']);
 
@@ -121,6 +124,12 @@ function shouldRunOcr({ code, textLength, pageCount, firstPageBlank, budgetUsed,
         && !firstPageBlank;
 }
 
+function ocrRenderLimits(code) {
+    return code === 'residence_application_form'
+        ? { longEdgePx: OCR_FORM_LONG_EDGE_PX, maxScale: OCR_FORM_MAX_SCALE }
+        : { longEdgePx: OCR_LONG_EDGE_PX, maxScale: OCR_MAX_SCALE };
+}
+
 /**
  * Reads one PDF: page count, metadata, text layer of up to MAX_TEXT_PAGES pages, blank-page count,
  * and at most one bounded OCR call for page 1 of a scanned priority document (none when maxOcrPages is 0).
@@ -170,7 +179,8 @@ async function inspectPdf({ doc, bytes, sha256, pdfjsLib, ocrFetch, createCanvas
             let canvas = null;
             try {
                 const base = page.getViewport({ scale: 1 });
-                const scale = Math.min(OCR_MAX_SCALE, OCR_LONG_EDGE_PX / Math.max(base.width, base.height));
+                const limits = ocrRenderLimits(doc.code);
+                const scale = Math.min(limits.maxScale, limits.longEdgePx / Math.max(base.width, base.height));
                 canvas = await renderPageToCanvas(page, scale, createCanvas);
                 const jpeg = await canvasToJpeg(canvas);
                 budget.used += 1;

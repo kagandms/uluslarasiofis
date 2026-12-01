@@ -143,6 +143,23 @@ test('registration number tolerates spaces around the dashes of a PDF text layer
     assert.equal(evaluateDocumentPreReview({ code: 'residence_application_form', pageCount: 4, extractedText: 'Başvuru No: 2026 - 11 - 1234' }, ctx).level, 'high_risk');
 });
 
+test('registration number accepts OCR separator variants (dot, space, en dash)', () => {
+    for (const text of ['Başvuru No: 2026.31.1238639', '2026 31 1238639', 'Başvuru No: 2026–31–1238639']) {
+        assert.deepEqual(evaluateDocumentPreReview({ code: 'residence_application_form', pageCount: 4, extractedText: text }, ctx),
+            { level: 'clean', flags: [] }, text);
+    }
+});
+
+test('a GCGM barcode alone is not an e-İkamet number and still triggers registration_number_missing (HIGH_RISK)', () => {
+    const result = evaluateDocumentPreReview({
+        code: 'residence_application_form',
+        pageCount: 4,
+        extractedText: 'GCGM03-92026311238639'
+    }, ctx);
+    assert.equal(result.level, 'high_risk');
+    assert.deepEqual(result.flags, [{ code: 'registration_number_missing', level: 'high_risk', message: 'e-İkamet başvuru numarası okunamadı.' }]);
+});
+
 test('residence form with 4 pages is clean (preferred)', () => {
     assert.deepEqual(evaluateDocumentPreReview({ code: 'residence_application_form', pageCount: 4, extractedText: 'Başvuru No: 2026-11-12345' }, ctx),
         { level: 'clean', flags: [] });

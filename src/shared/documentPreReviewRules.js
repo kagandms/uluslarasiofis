@@ -15,7 +15,9 @@ const LEVEL_RANK = Object.freeze({
     [RISK_LEVELS.HIGH_RISK]: 2
 });
 
-const APPLICATION_NUMBER_PATTERN = /20\d{2}\s*-\s*\d{2}\s*-\s*\d{5,8}/;
+// e-İkamet application number, tolerant of OCR separator variants (-, en/em dash, dot, space).
+// The leading \b keeps GCGM barcodes such as "GCGM03-92026311238639" from matching: "2026" there is preceded by a digit.
+const APPLICATION_NUMBER_PATTERN = /\b20\d{2}\s*[-–—.\s]\s*\d{2}\s*[-–—.\s]\s*\d{5,8}\b/;
 const DOCUMENT_DATE_TEXT_PATTERN = /\b\d{1,2}[./-]\d{1,2}[./-]\d{4}\b|\b20\d{2}-\d{2}-\d{2}\b/;
 const AI_METADATA_PATTERN = /\b(?:chatgpt|openai|c2pa|dall-?e|midjourney)\b/i;
 const ACADEMIC_YEAR_IN_TEXT_PATTERN = /\b(20\d{2})\s*-\s*(20\d{2})\b/g;

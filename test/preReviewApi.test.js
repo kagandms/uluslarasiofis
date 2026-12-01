@@ -324,6 +324,59 @@ test('staff queue rejects unknown pre_review values with 400', async () => {
     }
 });
 
+test('staff queue returns global pre_review_progress that tracks saved pre-reviews and ignores filters', async () => {
+    const { environment, database } = createEnvironment();
+    const cookie = await seedStaff(environment, database);
+    for (const id of ['progress-a', 'progress-b', 'progress-c']) {
+        await seedOnlineApplication(database, { id });
+    }
+    // A soft-deleted application is excluded from both numbers, even when it still carries a stored pre-review.
+    await seedOnlineApplication(database, { id: 'progress-deleted' });
+    await database.prepare(`
+        UPDATE applications SET pre_review_level = 'clean', pre_review_summary_json = '{}' WHERE id = ?
+    `).bind('progress-deleted').run();
+    await database.prepare(`
+        INSERT INTO application_deletions (application_id, previous_status, state, deleted_by_staff_id, deleted_at)
+        VALUES (?, 'under_review', 'soft_deleted', 'reviewer-1', '2026-11-10T08:00:00.000Z')
+    `).bind('progress-deleted').run();
+    // A draft is not in the staff queue, so it is excluded from both numbers even with a stored pre-review.
+    await seedOnlineApplication(database, { id: 'progress-draft', status: 'draft' });
+    await database.prepare(`
+        UPDATE applications SET pre_review_level = 'clean', pre_review_summary_json = '{}' WHERE id = ?
+    `).bind('progress-draft').run();
+
+    const queryBody = async (body = {}) => {
+        const response = await worker.fetch(createRequest('/api/staff/applications/query', {
+            method: 'POST', cookie, body
+        }), environment);
+        assert.equal(response.status, 200);
+        return response.json();
+    };
+    const saveReview = async (applicationId, level) => {
+        const response = await worker.fetch(createRequest(preReviewPath(applicationId), {
+            method: 'POST', cookie, body: { overall_level: level, by_code: {}, ocr_pages_used: null }
+        }), environment);
+        assert.equal(response.status, 200);
+    };
+
+    assert.deepEqual((await queryBody()).pre_review_progress, { scanned: 0, total: 3 });
+
+    await saveReview('progress-a', 'clean');
+    assert.deepEqual((await queryBody()).pre_review_progress, { scanned: 1, total: 3 });
+
+    // Re-saving the same application replaces its review and must not count it twice.
+    await saveReview('progress-a', 'warning');
+    assert.deepEqual((await queryBody()).pre_review_progress, { scanned: 1, total: 3 });
+
+    await saveReview('progress-b', 'high_risk');
+    // Queue filters narrow the items but never the global progress numbers.
+    const filtered = await queryBody({ pre_review: 'warning' });
+    assert.deepEqual(filtered.items.map((item) => item.id), ['progress-a']);
+    assert.deepEqual(filtered.pre_review_progress, { scanned: 2, total: 3 });
+    assert.deepEqual((await queryBody({ pre_review: 'clean' })).pre_review_progress, { scanned: 2, total: 3 });
+    assert.equal((await queryBody()).pagination.total_items, 3);
+});
+
 test('the repository rejects an unknown pre-review filter value before building SQL', async () => {
     const { database } = createEnvironment();
     const repositories = createD1Repositories(database);

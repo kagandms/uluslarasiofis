@@ -654,7 +654,7 @@ test('queue auto-starts two-stage batch Ön Kontrol on unscanned rows without a 
     }
 });
 
-test('queue high-risk badge opens a reason card with Turkish titles and flag messages; Önizle opens the detail and previews that document', async (context) => {
+test('queue high-risk badge opens a reason card with Turkish titles and flag messages; Önizle previews on the queue and closing keeps the card open', async (context) => {
     const { document, root } = createStaffDom();
     installDocument(context, document);
     const flaggedMessage = 'Belge yanlış alana yüklenmiş.';
@@ -743,13 +743,126 @@ test('queue high-risk badge opens a reason card with Turkish titles and flag mes
     previewButton.click();
     await waitUntil(() => {
         const preview = root.querySelector('.staff-document-preview');
-        return previewRequests.length === 1 && root.querySelector('.staff-application-detail-view') && preview
-            && !preview.textContent.includes('hazırlanıyor');
-    }, 'Önizle opens the detail view and the flagged document preview');
+        return previewRequests.length === 1 && preview && !preview.textContent.includes('hazırlanıyor');
+    }, 'Önizle opens the flagged document preview on the queue');
+    // Önizle stays on the queue: no detail view is opened, and the reason card remains open behind the preview.
+    assert.equal(root.dataset.staffView, 'queue');
+    assert.equal(root.querySelector('.staff-application-detail-view'), null);
     assert.deepEqual(previewRequests, [['app-001', 'passport']]);
     assert.equal(root.querySelector('.staff-document-preview').getAttribute('aria-label'), 'Belge önizlemesi: passport.pdf');
     assert.equal(root.querySelector('.staff-document-preview').textContent.includes('açılamadı'), false);
-    assert.equal(root.querySelector('.staff-pre-review-popover'), null);
-    // The application already has a saved level, so opening its detail does not re-run Ön Kontrol.
+    assert.ok(root.querySelector('.staff-pre-review-popover'), 'the reason card stays open while the preview is shown');
+
+    root.querySelector('[data-action="close-document-preview"]').click();
+    assert.equal(root.dataset.staffView, 'queue');
+    assert.equal(root.querySelector('.staff-document-preview'), null);
+    // Closing the preview returns to the same reason card, still open, and focuses its Önizle button.
+    assert.ok(root.querySelector('.staff-pre-review-popover'), 'closing the preview keeps the reason card open');
+    assert.equal(root.querySelector(toggleSelector).getAttribute('aria-expanded'), 'true');
+    assert.equal(root.querySelector('.staff-application-detail-view'), null);
+    assert.equal(
+        document.activeElement,
+        root.querySelector('.staff-pre-review-popover-preview[data-document-code="passport"]')
+    );
+    // The application already has a saved level, so previewing a flagged document does not re-run Ön Kontrol.
     assert.deepEqual(saved, []);
+});
+
+test('batch Ön Kontrol bar shows the system-wide pre_review_progress and advances as each unscanned row finishes', async (context) => {
+    const { document, root } = createStaffDom();
+    installDocument(context, document);
+    const canvasPrototype = document.defaultView.HTMLCanvasElement.prototype;
+    const originalGetContext = canvasPrototype.getContext;
+    const originalToBlob = canvasPrototype.toBlob;
+    const originalFetch = globalThis.fetch;
+    try {
+        // Same stubs and fixtures as the auto-start batch test: app-001 high_risk, app-002 clean, app-003 warning.
+        canvasPrototype.getContext = () => ({
+            getImageData(_x, _y, width, height) {
+                return { width, height, data: new Uint8ClampedArray(width * height * 4) };
+            }
+        });
+        canvasPrototype.toBlob = (callback) => callback(new Blob(['jpeg'], { type: 'image/jpeg' }));
+        document.defaultView.pdfjsLib = createPdfJsMock({
+            residence_application_form: { pages: [{ text: '' }] },
+            photographs: { pages: [{ text: '' }] },
+            health_insurance: { pages: Array.from({ length: 5 }, () => ({ text: 'Kapsam ve poliçe bilgileri özeti.' })) }
+        });
+        globalThis.fetch = (url) => {
+            if (String(url).startsWith('/api/ocr')) {
+                return Promise.resolve(new Response(JSON.stringify({
+                    responses: [{ textAnnotations: [{ description: 'Başvuru No: 2026-09-123456' }] }]
+                }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+            }
+            return Promise.reject(new Error(`Unexpected fetch in test: ${url}`));
+        };
+
+        const baseApplication = {
+            passport_number: 'P123456', first_name: 'Ayşe', last_name: 'Yılmaz',
+            application_type: 'renewal', status: 'under_review', submitted_at: '2026-09-29T10:00:00.000Z',
+            updated_at: '2026-09-30T10:00:00.000Z'
+        };
+        const queueItems = [
+            { ...baseApplication, id: 'app-001', student_number: 'STU-001' },
+            { ...baseApplication, id: 'app-002', student_number: 'STU-002' },
+            { ...baseApplication, id: 'app-003', student_number: 'STU-003' },
+            { ...baseApplication, id: 'app-004', student_number: 'STU-004', pre_review_level: 'clean', pre_review_summary: { by_code: {}, ocr_pages_used: 0 } }
+        ];
+        const codesByApplication = {
+            'app-001': ['residence_application_form'],
+            'app-002': ['photographs'],
+            'app-003': ['health_insurance'],
+            'app-004': []
+        };
+        const bytesFor = (code) => encode(`FIXTURE:${code}`);
+        const readStatus = () => root.querySelector('.staff-batch-pre-review-status')?.textContent ?? null;
+        // The bar text read just before each row starts: it shows the counter after every row that finished before it.
+        const statusBeforeRow = [];
+        const saved = [];
+        const api = {
+            async queryApplications() {
+                // The system-wide counter covers all online applications (12 of 50 have a level), not just this page.
+                return { ...createQueuePayload(queueItems.map((item) => ({ ...item }))), pre_review_progress: { scanned: 12, total: 50 } };
+            },
+            async getApplication(applicationId) {
+                statusBeforeRow.push(readStatus());
+                return {
+                    application: { ...baseApplication, id: applicationId },
+                    documents: codesByApplication[applicationId].map((code) => ({
+                        code, label_key: 'documentResidenceApplicationForm', revision_number: 1,
+                        revision_status: 'submitted', upload_status: 'finalized', scan_status: 'clean', access_available: false,
+                        can_request_resubmission: false
+                    }))
+                };
+            },
+            async createArchiveManifest(applicationId) {
+                return { files: codesByApplication[applicationId].map((code) => ({
+                    code, entry_name: `01-${code}.pdf`, media_type: 'application/pdf', byte_size: bytesFor(code).byteLength,
+                    expected_revision_number: 1, object_identity: `identity-${applicationId}-${code}`
+                })) };
+            },
+            async readArchiveFile(_applicationId, file) { return new Response(bytesFor(file.code)); },
+            async savePreReview(applicationId, payload) { saved.push([applicationId, payload]); return {}; }
+        };
+        initWorkspaceNavigation();
+        initializeStaffApplicationsManager(root, api);
+        document.querySelector('.home-actions [data-workspace-view="applications"]').click();
+
+        // Finished state: 12 + 3 first-time reviews = 15 of 50, with this run's counts; the run stops on its own.
+        await waitUntil(() => readStatus() === 'Ön kontrol: 15 / 50 · Temiz: 1 · Uyarı: 1 · Riskli: 1'
+            && root.querySelector('[data-action="stop-batch-pre-review"]') === null,
+        'the finished run shows the advanced system-wide counter');
+        assert.equal(saved.length, 3);
+        assert.deepEqual(statusBeforeRow, [
+            'Ön kontrol: 12 / 50',
+            'Ön kontrol: 13 / 50 · Temiz: 0 · Uyarı: 0 · Riskli: 1',
+            'Ön kontrol: 14 / 50 · Temiz: 1 · Uyarı: 0 · Riskli: 1'
+        ]);
+        // The counter is the global one; the already-scanned row is not a target and adds nothing.
+        assert.equal(root.querySelector('.staff-batch-pre-review button'), null);
+    } finally {
+        canvasPrototype.getContext = originalGetContext;
+        canvasPrototype.toBlob = originalToBlob;
+        globalThis.fetch = originalFetch;
+    }
 });

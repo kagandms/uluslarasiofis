@@ -10,7 +10,8 @@ function createRecordingDatabase(pageRows, total) {
         sql, texts, bindings,
         prepare(text) {
             texts.push(text);
-            sql.push(text.includes('COUNT(*)') ? 'count' : 'page');
+            // The pre-review progress aggregate also contains COUNT(*), so it is matched first.
+            sql.push(text.includes('COUNT(pre_review_level)') ? 'progress' : text.includes('COUNT(*)') ? 'count' : 'page');
             const statement = {
                 bind: (...args) => {
                     bindings.push(args);
@@ -24,12 +25,14 @@ function createRecordingDatabase(pageRows, total) {
     };
 }
 const query = { statuses: null, pageSize: 2, offset: 0 };
+// The filtered total is the only COUNT(*) without COUNT(pre_review_level); the progress aggregate is excluded.
+const isFilteredCount = (text) => text.includes('COUNT(*)') && !text.includes('COUNT(pre_review_level)');
 
 test('a short first page reports its own length and skips the COUNT scan', async () => {
     const database = createRecordingDatabase([{ id: 'a' }], 99);
     const result = await createApplicationRepository(database).queryStaffApplications(query);
     assert.equal(result.totalItems, 1);
-    assert.deepEqual(database.sql, ['page']);
+    assert.deepEqual(database.sql, ['progress', 'page']);
 });
 
 test('a full page runs COUNT once and reuses it for the same filter within the cache window', async () => {
@@ -37,7 +40,8 @@ test('a full page runs COUNT once and reuses it for the same filter within the c
     const repository = createApplicationRepository(database);
     assert.equal((await repository.queryStaffApplications(query)).totalItems, 7);
     assert.equal((await repository.queryStaffApplications(query)).totalItems, 7);
-    assert.deepEqual(database.sql, ['page', 'count', 'page']);
+    // Progress is uncached, so it runs on every call; only the COUNT is served from the cache.
+    assert.deepEqual(database.sql, ['progress', 'page', 'count', 'progress', 'page']);
     assert.equal((await repository.queryStaffApplications({ ...query, offset: 2 })).totalItems, 7);
     assert.equal(database.sql.filter((entry) => entry === 'count').length, 1);
 });
@@ -45,12 +49,12 @@ test('a full page runs COUNT once and reuses it for the same filter within the c
 test('COUNT skips the students join unless a search term needs it', async () => {
     const plain = createRecordingDatabase([{ id: 'a' }, { id: 'b' }], 7);
     await createApplicationRepository(plain).queryStaffApplications(query);
-    const plainCount = plain.texts.find((text) => text.includes('COUNT(*)'));
+    const plainCount = plain.texts.find(isFilteredCount);
     assert.ok(plainCount && !/JOIN students/.test(plainCount));
 
     const searched = createRecordingDatabase([{ id: 'a' }, { id: 'b' }], 7);
     await createApplicationRepository(searched).queryStaffApplications({ ...query, searchPattern: '%ada%' });
-    const searchedCount = searched.texts.find((text) => text.includes('COUNT(*)'));
+    const searchedCount = searched.texts.find(isFilteredCount);
     assert.ok(searchedCount && /JOIN students/.test(searchedCount));
 });
 
