@@ -620,7 +620,7 @@ test('queue auto-starts two-stage batch Ön Kontrol on unscanned rows without a 
             async savePreReview(applicationId, payload) { saved.push([applicationId, payload]); return {}; }
         };
         initWorkspaceNavigation();
-        initializeStaffApplicationsManager(root, api);
+        initializeStaffApplicationsManager(root, api, { batchPreReviewItemDelayMs: 0 });
         document.querySelector('.home-actions [data-workspace-view="applications"]').click();
 
         // No button click: the run starts by itself once the queue has loaded.
@@ -630,7 +630,7 @@ test('queue auto-starts two-stage batch Ön Kontrol on unscanned rows without a 
         }
 
         // Only the three unscanned rows are read; the already-scanned row is left alone.
-        // The three rows run in parallel, so saves can finish in any order: results are compared per application id.
+        // The rows run one at a time in queue order; results are still compared per application id.
         assert.deepEqual(fetchedIds, ['app-001', 'app-002', 'app-003']);
         assert.equal(saved.length, 3);
         const savedById = Object.fromEntries(saved);
@@ -855,7 +855,7 @@ test('batch Ön Kontrol bar shows the system-wide pre_review_progress and advanc
             async savePreReview(applicationId, payload) { saved.push([applicationId, payload]); return {}; }
         };
         initWorkspaceNavigation();
-        initializeStaffApplicationsManager(root, api);
+        initializeStaffApplicationsManager(root, api, { batchPreReviewItemDelayMs: 0 });
         document.querySelector('.home-actions [data-workspace-view="applications"]').click();
 
         // Finished state: 12 + 3 first-time reviews = 15 of 50, with this run's counts; the run stops on its own.
@@ -863,9 +863,13 @@ test('batch Ön Kontrol bar shows the system-wide pre_review_progress and advanc
             && root.querySelector('[data-action="stop-batch-pre-review"]') === null,
         'the finished run shows the advanced system-wide counter');
         assert.equal(saved.length, 3);
-        // The three rows run in parallel: all three detail requests start before any row finishes, so each one reads the
-        // counter as it was before the run started. The final counter above proves each first-time review moved it once.
-        assert.deepEqual(statusBeforeRow, ['Ön kontrol: 12 / 50', 'Ön kontrol: 12 / 50', 'Ön kontrol: 12 / 50']);
+        // The rows run one at a time: each detail request starts after the previous row finished, so it reads the counter
+        // that row left behind (the run's counts show once a row is done). The final counter proves each first-time review moved it once.
+        assert.deepEqual(statusBeforeRow, [
+            'Ön kontrol: 12 / 50',
+            'Ön kontrol: 13 / 50 · Temiz: 0 · Uyarı: 0 · Riskli: 1',
+            'Ön kontrol: 14 / 50 · Temiz: 1 · Uyarı: 0 · Riskli: 1'
+        ]);
         // The counter is the global one; the already-scanned row is not a target and adds nothing.
         assert.equal(root.querySelector('.staff-batch-pre-review button'), null);
     } finally {
@@ -955,19 +959,18 @@ test('batch Ön Kontrol bar renders clean, warning and high_risk from pre_review
             }
         };
         initWorkspaceNavigation();
-        initializeStaffApplicationsManager(root, api);
+        initializeStaffApplicationsManager(root, api, { batchPreReviewItemDelayMs: 0 });
         document.querySelector('.home-actions [data-workspace-view="applications"]').click();
 
-        const counterText = (scanned, levels) => `Ön kontrol: ${scanned} / 50 · Temiz: ${levels.clean} · Uyarı: ${levels.warning} · Riskli: ${levels.high_risk}`;
+        const counterText = (scanned, levels) =>`Ön kontrol: ${scanned} / 50 · Temiz: ${levels.clean} · Uyarı: ${levels.warning} · Riskli: ${levels.high_risk}`;
         const levels = { clean: 5, warning: 2, high_risk: 5 };
         let scanned = 12;
         await waitUntil(() => readStatus() === counterText(scanned, levels),
             'the bar renders the global counter with all three level counts');
-        // All three rows run at once and each waits at its save, so the counter has not moved yet.
-        await waitUntil(() => releases.size === 3, 'all three rows wait at their save');
-        assert.equal(readStatus(), counterText(12, { clean: 5, warning: 2, high_risk: 5 }));
-
+        // Rows run one at a time: each one waits at its save, and the counter moves only once that save is released.
         for (const applicationId of ['app-001', 'app-002', 'app-003']) {
+            await waitUntil(() => releases.has(applicationId), `${applicationId} waits at its save`);
+            assert.equal(readStatus(), counterText(scanned, levels), `the counter is unchanged while ${applicationId} is saving`);
             // A save with no prior level is a first-time review: scanned and the counter of its own level move by one.
             releases.get(applicationId)();
             releases.delete(applicationId);
@@ -978,7 +981,7 @@ test('batch Ön Kontrol bar renders clean, warning and high_risk from pre_review
                 `the ${level} counter advances as ${applicationId} finishes`);
         }
         // The three rows covered every level, and the bar ends where the three first-time reviews put it.
-        assert.deepEqual([...savedLevels.values()].sort(), ['clean', 'high_risk', 'warning']);
+        assert.deepEqual([...savedLevels.values()], ['high_risk', 'clean', 'warning']);
         assert.equal(readStatus(), 'Ön kontrol: 15 / 50 · Temiz: 6 · Uyarı: 3 · Riskli: 6');
         await waitUntil(() => root.querySelector('[data-action="stop-batch-pre-review"]') === null,
             'the run stops once no unscanned row is left');
@@ -1084,7 +1087,7 @@ test('continuous Ön Kontrol pages through every unscanned application with pre_
         }
     };
     initWorkspaceNavigation();
-    initializeStaffApplicationsManager(root, api);
+    initializeStaffApplicationsManager(root, api, { batchPreReviewItemDelayMs: 0 });
     document.querySelector('.home-actions [data-workspace-view="applications"]').click();
 
     // Finished when the system-wide counter reaches the total and the run has stopped on its own.
@@ -1209,7 +1212,7 @@ test('background Ön Kontrol starts on any staff screen without opening the queu
         }
     };
     // No view change is dispatched: the staff member never opens the applications queue.
-    initializeStaffApplicationsManager(root, api, { autoStartBackground: true, backgroundStartDelayMs: 0 });
+    initializeStaffApplicationsManager(root, api, { autoStartBackground: true, backgroundStartDelayMs: 0, batchPreReviewItemDelayMs: 0 });
 
     await waitUntil(() => saved.length === ids.length, 'the background scanner saves a result for every unscanned application');
     // The probe asks for one unscanned application; the backlog is then read as unscanned pages only.
@@ -1263,4 +1266,198 @@ test('recognizePageText fails with PRE_REVIEW_OCR_FAILED when the single 503 ret
         { code: 'PRE_REVIEW_OCR_FAILED' }
     );
     assert.equal(calls, 2);
+});
+
+test('runTwoStageApplicationPreReview downloads each PDF only once, even when Stage 2 runs OCR on it', async () => {
+    const codes = ['residence_application_form', 'student_certificate', 'photographs'];
+    const fixtures = Object.fromEntries(codes.map((code) => [code, { pages: [{ text: '' }] }]));
+    const ocrCalls = [];
+    const { input, readCalls } = createRunnerInput({
+        codes,
+        fixtures,
+        ocrFetch: async (blob) => { ocrCalls.push(blob); return 'Başvuru No: 2026-09-123456'; }
+    });
+
+    const result = await runTwoStageApplicationPreReview(input);
+
+    // Stage 2 OCRs the two priority scans; photographs is not a priority code.
+    assert.equal(ocrCalls.length, 2);
+    assert.equal(result.ocr_pages_used, 2);
+    // Every archive file is read exactly once: Stage 2 reopens the retained bytes instead of downloading again.
+    const fileReads = readCalls.filter(([kind]) => kind === 'file');
+    assert.equal(fileReads.length, codes.length);
+    for (const code of codes) {
+        assert.equal(fileReads.filter(([, readCode]) => readCode === code).length, 1, `${code} is downloaded once`);
+    }
+    // The single-pass entry point reaches the same result for the same documents.
+    assert.deepEqual(await runApplicationPreReview(input), result);
+});
+
+test('off-screen batch completions update the status text in place and do not re-render the queue table', async (context) => {
+    const { document, root } = createStaffDom();
+    installDocument(context, document);
+    // The applications carry no documents, so the rules give each one a clean level without reading any PDF.
+    document.defaultView.pdfjsLib = createPdfJsMock({});
+    const baseApplication = {
+        passport_number: 'P123456', first_name: 'Ayşe', last_name: 'Yılmaz',
+        application_type: 'renewal', status: 'under_review', submitted_at: '2026-09-29T10:00:00.000Z',
+        updated_at: '2026-09-30T10:00:00.000Z'
+    };
+    // The visible page is fully scanned; the two unscanned applications are only reachable through the continuous scan.
+    const visibleItems = [
+        { ...baseApplication, id: 'app-001', student_number: 'STU-001', pre_review_level: 'clean', pre_review_summary: { by_code: {}, ocr_pages_used: 0 } },
+        { ...baseApplication, id: 'app-002', student_number: 'STU-002', pre_review_level: 'warning', pre_review_summary: { by_code: {}, ocr_pages_used: 0 } }
+    ];
+    const offScreenIds = ['app-010', 'app-011'];
+    const levels = new Map(offScreenIds.map((id) => [id, null]));
+    const releases = new Map();
+    const saved = [];
+    const progressNow = () => ({ scanned: 10 + offScreenIds.filter((id) => levels.get(id)).length, total: 12 });
+    const readStatus = () => root.querySelector('.staff-batch-pre-review-status')?.textContent ?? null;
+    const api = {
+        async queryApplications(query) {
+            if (query.pre_review === 'unscanned') {
+                const unscanned = offScreenIds.filter((id) => !levels.get(id));
+                return {
+                    ...createQueuePayload(unscanned.map((id) => ({ ...baseApplication, id, student_number: `STU-${id}`, pre_review_level: null }))),
+                    pre_review_progress: progressNow()
+                };
+            }
+            return { ...createQueuePayload(visibleItems.map((item) => ({ ...item }))), pre_review_progress: progressNow() };
+        },
+        async getApplication(applicationId) {
+            return { application: { ...baseApplication, id: applicationId, pre_review_level: null, pre_review_summary: null }, documents: [] };
+        },
+        async createArchiveManifest() { return { files: [] }; },
+        async readArchiveFile() { return new Response(new Uint8Array(0)); },
+        savePreReview(applicationId, payload) {
+            saved.push([applicationId, payload.overall_level]);
+            levels.set(applicationId, payload.overall_level);
+            // Each save waits until the test releases it, so the live run can be inspected between completions.
+            return new Promise((resolve) => releases.set(applicationId, () => { releases.delete(applicationId); resolve({}); }));
+        }
+    };
+    initWorkspaceNavigation();
+    initializeStaffApplicationsManager(root, api, { batchPreReviewItemDelayMs: 0 });
+    document.querySelector('.home-actions [data-workspace-view="applications"]').click();
+
+    // Once an off-screen application waits at its save, the live run has rendered its bar (Durdur included).
+    // The two applications are shuffled into a round, so the test takes whichever one is waiting rather than a fixed id.
+    await waitUntil(() => releases.size === 1, 'one off-screen application waits at its save');
+    assert.equal(readStatus(), 'Ön kontrol: 10 / 12');
+    assert.ok(root.querySelector('[data-action="stop-batch-pre-review"]'), 'the live run shows Durdur');
+    const panel = root.querySelector('.staff-applications-queue');
+    const statusNode = root.querySelector('.staff-batch-pre-review-status');
+
+    const [firstId] = releases.keys();
+    releases.get(firstId)();
+    await waitUntil(() => readStatus() === 'Ön kontrol: 11 / 12 · Temiz: 1 · Uyarı: 0 · Riskli: 0',
+        'the off-screen completion moves the counter in the status line');
+    assert.equal(root.querySelector('.staff-batch-pre-review-status'), statusNode, 'the status element is updated in place');
+    assert.equal(root.querySelector('.staff-applications-queue'), panel, 'the queue table is not rebuilt for an off-screen completion');
+    assert.ok(root.querySelector('tr[data-application-id="app-001"] .pre-review-badge-clean'), 'the visible rows keep their badges');
+
+    await waitUntil(() => releases.size === 1, 'the other off-screen application waits at its save');
+    const [secondId] = releases.keys();
+    releases.get(secondId)();
+    await waitUntil(() => readStatus() === 'Ön kontrol: 12 / 12 · Temiz: 2 · Uyarı: 0 · Riskli: 0'
+        && root.querySelector('[data-action="stop-batch-pre-review"]') === null,
+    'the run finishes and the bar drops its Durdur button');
+    assert.deepEqual(saved.map(([applicationId]) => applicationId).sort(), ['app-010', 'app-011']);
+    assert.ok(saved.every(([, level]) => level === 'clean'));
+    assert.equal(root.querySelector('.staff-batch-pre-review button'), null);
+});
+
+test('a second tab does not start a duplicate batch run while another tab holds the pre-review Web Lock', async (context) => {
+    const { document, root } = createStaffDom();
+    installDocument(context, document);
+    document.defaultView.pdfjsLib = createPdfJsMock({});
+    // Another tab of this browser already holds the batch lock: a non-blocking request is answered with null.
+    const lockRequests = [];
+    Object.defineProperty(document.defaultView.navigator, 'locks', {
+        configurable: true,
+        value: {
+            request(name, options, callback) {
+                lockRequests.push([name, options]);
+                return Promise.resolve(callback(null));
+            }
+        }
+    });
+    const baseApplication = {
+        passport_number: 'P123456', first_name: 'Ayşe', last_name: 'Yılmaz',
+        application_type: 'renewal', status: 'under_review', submitted_at: '2026-09-29T10:00:00.000Z',
+        updated_at: '2026-09-30T10:00:00.000Z'
+    };
+    const queueItems = [
+        { ...baseApplication, id: 'app-001', student_number: 'STU-001' },
+        { ...baseApplication, id: 'app-002', student_number: 'STU-002' }
+    ];
+    const fetchedIds = [];
+    const saved = [];
+    const api = {
+        async queryApplications() { return createQueuePayload(queueItems.map((item) => ({ ...item }))); },
+        async getApplication(applicationId) {
+            fetchedIds.push(applicationId);
+            return { application: { ...baseApplication, id: applicationId }, documents: [] };
+        },
+        async createArchiveManifest() { return { files: [] }; },
+        async readArchiveFile() { return new Response(new Uint8Array(0)); },
+        async savePreReview(applicationId, payload) { saved.push([applicationId, payload]); return {}; }
+    };
+    initWorkspaceNavigation();
+    initializeStaffApplicationsManager(root, api, { batchPreReviewItemDelayMs: 0 });
+    document.querySelector('.home-actions [data-workspace-view="applications"]').click();
+
+    await waitUntil(() => lockRequests.length === 1, 'the queue asks for the batch lock once it loads');
+    // Give a would-be run time to start; it must not fetch, save or draw a bar.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(lockRequests, [['itu-staff-pre-review-batch', { ifAvailable: true }]]);
+    assert.deepEqual(fetchedIds, []);
+    assert.deepEqual(saved, []);
+    assert.equal(root.querySelector('.staff-batch-pre-review'), null);
+});
+
+test('a tab that is granted the pre-review Web Lock runs the batch and holds the lock until the run ends', async (context) => {
+    const { document, root } = createStaffDom();
+    installDocument(context, document);
+    document.defaultView.pdfjsLib = createPdfJsMock({});
+    const lockRequests = [];
+    let holding = false;
+    Object.defineProperty(document.defaultView.navigator, 'locks', {
+        configurable: true,
+        value: {
+            request(name, options, callback) {
+                lockRequests.push([name, options]);
+                holding = true;
+                return Promise.resolve(callback({ name })).finally(() => { holding = false; });
+            }
+        }
+    });
+    const baseApplication = {
+        passport_number: 'P123456', first_name: 'Ayşe', last_name: 'Yılmaz',
+        application_type: 'renewal', status: 'under_review', submitted_at: '2026-09-29T10:00:00.000Z',
+        updated_at: '2026-09-30T10:00:00.000Z'
+    };
+    const queueItems = [{ ...baseApplication, id: 'app-001', student_number: 'STU-001' }];
+    const saved = [];
+    let heldDuringRun = null;
+    const api = {
+        async queryApplications() { return createQueuePayload(queueItems.map((item) => ({ ...item }))); },
+        async getApplication(applicationId) {
+            heldDuringRun = holding;
+            return { application: { ...baseApplication, id: applicationId }, documents: [] };
+        },
+        async createArchiveManifest() { return { files: [] }; },
+        async readArchiveFile() { return new Response(new Uint8Array(0)); },
+        async savePreReview(applicationId, payload) { saved.push([applicationId, payload.overall_level]); return {}; }
+    };
+    initWorkspaceNavigation();
+    initializeStaffApplicationsManager(root, api, { batchPreReviewItemDelayMs: 0 });
+    document.querySelector('.home-actions [data-workspace-view="applications"]').click();
+
+    await waitUntil(() => root.querySelector('.staff-batch-pre-review-status')?.textContent.startsWith('Toplu ön kontrol tamamlandı'),
+        'the granted tab finishes its run');
+    assert.deepEqual(lockRequests, [['itu-staff-pre-review-batch', { ifAvailable: true }]]);
+    assert.equal(heldDuringRun, true, 'the lock is held while the run reads applications');
+    assert.deepEqual(saved, [['app-001', 'clean']]);
 });

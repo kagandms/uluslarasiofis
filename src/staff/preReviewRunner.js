@@ -30,6 +30,14 @@ function fileLabel(file) {
     return file.entry_name || file.code;
 }
 
+/**
+ * Gives the browser's UI thread a turn between pages and documents, so a long multi-page PDF run cannot freeze the tab.
+ * @returns {Promise<void>}
+ */
+function yieldToMainThread() {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 async function sha256Hex(bytes) {
     const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
     return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
@@ -157,10 +165,11 @@ function ocrRenderLimits(code) {
 }
 
 /**
- * Reads one PDF: page count, metadata, text layer of up to MAX_TEXT_PAGES pages, blank-page count,
- * and at most one bounded OCR call for page 1 of a scanned priority document (none when maxOcrPages is 0).
+ * Reads one PDF once: page count, metadata, text layer of up to MAX_TEXT_PAGES pages and blank-page count.
+ * It never calls OCR; the caller decides from the probe whether page 1 is an OCR candidate.
+ * @returns {Promise<{ docInput: object, textLength: number, firstPageBlank: boolean }>}
  */
-async function inspectPdf({ doc, bytes, sha256, pdfjsLib, ocrFetch, createCanvas, budget, maxOcrPages }) {
+async function inspectPdf({ doc, bytes, sha256, pdfjsLib, createCanvas }) {
     let pdf = null;
     try {
         pdf = await pdfjsLib.getDocument(buildPdfJsDocumentOptions({ data: bytes.slice() })).promise;
@@ -189,39 +198,16 @@ async function inspectPdf({ doc, bytes, sha256, pdfjsLib, ocrFetch, createCanvas
                 releaseCanvas(canvas);
                 page.cleanup?.();
             }
+            await yieldToMainThread();
         }
 
-        let ocrText = '';
-        const needsOcr = shouldRunOcr({
-            code: doc.code,
-            textLength: text.trim().length,
-            pageCount,
-            firstPageBlank,
-            budgetUsed: budget.used,
-            maxOcrPages
-        });
-        if (needsOcr) {
-            const page = await pdf.getPage(1);
-            let canvas = null;
-            try {
-                const base = page.getViewport({ scale: 1 });
-                const limits = ocrRenderLimits(doc.code);
-                const scale = Math.min(limits.maxScale, limits.longEdgePx / Math.max(base.width, base.height));
-                canvas = await renderPageToCanvas(page, scale, createCanvas);
-                const jpeg = await canvasToJpeg(canvas);
-                budget.used += 1;
-                ocrText = await ocrFetch(jpeg);
-            } finally {
-                releaseCanvas(canvas);
-                page.cleanup?.();
-            }
-        }
-
-        let extractedText;
-        if (typeof ocrText === 'string' && ocrText.trim()) extractedText = ocrText;
-        else if (text.trim().length >= MIN_TEXT_LENGTH) extractedText = text;
-
-        return { code: doc.code, sha256, pageCount, blankPageCount, metadataText, extractedText };
+        const textLength = text.trim().length;
+        const extractedText = textLength >= MIN_TEXT_LENGTH ? text : undefined;
+        return {
+            docInput: { code: doc.code, sha256, pageCount, blankPageCount, metadataText, extractedText },
+            textLength,
+            firstPageBlank
+        };
     } finally {
         try {
             await pdf.destroy?.();
@@ -229,6 +215,125 @@ async function inspectPdf({ doc, bytes, sha256, pdfjsLib, ocrFetch, createCanvas
             // Releasing the worker is best effort after the result has been collected.
         }
     }
+}
+
+/** Shared argument checks for both entry points; they run before any file is read. */
+function assertPreReviewInput({ application, documents, maxOcrPages }) {
+    if (!application?.id) throw new TypeError('application.id is required.');
+    if (!Array.isArray(documents)) throw new TypeError('documents must be an array.');
+    if (!Number.isInteger(maxOcrPages) || maxOcrPages < 0) throw new TypeError('maxOcrPages must be a non-negative integer.');
+}
+
+/**
+ * Stage 1 of every run: reads each current document exactly once (download, sha256, one PDF.js open, text layer,
+ * blank-page check). A PDF that qualifies for OCR is kept together with its bytes, at most maxOcrPages of them, so the
+ * OCR pass can reopen just those files without downloading or inspecting anything again.
+ *
+ * @returns {Promise<{ docInputs: object[], ocrCandidates: Array<{ doc: object, bytes: Uint8Array, docInput: object, index: number }>, total: number }>}
+ */
+async function collectApplicationDocuments({ application, documents, api, pdfjsLib, onProgress, createCanvas, maxOcrPages }) {
+    const currentDocuments = documents.filter(hasCurrentRevision);
+    const blocked = currentDocuments.find((doc) => BLOCKED_SCAN_STATUSES.includes(doc.scan_status));
+    if (blocked) {
+        throw preReviewError(`DOCUMENT_SCAN_${blocked.scan_status.toUpperCase()}`, 'Ön kontrol için tüm güncel belgelerin güvenlik taraması tamamlanmalı.');
+    }
+
+    const files = await readManifestFiles(api, application.id, currentDocuments);
+    const fileByCode = new Map(files.map((file) => [file.code, file]));
+    const docInputs = [];
+    const ocrCandidates = [];
+    const total = currentDocuments.length;
+
+    for (const [offset, doc] of currentDocuments.entries()) {
+        const file = fileByCode.get(doc.code);
+        if (!file) continue;
+        onProgress({ stage: 'document', code: doc.code, index: offset + 1, total });
+        const bytes = await readFileBytes(api, application.id, file);
+        const sha256 = await sha256Hex(bytes);
+        if (file.media_type === 'application/pdf') {
+            const inspected = await inspectPdf({ doc, bytes, sha256, pdfjsLib, createCanvas });
+            docInputs.push(inspected.docInput);
+            const isCandidate = shouldRunOcr({
+                code: doc.code,
+                textLength: inspected.textLength,
+                pageCount: inspected.docInput.pageCount,
+                firstPageBlank: inspected.firstPageBlank,
+                budgetUsed: ocrCandidates.length,
+                maxOcrPages
+            });
+            if (isCandidate) ocrCandidates.push({ doc, bytes, docInput: inspected.docInput, index: offset + 1 });
+        } else {
+            // Images are single pages without a text layer; the rules treat them as unreadable, not as risky.
+            docInputs.push({ code: doc.code, sha256, pageCount: 1 });
+        }
+        await yieldToMainThread();
+    }
+    return { docInputs, ocrCandidates, total };
+}
+
+/**
+ * Reopens one retained OCR candidate from its bytes, renders only page 1 at the OCR scale, and returns the OCR text.
+ * Every PDF.js object is released here, whether or not OCR succeeds.
+ */
+async function ocrFirstPage({ candidate, pdfjsLib, ocrFetch, createCanvas }) {
+    let pdf = null;
+    try {
+        pdf = await pdfjsLib.getDocument(buildPdfJsDocumentOptions({ data: candidate.bytes.slice() })).promise;
+    } catch {
+        throw preReviewError('PRE_REVIEW_PDF_UNREADABLE', `“${candidate.doc.code}” belgesi okunamadı; ön kontrol durduruldu.`);
+    }
+    try {
+        const page = await pdf.getPage(1);
+        let canvas = null;
+        try {
+            const base = page.getViewport({ scale: 1 });
+            const limits = ocrRenderLimits(candidate.doc.code);
+            const scale = Math.min(limits.maxScale, limits.longEdgePx / Math.max(base.width, base.height));
+            canvas = await renderPageToCanvas(page, scale, createCanvas);
+            const jpeg = await canvasToJpeg(canvas);
+            return await ocrFetch(jpeg);
+        } finally {
+            releaseCanvas(canvas);
+            page.cleanup?.();
+        }
+    } finally {
+        try {
+            await pdf.destroy?.();
+        } catch {
+            // Releasing the worker is best effort after the OCR text has been collected.
+        }
+    }
+}
+
+/**
+ * OCR pass over the retained candidates, in document order. Each candidate's recognized text replaces its
+ * extractedText on the docInput Stage 1 already collected. Returns the number of OCR calls made.
+ */
+async function runOcrPass({ candidates, total, pdfjsLib, ocrFetch, onProgress, createCanvas }) {
+    let used = 0;
+    for (const candidate of candidates) {
+        onProgress({ stage: 'ocr', code: candidate.doc.code, index: candidate.index, total });
+        const ocrText = await ocrFirstPage({ candidate, pdfjsLib, ocrFetch, createCanvas });
+        used += 1;
+        if (typeof ocrText === 'string' && ocrText.trim()) candidate.docInput.extractedText = ocrText;
+        await yieldToMainThread();
+    }
+    return used;
+}
+
+function evaluateCollected(application, docInputs, ocrPagesUsed) {
+    const fullName = [application.first_name, application.last_name].filter(Boolean).join(' ').trim();
+    const result = evaluateApplicationPreReview(docInputs, {
+        fullName: fullName || undefined,
+        passportNumber: application.passport_number || undefined,
+        applicationType: application.application_type || undefined,
+        hostIsMarried: application.host_is_married || undefined
+    });
+    return {
+        overall_level: result.overallLevel,
+        by_code: result.byCode,
+        ocr_pages_used: ocrPagesUsed
+    };
 }
 
 /**
@@ -256,65 +361,18 @@ export async function runApplicationPreReview({
     createCanvas = createDocumentCanvas,
     maxOcrPages = MAX_OCR_PAGES_PER_RUN
 } = {}) {
-    if (!application?.id) throw new TypeError('application.id is required.');
-    if (!Array.isArray(documents)) throw new TypeError('documents must be an array.');
-    if (!Number.isInteger(maxOcrPages) || maxOcrPages < 0) throw new TypeError('maxOcrPages must be a non-negative integer.');
-    const currentDocuments = documents.filter(hasCurrentRevision);
-    const blocked = currentDocuments.find((doc) => BLOCKED_SCAN_STATUSES.includes(doc.scan_status));
-    if (blocked) {
-        throw preReviewError(`DOCUMENT_SCAN_${blocked.scan_status.toUpperCase()}`, 'Ön kontrol için tüm güncel belgelerin güvenlik taraması tamamlanmalı.');
-    }
-
-    const files = await readManifestFiles(api, application.id, currentDocuments);
-    const fileByCode = new Map(files.map((file) => [file.code, file]));
-    const budget = { used: 0 };
-    const docInputs = [];
-    const total = currentDocuments.length;
-
-    for (const [offset, doc] of currentDocuments.entries()) {
-        const file = fileByCode.get(doc.code);
-        if (!file) continue;
-        onProgress({ stage: 'document', code: doc.code, index: offset + 1, total });
-        const bytes = await readFileBytes(api, application.id, file);
-        const sha256 = await sha256Hex(bytes);
-        if (file.media_type === 'application/pdf') {
-            docInputs.push(await inspectPdf({
-                doc,
-                bytes,
-                sha256,
-                pdfjsLib,
-                ocrFetch: async (jpeg) => {
-                    onProgress({ stage: 'ocr', code: doc.code, index: offset + 1, total });
-                    return ocrFetch(jpeg);
-                },
-                createCanvas,
-                budget,
-                maxOcrPages
-            }));
-        } else {
-            // Images are single pages without a text layer; the rules treat them as unreadable, not as risky.
-            docInputs.push({ code: doc.code, sha256, pageCount: 1 });
-        }
-    }
-
-    const fullName = [application.first_name, application.last_name].filter(Boolean).join(' ').trim();
-    const result = evaluateApplicationPreReview(docInputs, {
-        fullName: fullName || undefined,
-        passportNumber: application.passport_number || undefined,
-        applicationType: application.application_type || undefined,
-        hostIsMarried: application.host_is_married || undefined
+    assertPreReviewInput({ application, documents, maxOcrPages });
+    const { docInputs, ocrCandidates, total } = await collectApplicationDocuments({
+        application, documents, api, pdfjsLib, onProgress, createCanvas, maxOcrPages
     });
-
-    return {
-        overall_level: result.overallLevel,
-        by_code: result.byCode,
-        ocr_pages_used: budget.used
-    };
+    const ocrPagesUsed = await runOcrPass({ candidates: ocrCandidates, total, pdfjsLib, ocrFetch, onProgress, createCanvas });
+    return evaluateCollected(application, docInputs, ocrPagesUsed);
 }
 
 /**
- * Two-stage Ön Kontrol. Stage 1 runs the rules on browser-side text only (0 OCR calls). Stage 2 (Azure OCR) runs
- * only when Stage 1 is warning or high_risk and the OCR budget is non-zero; a transient Stage 2 failure keeps Stage 1.
+ * Two-stage Ön Kontrol. Every document is read once: Stage 1 runs the rules on browser-side text only (0 OCR calls).
+ * Stage 2 (Azure OCR) runs only when Stage 1 is warning or high_risk and the OCR budget is non-zero; it reopens just the
+ * retained OCR candidates from their bytes, without downloading anything again. A transient Stage 2 failure keeps Stage 1.
  * The returned result is the final one: Stage 2 when it ran and succeeded, otherwise Stage 1.
  *
  * @param {object} input Same inputs as runApplicationPreReview; maxOcrPages defaults to MAX_OCR_PAGES_PER_RUN.
@@ -330,15 +388,15 @@ export async function runTwoStageApplicationPreReview({
     createCanvas = createDocumentCanvas,
     maxOcrPages = MAX_OCR_PAGES_PER_RUN
 } = {}) {
-    if (!Number.isInteger(maxOcrPages) || maxOcrPages < 0) throw new TypeError('maxOcrPages must be a non-negative integer.');
-    const stage1 = await runApplicationPreReview({
-        application, documents, api, pdfjsLib, ocrFetch, onProgress, createCanvas, maxOcrPages: 0
+    assertPreReviewInput({ application, documents, maxOcrPages });
+    const { docInputs, ocrCandidates, total } = await collectApplicationDocuments({
+        application, documents, api, pdfjsLib, onProgress, createCanvas, maxOcrPages
     });
-    if (stage1.overall_level === 'clean' || maxOcrPages === 0) return stage1;
+    const stage1 = evaluateCollected(application, docInputs, 0);
+    if (stage1.overall_level === 'clean' || maxOcrPages === 0 || ocrCandidates.length === 0) return stage1;
     try {
-        return await runApplicationPreReview({
-            application, documents, api, pdfjsLib, ocrFetch, onProgress, createCanvas, maxOcrPages
-        });
+        const ocrPagesUsed = await runOcrPass({ candidates: ocrCandidates, total, pdfjsLib, ocrFetch, onProgress, createCanvas });
+        return evaluateCollected(application, docInputs, ocrPagesUsed);
     } catch {
         // Graceful fallback: a transient OCR error must not discard the browser-side Stage 1 result.
         return stage1;

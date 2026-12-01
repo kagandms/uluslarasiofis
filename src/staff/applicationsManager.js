@@ -24,8 +24,15 @@ import {
     isApplicationFieldEditingAllowed
 } from './application-field-edit.js';
 
-/** Applications reviewed at the same time per PC. Azure OCR calls are serialized per tab in preReviewRunner. */
-const BATCH_PRE_REVIEW_CONCURRENCY = 3;
+/**
+ * Applications reviewed at the same time per tab. One at a time: a two-stage run already reads each PDF once, and a
+ * single worker keeps peak PDF memory and main-thread work low enough that browsers do not OOM or freeze.
+ */
+const BATCH_PRE_REVIEW_CONCURRENCY = 1;
+/** Pause between two applications of a batch run, so the staff tab keeps responding (services.batchPreReviewItemDelayMs). */
+const BATCH_PRE_REVIEW_ITEM_DELAY_MS = 300;
+/** Web Lock that lets only one tab of a browser run the background Ön Kontrol batch at a time. */
+const PRE_REVIEW_BATCH_LOCK_NAME = 'itu-staff-pre-review-batch';
 /** Unscanned applications fetched per continuous-scan round. */
 const BATCH_PRE_REVIEW_PAGE_SIZE = 25;
 /** Upper bound for the random page used to spread several PCs across the unscanned backlog. */
@@ -1540,6 +1547,9 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
     const canRunPreReview = typeof api?.createArchiveManifest === 'function' && typeof api?.readArchiveFile === 'function'
         && typeof api?.savePreReview === 'function';
     const canRunBatchPreReview = typeof api?.getApplication === 'function' && canRunPreReview;
+    const batchItemDelayMs = Number.isFinite(services?.batchPreReviewItemDelayMs)
+        ? services.batchPreReviewItemDelayMs
+        : BATCH_PRE_REVIEW_ITEM_DELAY_MS;
     // Set when the user stops a batch run; blocks automatic restarts until the user clicks the batch button again.
     let autoBatchStopped = false;
     const runBatchPreReviewManually = () => {
@@ -2407,9 +2417,19 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
         commitPreReviewProgress(mergePreReviewProgress(state.backgroundProgress, serverProgress));
     }
 
-    /** Batch progress is drawn only on the queue with its list loaded; a background run elsewhere must not touch the DOM. */
-    function renderBatchProgress() {
-        if (state.view === 'queue' && state.result) render();
+    /**
+     * Batch progress is drawn only on the queue with its list loaded; a background run elsewhere must not touch the DOM.
+     * While a run is live, a counter-only change (no visible row changed) rewrites just the status line in place, so the
+     * queue table is not rebuilt for every finished application. Start, stop, finish and row changes do a full render.
+     */
+    function renderBatchProgress({ rowUpdated = false, full = false } = {}) {
+        if (state.view !== 'queue' || !state.result) return;
+        const status = root.querySelector('.staff-batch-pre-review-status');
+        if (!full && !rowUpdated && state.batchPreReview.running && status) {
+            status.textContent = formatBatchPreReviewStatus(state);
+            return;
+        }
+        render();
     }
 
     /** Remaining system-wide unscanned applications, from the system-wide pre_review_progress (0 when unknown). */
@@ -2425,12 +2445,25 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
     }
 
     /**
+     * Single-tab coordination: the batch runs only in the tab that holds the Web Lock for this browser. A second tab gets
+     * `null` straight away (ifAvailable) and returns silently, so two tabs never scan the same backlog twice.
+     * Without the Web Locks API the batch runs as before.
+     */
+    function runBatchPreReview() {
+        const locks = document.defaultView?.navigator?.locks;
+        if (typeof locks?.request !== 'function') return runBatchPreReviewExclusive();
+        return locks.request(PRE_REVIEW_BATCH_LOCK_NAME, { ifAvailable: true }, (lock) => (
+            lock === null ? undefined : runBatchPreReviewExclusive()
+        ));
+    }
+
+    /**
      * Two-stage Ön Kontrol (browser text first, Azure OCR only for warning/high_risk) run by this PC:
      * round 1 takes the unscanned rows on the visible page, then continuous rounds take unscanned applications from the
-     * whole online queue until the system-wide counter reports none left. Up to BATCH_PRE_REVIEW_CONCURRENCY applications
-     * run at once. Each application is attempted at most once per run; failures are counted as skipped.
+     * whole online queue until the system-wide counter reports none left. Applications run one at a time with a short
+     * pause between them. Each application is attempted at most once per run; failures are counted as skipped.
      */
-    async function runBatchPreReview() {
+    async function runBatchPreReviewExclusive() {
         const batch = state.batchPreReview;
         if (batch.running || !canRunBatchPreReview || !hasBatchPreReviewWork()) return;
         if (state.loading || state.actionPending || state.bulkExportController || state.archiveController || state.combinedPdfController) return;
@@ -2447,7 +2480,8 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             renderBatchProgress();
             return;
         }
-        renderBatchProgress();
+        // Full render on start: the Durdur button must appear, which an in-place status update cannot do.
+        renderBatchProgress({ full: true });
 
         const attemptedIds = new Set();
         const isFresh = (item) => !attemptedIds.has(item.id) && !item.pre_review_level;
@@ -2456,6 +2490,8 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
         const processItem = async (item) => {
             if (batch.stopRequested) return;
             attemptedIds.add(item.id);
+            // Only a visible row whose badge changed needs the queue table redrawn; off-screen rows only move the counter.
+            let rowUpdated = false;
             try {
                 const detail = await api.getApplication(item.id);
                 const serverLevel = detail?.application?.pre_review_level;
@@ -2465,6 +2501,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
                     if (row) {
                         row.pre_review_level = serverLevel;
                         row.pre_review_summary = detail.application.pre_review_summary ?? null;
+                        rowUpdated = true;
                     }
                     return;
                 }
@@ -2482,6 +2519,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
                 if (row) {
                     row.pre_review_level = result.overall_level;
                     row.pre_review_summary = summary;
+                    rowUpdated = true;
                 }
                 batch[counterKey] += 1;
                 // The server had no level a moment ago, so this save is a first-time review: scanned and its level count move together.
@@ -2491,11 +2529,12 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
                 batch.skipped += 1;
             } finally {
                 batch.done += 1;
-                renderBatchProgress();
+                renderBatchProgress({ rowUpdated });
             }
         };
 
         // Worker pool: up to `concurrency` items in flight; no new item starts once a stop is requested.
+        // A short pause follows each application that is not the last one, so the staff tab stays responsive.
         const runPool = async (targets, concurrency, worker) => {
             let cursor = 0;
             const lane = async () => {
@@ -2503,6 +2542,9 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
                     const target = targets[cursor];
                     cursor += 1;
                     await worker(target);
+                    if (batchItemDelayMs > 0 && cursor < targets.length && !batch.stopRequested) {
+                        await new Promise((resolve) => setTimeout(resolve, batchItemDelayMs));
+                    }
                 }
             };
             await Promise.all(Array.from({ length: Math.min(concurrency, targets.length) }, lane));
@@ -2548,7 +2590,8 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             batch.stopRequested = false;
             batch.stopped = stopped;
             batch.message = `${stopped ? 'Toplu ön kontrol durduruldu:' : 'Toplu ön kontrol tamamlandı:'} ${formatBatchCounts(batch)}`;
-            renderBatchProgress();
+            // Full render on finish: the Durdur button goes away and Devam et / the result message take its place.
+            renderBatchProgress({ full: true });
         }
     }
 
