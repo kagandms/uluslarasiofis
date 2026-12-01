@@ -492,6 +492,32 @@ body.dark-mode #home-screen .home-action:focus-visible {
 .work-hours-reminder p { margin: 0; font-size: 0.72rem; line-height: 1.25; font-weight: 700; }
 .work-hours-reminder .btn { min-height: 34px; padding: 0.3rem 0.6rem; font-size: 0.7rem; }
 
+/* Kuyruk üstü toplu Ön Kontrol çubuğu: düğme, Durdur ve canlı sayaç tek satırda, dar ekranda sarılır */
+.staff-batch-pre-review {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    margin: 0.75rem 0;
+    min-width: 0;
+}
+.staff-batch-pre-review-button,
+.staff-batch-pre-review .btn-secondary {
+    min-height: 36px;
+    padding: 0.4rem 0.8rem;
+    font-size: 0.85rem;
+    white-space: normal;
+}
+.staff-batch-pre-review-status {
+    flex: 1 1 16rem;
+    min-width: 0;
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: 0.85rem;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+
 /* Başvuru kuyruğu tablosu yatay kaydırma kapsayıcısı ve sıkı 2 sütunlu işlem ızgarası */
 .staff-applications-table-wrap {
     width: 100%;

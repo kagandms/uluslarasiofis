@@ -111,10 +111,21 @@ async function readFileBytes(api, applicationId, file) {
 }
 
 /**
- * Reads one PDF: page count, metadata, text layer of up to MAX_TEXT_PAGES pages, blank-page count,
- * and a single bounded OCR call for page 1 of a scanned priority document.
+ * Decides whether page 1 of a PDF gets one OCR call. Zero OCR calls are allowed by passing maxOcrPages = 0.
  */
-async function inspectPdf({ doc, bytes, sha256, pdfjsLib, ocrFetch, createCanvas, budget }) {
+function shouldRunOcr({ code, textLength, pageCount, firstPageBlank, budgetUsed, maxOcrPages }) {
+    return textLength < MIN_TEXT_LENGTH
+        && OCR_PRIORITY_CODES.includes(code)
+        && budgetUsed < maxOcrPages
+        && pageCount >= 1
+        && !firstPageBlank;
+}
+
+/**
+ * Reads one PDF: page count, metadata, text layer of up to MAX_TEXT_PAGES pages, blank-page count,
+ * and at most one bounded OCR call for page 1 of a scanned priority document (none when maxOcrPages is 0).
+ */
+async function inspectPdf({ doc, bytes, sha256, pdfjsLib, ocrFetch, createCanvas, budget, maxOcrPages }) {
     let pdf = null;
     try {
         pdf = await pdfjsLib.getDocument(buildPdfJsDocumentOptions({ data: bytes.slice() })).promise;
@@ -146,11 +157,14 @@ async function inspectPdf({ doc, bytes, sha256, pdfjsLib, ocrFetch, createCanvas
         }
 
         let ocrText = '';
-        const needsOcr = text.trim().length < MIN_TEXT_LENGTH
-            && OCR_PRIORITY_CODES.includes(doc.code)
-            && budget.used < MAX_OCR_PAGES_PER_RUN
-            && pageCount >= 1
-            && !firstPageBlank;
+        const needsOcr = shouldRunOcr({
+            code: doc.code,
+            textLength: text.trim().length,
+            pageCount,
+            firstPageBlank,
+            budgetUsed: budget.used,
+            maxOcrPages
+        });
         if (needsOcr) {
             const page = await pdf.getPage(1);
             let canvas = null;
@@ -193,6 +207,7 @@ async function inspectPdf({ doc, bytes, sha256, pdfjsLib, ocrFetch, createCanvas
  * @param {(blob: Blob) => Promise<string>} [input.ocrFetch] Returns OCR text for one JPEG page. Defaults to POST /api/ocr.
  * @param {(progress: { stage: string, code?: string, index?: number, total?: number }) => void} [input.onProgress]
  * @param {(width: number, height: number) => HTMLCanvasElement} [input.createCanvas] Canvas factory (tests inject fakes).
+ * @param {number} [input.maxOcrPages] OCR page budget for this run. 0 makes no OCR calls at all (batch mode).
  * @returns {Promise<{ overall_level: string, by_code: object, ocr_pages_used: number }>}
  */
 export async function runApplicationPreReview({
@@ -202,10 +217,12 @@ export async function runApplicationPreReview({
     pdfjsLib,
     ocrFetch = recognizePageText,
     onProgress = () => {},
-    createCanvas = createDocumentCanvas
+    createCanvas = createDocumentCanvas,
+    maxOcrPages = MAX_OCR_PAGES_PER_RUN
 } = {}) {
     if (!application?.id) throw new TypeError('application.id is required.');
     if (!Array.isArray(documents)) throw new TypeError('documents must be an array.');
+    if (!Number.isInteger(maxOcrPages) || maxOcrPages < 0) throw new TypeError('maxOcrPages must be a non-negative integer.');
     const currentDocuments = documents.filter(hasCurrentRevision);
     const blocked = currentDocuments.find((doc) => BLOCKED_SCAN_STATUSES.includes(doc.scan_status));
     if (blocked) {
@@ -235,7 +252,8 @@ export async function runApplicationPreReview({
                     return ocrFetch(jpeg);
                 },
                 createCanvas,
-                budget
+                budget,
+                maxOcrPages
             }));
         } else {
             // Images are single pages without a text layer; the rules treat them as unreadable, not as risky.

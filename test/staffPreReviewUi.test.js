@@ -413,3 +413,143 @@ test('detail view runs Ön Kontrol, saves the result and shows flags and badges 
     assert.deepEqual(flagItems.map((item) => item.textContent), savedFlags.map((flag) => flag.message));
     assert.ok(flagItems.some((item) => item.textContent === RESIDENCE_NUMBER_MISSING));
 });
+
+test('runApplicationPreReview with maxOcrPages: 0 makes no OCR call and no OCR-scale render, even for scanned priority PDFs', async () => {
+    const fixtures = Object.fromEntries(OCR_PRIORITY_CODES.map((code) => [code, { pages: [{ text: '' }] }]));
+    const ocrCalls = [];
+    const progressStages = [];
+    const canvasWidths = [];
+    const { input } = createRunnerInput({
+        codes: OCR_PRIORITY_CODES,
+        fixtures,
+        ocrFetch: async () => { ocrCalls.push(true); return 'unused'; }
+    });
+
+    const result = await runApplicationPreReview({
+        ...input,
+        maxOcrPages: 0,
+        onProgress: (progress) => progressStages.push(progress.stage),
+        createCanvas: (width, height) => { canvasWidths.push(width); return createFakeCanvas(width, height); }
+    });
+
+    assert.equal(ocrCalls.length, 0);
+    assert.equal(result.ocr_pages_used, 0);
+    assert.equal(progressStages.includes('ocr'), false);
+    // Only the 0.5-scale blank check renders each document (612 * 0.5 = 306px wide); an OCR render would be wider.
+    assert.equal(canvasWidths.length, OCR_PRIORITY_CODES.length);
+    assert.ok(canvasWidths.every((width) => width === 306));
+    assert.deepEqual(Object.keys(result.by_code).sort(), [...OCR_PRIORITY_CODES].sort());
+});
+
+test('runApplicationPreReview rejects a negative, fractional or non-numeric maxOcrPages before reading any file', async () => {
+    const calls = [];
+    const api = {
+        async createArchiveManifest() { calls.push('manifest'); return { files: [] }; },
+        async readArchiveFile() { calls.push('file'); return new Response(new Uint8Array(0)); }
+    };
+    for (const maxOcrPages of [-1, 1.5, '3']) {
+        await assert.rejects(
+            runApplicationPreReview({
+                application: { id: 'app-001' },
+                documents: [{ code: 'passport', revision_number: 1, scan_status: 'clean' }],
+                api,
+                pdfjsLib: createPdfJsMock({}),
+                createCanvas: createFakeCanvas,
+                maxOcrPages
+            }),
+            TypeError
+        );
+    }
+    assert.deepEqual(calls, []);
+});
+
+test('queue batch Ön Kontrol runs over unscanned rows with zero OCR calls, saves each result and shows level badges and counts', async (context) => {
+    const { document, root } = createStaffDom();
+    installDocument(context, document);
+    document.defaultView.HTMLCanvasElement.prototype.getContext = () => ({});
+    document.defaultView.pdfjsLib = createPdfJsMock({
+        residence_application_form: { pages: [{ text: '' }] }
+    });
+    // The default OCR transport is fetch('/api/ocr'): record any such call and fail it; everything else passes through.
+    const ocrCalls = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (url, init) => {
+        if (String(url).startsWith('/api/ocr')) {
+            ocrCalls.push(String(url));
+            return Promise.reject(new Error('unexpected OCR call'));
+        }
+        return originalFetch(url, init);
+    };
+    context.after(() => { globalThis.fetch = originalFetch; });
+
+    const baseApplication = {
+        student_number: 'STU-001', passport_number: 'P123456', first_name: 'Ayşe', last_name: 'Yılmaz',
+        application_type: 'renewal', status: 'under_review', submitted_at: '2026-09-29T10:00:00.000Z',
+        updated_at: '2026-09-30T10:00:00.000Z'
+    };
+    const queueItems = [
+        { ...baseApplication, id: 'app-001' },
+        { ...baseApplication, id: 'app-002', student_number: 'STU-002' },
+        { ...baseApplication, id: 'app-003', student_number: 'STU-003', pre_review_level: 'clean', pre_review_summary: { by_code: {}, ocr_pages_used: 0 } }
+    ];
+    const documentItem = {
+        code: 'residence_application_form', label_key: 'documentResidenceApplicationForm', revision_number: 1,
+        revision_status: 'submitted', upload_status: 'finalized', scan_status: 'clean', access_available: false,
+        can_request_resubmission: false
+    };
+    const bytes = encode('FIXTURE:residence_application_form');
+    const fetchedIds = [];
+    const saved = [];
+    const api = {
+        async queryApplications() {
+            return createQueuePayload(queueItems.map((item) => ({ ...item })));
+        },
+        async getApplication(applicationId) {
+            fetchedIds.push(applicationId);
+            return { application: { ...baseApplication, id: applicationId }, documents: [{ ...documentItem }] };
+        },
+        async createArchiveManifest() {
+            return { files: [{
+                code: 'residence_application_form', entry_name: '01-residence_application_form.pdf',
+                media_type: 'application/pdf', byte_size: bytes.byteLength, expected_revision_number: 1,
+                object_identity: 'identity-1'
+            }] };
+        },
+        async readArchiveFile() { return new Response(bytes); },
+        async savePreReview(applicationId, payload) { saved.push([applicationId, payload]); return {}; }
+    };
+    initWorkspaceNavigation();
+    initializeStaffApplicationsManager(root, api);
+    document.querySelector('.home-actions [data-workspace-view="applications"]').click();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    const batchButton = root.querySelector('[data-action="batch-pre-review"]');
+    assert.ok(batchButton, 'queue shows the Toplu Ön Kontrol button');
+    assert.equal(batchButton.textContent, 'Toplu Ön Kontrol (2 taranmamış)');
+    assert.equal(batchButton.disabled, false);
+    assert.equal(root.querySelector('[data-action="stop-batch-pre-review"]'), null);
+
+    batchButton.click();
+    const deadline = Date.now() + 3000;
+    while (!root.querySelector('.staff-batch-pre-review-status')?.textContent.startsWith('Toplu ön kontrol tamamlandı') && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+
+    // Only the two unscanned rows are read; the already-scanned row is left alone.
+    assert.deepEqual(fetchedIds, ['app-001', 'app-002']);
+    assert.deepEqual(ocrCalls, []);
+    assert.deepEqual(saved.map(([applicationId]) => applicationId), ['app-001', 'app-002']);
+    const counts = { clean: 0, warning: 0, high_risk: 0 };
+    for (const [, payload] of saved) {
+        assert.equal(payload.ocr_pages_used, 0);
+        counts[payload.overall_level] += 1;
+    }
+    assert.equal(
+        root.querySelector('.staff-batch-pre-review-status').textContent,
+        `Toplu ön kontrol tamamlandı: 2 / 2 · Temiz: ${counts.clean} · Uyarı: ${counts.warning} · Riskli: ${counts.high_risk}`
+    );
+    for (const [, payload] of saved) {
+        assert.ok(root.querySelector(`.pre-review-badge-${payload.overall_level}`), `badge rendered for ${payload.overall_level}`);
+    }
+    assert.equal(root.querySelector('[data-action="batch-pre-review"]').textContent, 'Toplu Ön Kontrol (Bu sayfayı yenile · 3)');
+});

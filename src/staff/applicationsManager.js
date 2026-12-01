@@ -499,6 +499,54 @@ function createStaffToast(document, message, onDismiss) {
     return overlay;
 }
 
+/** Shared counts line for the batch status: "done / total · Temiz · Uyarı · Riskli [· Atlandı]". */
+function formatBatchCounts(batch) {
+    const parts = [`${batch.done} / ${batch.total}`, `Temiz: ${batch.clean}`, `Uyarı: ${batch.warning}`, `Riskli: ${batch.highRisk}`];
+    if (batch.skipped > 0) parts.push(`Atlandı: ${batch.skipped}`);
+    return parts.join(' · ');
+}
+
+/** Queue bar for the zero-OCR batch Ön Kontrol run over the current page. */
+function createBatchPreReviewBar(document, state, handlers) {
+    const batch = state.batchPreReview;
+    const items = state.result.items;
+    const unscanned = items.filter((item) => !item.pre_review_level);
+    const busy = Boolean(state.loading || state.bulkExportController || state.archiveController
+        || state.combinedPdfController || state.actionPending);
+    const bar = document.createElement('div');
+    bar.className = 'staff-batch-pre-review';
+
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn staff-batch-pre-review-button';
+    button.dataset.action = 'batch-pre-review';
+    if (batch.running) button.textContent = 'Toplu ön kontrol sürüyor…';
+    else if (unscanned.length > 0) button.textContent = `Toplu Ön Kontrol (${unscanned.length} taranmamış)`;
+    else button.textContent = `Toplu Ön Kontrol (Bu sayfayı yenile · ${items.length})`;
+    button.disabled = batch.running || busy;
+    button.addEventListener('click', () => handlers.onRunBatchPreReview());
+    bar.append(button);
+
+    if (batch.running) {
+        const stop = document.createElement('button');
+        stop.type = 'button';
+        stop.className = 'btn btn-secondary';
+        stop.dataset.action = 'stop-batch-pre-review';
+        stop.textContent = 'Durdur';
+        stop.disabled = batch.stopRequested;
+        stop.addEventListener('click', () => handlers.onStopBatchPreReview());
+        bar.append(stop);
+    }
+
+    if (batch.running || batch.message) {
+        const status = createText(document, 'p', 'staff-batch-pre-review-status',
+            batch.running ? `Toplu ön kontrol: ${formatBatchCounts(batch)}` : batch.message);
+        status.setAttribute('role', 'status');
+        bar.append(status);
+    }
+    return bar;
+}
+
 function renderQueue(root, state, handlers) {
     const document = root.ownerDocument;
     const scrollY = document.defaultView.scrollY;
@@ -510,6 +558,9 @@ function renderQueue(root, state, handlers) {
     panel.className = 'staff-applications-queue';
     panel.setAttribute('aria-busy', state.loading ? 'true' : 'false');
     panel.append(createSearchForm(document, state, handlers.onSearch, handlers.onQueryChange));
+    if (handlers.canRunBatchPreReview && state.result?.items?.length > 0) {
+        panel.append(createBatchPreReviewBar(document, state, handlers));
+    }
     if (state.query.status === 'migration' && handlers.onBulkMigrationExport) {
         panel.append(createMigrationBulkExportAction(document, state, handlers.onBulkMigrationExport));
         if (state.bulkExportReport) panel.append(createMigrationBulkExportReport(document, state.bulkExportReport));
@@ -1246,6 +1297,10 @@ function createStaffApplicationsApi() {
         readApplicationDetail(applicationId, signal) {
             return request(`/api/staff/applications/${encodeURIComponent(applicationId)}`, { signal });
         },
+        // Same detail request as readApplicationDetail; the batch pre-review gate checks for this name.
+        getApplication(applicationId, signal) {
+            return request(`/api/staff/applications/${encodeURIComponent(applicationId)}`, { signal });
+        },
         updateApplicationFields(applicationId, lockVersion, fields) {
             return request(`/api/staff/applications/${encodeURIComponent(applicationId)}`, {
                 method: 'PATCH',
@@ -1361,6 +1416,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
         gocnetPending: new Set(), gocnetResults: {},
         recordNotes: new Map(), recordNotesResult: null,
         preReview: { running: false, progress: null, message: null, error: null },
+        batchPreReview: { running: false, stopRequested: false, done: 0, total: 0, clean: 0, warning: 0, highRisk: 0, skipped: 0, message: null },
         query: { q: '', status: 'all', from_date: '', to_date: '', pre_review: 'all', page: 1, page_size: 25 }
     };
     let queueRequestId = 0;
@@ -1373,6 +1429,8 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
     let previewRequestId = 0;
     let previewTriggerCode = null;
     let previewRenderTask = null;
+    const canRunBatchPreReview = typeof api?.getApplication === 'function' && typeof api?.createArchiveManifest === 'function'
+        && typeof api?.readArchiveFile === 'function' && typeof api?.savePreReview === 'function';
     const clearPreviewTimer = () => {
         if (previewTimer !== null) document.defaultView.clearTimeout(previewTimer);
         previewTimer = null;
@@ -1428,7 +1486,9 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             onResetDraftAccess: resetDraftAccess,
             onSendToMigration: sendToMigration, onRevertFromMigration: revertFromMigration, onDismissToast: dismissToast,
             onSpreadsheetTransfer: transferApplicationToSpreadsheet, onGocnetTransfer: checkGocnetTransfer,
-            onBulkMigrationExport: exportMigrationApplications
+            onBulkMigrationExport: exportMigrationApplications,
+            canRunBatchPreReview,
+            onRunBatchPreReview: runBatchPreReview, onStopBatchPreReview: stopBatchPreReview
         });
         root.dataset.staffView = state.view;
         try {
@@ -2155,6 +2215,68 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             state.preReview.progress = null;
             render();
         }
+    }
+
+    /**
+     * Runs Ön Kontrol with zero OCR calls over the current queue page. Targets are the unscanned rows, or every row
+     * when all of them already have a level. Each result is saved and mirrored into its queue row; failures are skipped.
+     */
+    async function runBatchPreReview() {
+        const batch = state.batchPreReview;
+        if (batch.running || !canRunBatchPreReview || !state.result?.items?.length) return;
+        if (state.loading || state.actionPending || state.bulkExportController || state.archiveController || state.combinedPdfController) return;
+        const items = state.result.items;
+        const unscanned = items.filter((item) => !item.pre_review_level);
+        const targets = unscanned.length > 0 ? unscanned : [...items];
+        Object.assign(batch, {
+            running: true, stopRequested: false, done: 0, total: targets.length,
+            clean: 0, warning: 0, highRisk: 0, skipped: 0, message: null
+        });
+        render();
+        try {
+            if (!document.defaultView.pdfjsLib?.getDocument) await import('./pdfjs-bootstrap.js');
+        } catch {
+            Object.assign(batch, { running: false, stopRequested: false, message: 'Toplu ön kontrol başlatılamadı: PDF okuyucu yüklenemedi.' });
+            render();
+            return;
+        }
+        try {
+            for (const item of targets) {
+                if (batch.stopRequested) break;
+                try {
+                    const detail = await api.getApplication(item.id);
+                    const result = await runApplicationPreReview({
+                        application: detail.application,
+                        documents: detail.documents,
+                        api,
+                        pdfjsLib: document.defaultView.pdfjsLib,
+                        maxOcrPages: 0
+                    });
+                    const counterKey = { clean: 'clean', warning: 'warning', high_risk: 'highRisk' }[result.overall_level];
+                    if (!counterKey) throw new Error('Unknown pre-review level.');
+                    await api.savePreReview(item.id, result);
+                    item.pre_review_level = result.overall_level;
+                    item.pre_review_summary = { by_code: result.by_code, ocr_pages_used: result.ocr_pages_used };
+                    batch[counterKey] += 1;
+                } catch {
+                    batch.skipped += 1;
+                } finally {
+                    batch.done += 1;
+                    render();
+                }
+            }
+        } finally {
+            const stopped = batch.stopRequested && batch.done < batch.total;
+            batch.running = false;
+            batch.stopRequested = false;
+            batch.message = `${stopped ? 'Toplu ön kontrol durduruldu:' : 'Toplu ön kontrol tamamlandı:'} ${formatBatchCounts(batch)}`;
+            render();
+        }
+    }
+    function stopBatchPreReview() {
+        if (!state.batchPreReview.running) return;
+        state.batchPreReview.stopRequested = true;
+        render();
     }
 
     function readActionError(error) {
