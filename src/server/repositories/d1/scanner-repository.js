@@ -185,17 +185,26 @@ async function recordHeartbeat(database, input) {
 }
 
 const ACCEPTED_MEDIA_TYPES = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
-const FAILED_JOBS_FROM = `
+// CROSS JOIN locks the SQLite join order so the outer loop uses idx_revision_files_scan_pending on files, not a scan of completed upload_intents.
+export const FAILED_JOBS_FROM = `
     FROM document_revision_files AS files
-    JOIN document_revisions AS revisions ON revisions.id = files.revision_id
-    JOIN document_records AS records ON records.id = revisions.document_record_id
-    JOIN document_requirements AS requirements ON requirements.id = records.requirement_id
-    JOIN applications ON applications.id = records.application_id
-    JOIN students ON students.id = applications.student_id
-    JOIN upload_intents AS intents ON intents.revision_file_id = files.id AND intents.status = 'completed'
+    CROSS JOIN document_revisions AS revisions
+    CROSS JOIN document_records AS records
+    CROSS JOIN document_requirements AS requirements
+    CROSS JOIN applications
+    CROSS JOIN students
+    CROSS JOIN upload_intents AS intents
 `;
-const FAILED_JOBS_WHERE = `
-    WHERE revisions.is_current = 1
+// Join conditions moved here from the former JOIN ... ON clauses (CROSS JOIN cannot take ON); semantics are unchanged.
+export const FAILED_JOBS_WHERE = `
+    WHERE revisions.id = files.revision_id
+      AND records.id = revisions.document_record_id
+      AND requirements.id = records.requirement_id
+      AND applications.id = records.application_id
+      AND students.id = applications.student_id
+      AND intents.revision_file_id = files.id
+      AND intents.status = 'completed'
+      AND revisions.is_current = 1
       AND files.upload_status = 'finalized'
       AND files.cleanup_status = 'none'
       AND files.scan_status IN ('failed', 'unsafe')

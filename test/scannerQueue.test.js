@@ -1,4 +1,5 @@
 import { createScanJobStatement } from '../src/server/repositories/d1/scanner-job-statement.js';
+import { FAILED_JOBS_FROM, FAILED_JOBS_WHERE } from '../src/server/repositories/d1/scanner-repository.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { TestD1Database } from './helpers/d1-test-binding.js';
@@ -120,4 +121,13 @@ test('scanner migration preserves finalize row-count guards by avoiding metadata
     const triggers = database.prepare("SELECT count(*) AS count FROM sqlite_master WHERE type='trigger' AND name='enqueue_finalized_document_scan'").first();
 
     assert.equal(triggers.count, 0);
+});
+
+test('unverified-files count drives its outer loop from files via idx_revision_files_scan_pending, never upload_intents expiry index', async () => {
+    const database = await fixture();
+
+    const plan = database.prepare(`EXPLAIN QUERY PLAN SELECT COUNT(*) AS total ${FAILED_JOBS_FROM} ${FAILED_JOBS_WHERE}`).all().results.map((row) => row.detail);
+
+    assert.match(plan[0], /^SEARCH \S+ USING (COVERING )?INDEX idx_revision_files_scan_pending\b/);
+    assert.doesNotMatch(plan.join('\n'), /idx_upload_intents_expiry_status/);
 });
