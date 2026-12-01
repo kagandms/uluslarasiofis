@@ -529,13 +529,16 @@ function formatBatchPreReviewStatus(state) {
 }
 
 /**
- * Queue bar for the batch Ön Kontrol run over the current page. It is button-free while idle: it renders only
- * while a run is live (status + Durdur), after a run's result message, or after the user stopped a run (Devam et).
+ * Queue bar for the batch Ön Kontrol run over the current page. It is button-free while idle: it renders while a
+ * run is live (status + Durdur), after a run's result message, after the user stopped a run (Devam et), or while idle
+ * with the system-wide pre_review_progress counter, so "Ön kontrol: scanned / total" stays visible even when every
+ * row on the page is already scanned.
  * @returns {HTMLDivElement|null} Bar, or null when there is nothing to show.
  */
 function createBatchPreReviewBar(document, state, handlers) {
     const batch = state.batchPreReview;
-    if (!batch.running && !batch.message && !batch.stopped) return null;
+    const hasGlobalProgress = typeof state.result?.pre_review_progress?.total === 'number' && state.result.pre_review_progress.total > 0;
+    if (!batch.running && !batch.message && !batch.stopped && !hasGlobalProgress) return null;
     const bar = document.createElement('div');
     bar.className = 'staff-batch-pre-review';
 

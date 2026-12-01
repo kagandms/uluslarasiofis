@@ -866,3 +866,43 @@ test('batch Ön Kontrol bar shows the system-wide pre_review_progress and advanc
         globalThis.fetch = originalFetch;
     }
 });
+
+test('batch Ön Kontrol bar stays visible when every row on the page is already scanned, showing the global counter with no buttons', async (context) => {
+    const { document, root } = createStaffDom();
+    installDocument(context, document);
+    const baseApplication = {
+        passport_number: 'P123456', first_name: 'Ayşe', last_name: 'Yılmaz',
+        application_type: 'renewal', status: 'under_review', submitted_at: '2026-09-29T10:00:00.000Z',
+        updated_at: '2026-09-30T10:00:00.000Z'
+    };
+    const queueItems = [
+        { ...baseApplication, id: 'app-001', student_number: 'STU-001', pre_review_level: 'clean', pre_review_summary: { by_code: {}, ocr_pages_used: 0 } },
+        { ...baseApplication, id: 'app-002', student_number: 'STU-002', pre_review_level: 'warning', pre_review_summary: { by_code: {}, ocr_pages_used: 0 } }
+    ];
+    const detailRequests = [];
+    const api = {
+        async queryApplications() {
+            return { ...createQueuePayload(queueItems.map((item) => ({ ...item }))), pre_review_progress: { scanned: 12, total: 50 } };
+        },
+        async getApplication(applicationId) {
+            detailRequests.push(applicationId);
+            return { application: { ...baseApplication, id: applicationId }, documents: [] };
+        },
+        async createArchiveManifest() { return { files: [] }; },
+        async readArchiveFile() { return new Response(new Uint8Array(0)); },
+        async savePreReview() { return {}; }
+    };
+    initWorkspaceNavigation();
+    initializeStaffApplicationsManager(root, api);
+    document.querySelector('.home-actions [data-workspace-view="applications"]').click();
+
+    await waitUntil(() => root.querySelector('.staff-batch-pre-review-status')?.textContent === 'Ön kontrol: 12 / 50',
+        'the idle bar shows the global counter when every page row is already scanned');
+    const status = root.querySelector('.staff-batch-pre-review-status');
+    assert.equal(status.getAttribute('role'), 'status');
+    assert.equal(root.querySelector('.staff-batch-pre-review').querySelectorAll('button').length, 0);
+    // Nothing is unscanned, so no batch run starts and no application detail is fetched.
+    assert.deepEqual(detailRequests, []);
+    assert.equal(root.querySelector('[data-action="stop-batch-pre-review"]'), null);
+    assert.equal(root.querySelector('[data-action="resume-batch-pre-review"]'), null);
+});
