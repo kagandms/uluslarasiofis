@@ -38,7 +38,7 @@ const MESSAGES = Object.freeze({
     registrationMissing: 'e-İkamet başvuru numarası okunamadı.',
     formDeadlineExceeded: 'e-İkamet başvurusunun üzerinden 30 günden fazla geçmiş.',
     formDeadlineNear: '30 günlük Göç İdaresi gönderim süresinin bitimine az kaldı.',
-    formPageCountIncomplete: 'İkamet izni başvuru formunun 4 sayfasının tamamı yüklenmelidir.',
+    formPageCountIncomplete: 'İkamet izni başvuru formunun en az ilk 2 sayfası yüklenmelidir.',
     applicationTypeMismatch: 'Başvuru formundaki başvuru türü seçilen başvuru türüyle uyuşmuyor.',
     passportIdentityMissing: 'Pasaport kimlik/fotoğraflı sayfası bulunamadı.',
     passportExpired: 'Pasaport geçerlilik süresi dolmuş.',
@@ -46,7 +46,7 @@ const MESSAGES = Object.freeze({
     studentUniversityMissing: 'Belgede İstanbul Topkapı Üniversitesi bilgisi bulunamadı.',
     studentInactive: 'Öğrenci durumu aktif görünmüyor.',
     studentWrongTerm: (year) => `Öğrenci belgesi mevcut eğitim dönemine (${year}) ait değil.`,
-    insurancePagesShort: 'Sağlık sigortası poliçesinin ilk 5 sayfası eksiksiz yüklenmelidir.',
+    insurancePagesShort: 'Sağlık sigortası poliçesinin ilk 4 sayfası eksiksiz yüklenmelidir.',
     insuranceWordingMissing: 'Poliçede ikamet izni genelge ibaresi doğrulanamadı.',
     insuranceExpired: 'Sağlık sigortası süresi dolmuş.',
     photoFaceNotDetected: 'Fotoğrafta yüz net algılanamadı; gözle kontrol edin.',
@@ -249,7 +249,7 @@ function checkResidenceApplicationForm(doc, env, flags) {
         }
     }
 
-    if (typeof doc.pageCount === 'number' && doc.pageCount < 4) {
+    if (typeof doc.pageCount === 'number' && doc.pageCount < 2) {
         flags.push(makeFlag('form_page_count', RISK_LEVELS.HIGH_RISK, MESSAGES.formPageCountIncomplete));
     }
 
@@ -313,7 +313,7 @@ function checkStudentCertificate(doc, env, flags) {
 }
 
 function checkHealthInsurance(doc, env, flags) {
-    if (typeof doc.pageCount === 'number' && doc.pageCount < 5) {
+    if (typeof doc.pageCount === 'number' && doc.pageCount < 4) {
         flags.push(makeFlag('health_insurance_pages', RISK_LEVELS.HIGH_RISK, MESSAGES.insurancePagesShort));
     }
     if (typeof doc.extractedText === 'string') {
