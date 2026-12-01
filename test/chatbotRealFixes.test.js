@@ -173,16 +173,28 @@ test('processing_time knowledge entry is registered in topics/tools/prompt and m
     assert.match(prompt, /processing_time/);
     assert.match(prompt, /Never estimate or promise processing or decision times/i);
 
+    // Office-approved policy: the only numeric duration allowed is the estimated 1-2 month decision window.
+    const APPROVED_DECISION_WINDOW = Object.freeze({
+        tr: '1 ila 2 ay arasında',
+        en: '1 to 2 months',
+        ru: 'от 1 до 2 месяцев',
+        tk: '1 bilen 2 aý arasynda',
+        ar: 'من شهر إلى شهرين'
+    });
     const forbiddenDurationPattern = /\b\d+\s*(?:days?|weeks?|months?|hours?|gün|hafta|ay|saat|дн|недел|месяц|gün|hepde|aý|أيام|أسابيع|أشهر)/i;
     for (const language of CHATBOT_LANGUAGES) {
         const entry = readKnowledge('processing_time', language);
         assert.ok(entry.text.length > 50 && [...entry.text].length <= 700);
         assert.ok(!entry.text.includes('/basvuru'), `${language} processing_time must not expose raw internal paths`);
         assert.ok(entry.text.includes(KNOWLEDGE_TRACKING_PAGE_NAMES[language]), `${language} processing_time must name the tracking page`);
+        assert.ok(
+            entry.text.includes(APPROVED_DECISION_WINDOW[language]),
+            `${language} processing_time must state the approved 1-2 month decision estimate`
+        );
         assert.equal(
-            forbiddenDurationPattern.test(entry.text),
+            forbiddenDurationPattern.test(entry.text.replace(APPROVED_DECISION_WINDOW[language], ' ')),
             false,
-            `${language} processing_time must never state numeric durations`
+            `${language} processing_time must not state any numeric duration other than the approved 1-2 month estimate`
         );
     }
 });

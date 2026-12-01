@@ -9,7 +9,10 @@ import {
     getChatbotFixedText
 } from '../src/server/domain/chatbotPrompt.js';
 import {
+    isDocumentChangeOrEditQuestion,
     isInvalidReferenceOrStudentNumberAttempt,
+    isMissingDocumentNoticeQuestion,
+    isPhysicalTrackingCodeAttempt,
     isStatusQuestionWithoutReference
 } from '../src/server/routes/chatbotRoutes.js';
 import worker from '../src/server/worker.js';
@@ -258,4 +261,174 @@ test('bare transfer offer from model without handoff_to_office is converted to h
 
     const prompt = buildChatbotSystemPrompt('en');
     assert.match(prompt, /Never end with a bare question/i);
+});
+
+async function postTopiChat(language, content, address, aiScript) {
+    const { fakeAi, environment } = createEnvironment(aiScript);
+    const response = await worker.fetch(
+        createChatRequest({ language, messages: [{ role: 'user', content }] }, address),
+        environment,
+        {}
+    );
+    const payload = await response.json();
+    return { response, payload, fakeAi };
+}
+
+test('Topi item 1: decision-time questions get the processing_time knowledge with zero model calls', async () => {
+    const cases = [
+        ['tr', 'göç idaresine gönderildikten sonra kaç hafta sonra sonuçlanır'],
+        ['tr', 'ne zaman kimlik çıkacak'],
+        ['tr', '3 hafta önce gönderilmiş ne zaman gelir'],
+        ['ar', 'ما اقصر مدة انتظار عند إدارة الهجرة؟'],
+        ['ar', 'متى اعرف انه تمت الموافقة على طلبي؟'],
+        ['en', 'How long does a residence permit decision take?']
+    ];
+    for (const [index, [language, content]] of cases.entries()) {
+        const { fakeAi, payload, response } = await postTopiChat(language, content, `198.51.150.${10 + index}`);
+        assert.equal(response.status, 200, content);
+        assert.equal(fakeAi.callCount, 0, `${content} must not reach the model`);
+        assert.equal(payload.reply, readKnowledge('processing_time', language).text, content);
+    }
+});
+
+test('Topi item 1: processing_time states the 1-2 month estimate, the SMS notice, and the tracking note in all five languages', () => {
+    const requiredMarkers = {
+        tr: ['1 ila 2 ay arasında', 'SMS', 'Göç İdaresi', 'ITU', 'Başvurumu Takip Et'],
+        en: ['within an estimated 1 to 2 months', 'SMS', 'Migration Authority', 'ITU', 'Track my application'],
+        ru: ['от 1 до 2 месяцев', 'SMS', 'ITU', 'Проверить статус заявки'],
+        tk: ['1 bilen 2 aý arasynda', 'SMS', 'ITU', 'Arzamyň ýagdaýyny barla'],
+        ar: ['من شهر إلى شهرين', 'SMS', 'ITU', 'تتبّع طلبي']
+    };
+    for (const language of CHATBOT_LANGUAGES) {
+        const text = readKnowledge('processing_time', language).text;
+        for (const marker of requiredMarkers[language]) {
+            assert.ok(text.includes(marker), `${language} processing_time must include "${marker}"`);
+        }
+    }
+});
+
+test('Topi item 2: dotted İTU and dotless ıtu references are normalized and reach the same status lookup as ITU-', async () => {
+    const replies = [];
+    const variants = ['ITU-A6ZG-HNVJ', 'İTU-A6ZG-HNVJ', 'ıtu-a6zg-hnvj'];
+    for (const [index, content] of variants.entries()) {
+        const { fakeAi, payload, response } = await postTopiChat('tr', content, `198.51.151.${10 + index}`);
+        assert.equal(response.status, 200, content);
+        assert.equal(fakeAi.callCount, 0, `${content} must be answered by the status lookup`);
+        assert.notEqual(payload.reply, getChatbotFixedText('statusNeedsReference', 'tr'), content);
+        replies.push(payload.reply);
+    }
+    assert.equal(replies[1], replies[0]);
+    assert.equal(replies[2], replies[0]);
+});
+
+test('Topi item 3: physical ITU-YY tracking codes get an instant explanation in every language, with no model call', async () => {
+    assert.equal(isPhysicalTrackingCodeAttempt('ITU-26-ACTV8D8'), true);
+    assert.equal(isPhysicalTrackingCodeAttempt('İTU-26-ACTV8D8'), true);
+    assert.equal(isPhysicalTrackingCodeAttempt('ITU-A6ZG-HNVJ'), false);
+    assert.equal(isPhysicalTrackingCodeAttempt('Başvurum ne durumda?'), false);
+
+    for (const [index, language] of CHATBOT_LANGUAGES.entries()) {
+        const { fakeAi, payload, response } = await postTopiChat(language, 'ITU-26-ACTV8D8', `198.51.152.${10 + index}`);
+        assert.equal(response.status, 200, language);
+        assert.equal(fakeAi.callCount, 0, language);
+        assert.equal(payload.reply, getChatbotFixedText('physicalTrackingCode', language), language);
+        assert.deepEqual(payload.actions, [{ type: 'link', href: '/basvurum/', label_key: 'chatbotOpenTracking' }], language);
+    }
+});
+
+test('Topi item 4: replacing a document or editing a submitted field never enters the document wizard', async () => {
+    const cases = [
+        ['ru', 'Как поменять документ'],
+        ['ru', 'можно ли поменять неправильный документ'],
+        ['tr', 'belge değiştir'],
+        ['tr', 'yanlış belge yükledim'],
+        ['en', 'I want edit my passport number'],
+        ['tr', 'pasaport numaramı düzeltmek istiyorum']
+    ];
+    for (const [index, [language, content]] of cases.entries()) {
+        const { fakeAi, payload, response } = await postTopiChat(language, content, `198.51.153.${10 + index}`);
+        assert.equal(response.status, 200, content);
+        assert.equal(fakeAi.callCount, 0, content);
+        assert.equal(payload.reply.startsWith(getChatbotFixedText('documentChangeGuidance', language)), true, content);
+        assert.equal(payload.reply.includes(readKnowledge('document_resubmission', language).text), true, content);
+        assert.equal(payload.reply.includes(getChatbotFixedText('documentListIntro', language)), false, content);
+        assert.deepEqual(payload.actions, [{ type: 'inquiry' }], content);
+    }
+
+    assert.equal(isDocumentChangeOrEditQuestion('Pasaport numaramı yanlış girdim, ne yapabilirim?'), false);
+    assert.equal(isDocumentChangeOrEditQuestion('hangi belgeler gerekli?'), false);
+});
+
+test('Topi item 4b: an English portal label leaking into a non-English model reply is replaced with the localized fallback', async () => {
+    const { payload, response } = await postTopiChat(
+        'ru',
+        'Как отправить заявку?',
+        '198.51.155.10',
+        { response: 'Для этого используйте (Home Page Question Form) на сайте.' }
+    );
+    assert.equal(response.status, 200);
+    assert.equal(payload.reply.includes('Question Form'), false);
+    assert.equal(payload.reply, getChatbotFixedText('fallback', 'ru'));
+    assert.deepEqual(payload.actions, [{ type: 'inquiry' }]);
+});
+
+test('Topi item 5: missing-document SMS and e-İkamet messages get the deterministic two-case answer in all five languages', async () => {
+    const cases = [
+        ['tr', 'eksik evrak var mesajı geldi nasıl yüklenir'],
+        ['ru', 'В портале пишут, что не хватает документов'],
+        ['tk', 'Portalda ýetmeýän resminama bar'],
+        ['en', 'e-ikamet portal says I have missing documents'],
+        ['ar', 'ارسلت رسالة عشان عندي أوراق ناقصه']
+    ];
+    for (const [index, [language, content]] of cases.entries()) {
+        const { fakeAi, payload, response } = await postTopiChat(language, content, `198.51.156.${10 + index}`);
+        assert.equal(response.status, 200, content);
+        assert.equal(fakeAi.callCount, 0, content);
+        assert.equal(payload.reply, getChatbotFixedText('missingDocumentsNotice', language), content);
+        assert.deepEqual(payload.actions, [{ type: 'inquiry' }], content);
+    }
+    assert.equal(isMissingDocumentNoticeQuestion('ITU-A6ZG-HNVJ eksik evrak var'), false);
+});
+
+test('Topi item 6a: forgot ITU number plus wrong e-mail routes to forgot_reference with office handoff, and every language names the question form', async () => {
+    const cases = [
+        ['tr', 'ITU numaramı hatırlamıyorum, e-postam da yanlış'],
+        ['en', 'I forgot my ITU number and my e-mail is wrong']
+    ];
+    for (const [index, [language, content]] of cases.entries()) {
+        const { fakeAi, payload, response } = await postTopiChat(language, content, `198.51.157.${10 + index}`);
+        assert.equal(response.status, 200, content);
+        assert.equal(fakeAi.callCount, 0, content);
+        assert.equal(payload.reply, readKnowledge('forgot_reference', language).text, content);
+        assert.deepEqual(payload.actions, [{ type: 'inquiry' }], content);
+    }
+
+    const questionFormMarkers = {
+        tr: 'soru formu',
+        en: 'question form',
+        ru: 'форму вопросов',
+        tk: 'sorag formasy',
+        ar: 'نموذج الأسئلة'
+    };
+    for (const language of CHATBOT_LANGUAGES) {
+        const text = readKnowledge('forgot_reference', language).text;
+        assert.ok(text.includes(questionFormMarkers[language]), `${language} forgot_reference must point to the question form`);
+        assert.ok([...text].length <= 700, `${language} forgot_reference must stay within 700 chars`);
+    }
+    assert.ok(readKnowledge('forgot_reference', 'tr').text.includes('ad soyadınızı ve öğrenci numaranızı'));
+    assert.ok(readKnowledge('forgot_reference', 'en').text.includes('full name and student number'));
+});
+
+test('Topi item 6b: a received residence permit card is routed to Student Affairs in all five languages and never mentions YKN', async () => {
+    for (const [index, content] of ['kimlik aldım', 'yeni kimliğim geldi', 'gelen kimliği sisteme yükleme'].entries()) {
+        const { fakeAi, payload } = await postTopiChat('tr', content, `198.51.158.${10 + index}`);
+        assert.equal(fakeAi.callCount, 0, content);
+        assert.equal(payload.reply, getChatbotFixedText('receivedCardUpdate', 'tr'), content);
+        assert.deepEqual(payload.actions, [], content);
+    }
+    for (const language of CHATBOT_LANGUAGES) {
+        const text = getChatbotFixedText('receivedCardUpdate', language);
+        assert.equal(/ykn/i.test(text), false, `${language} card reply must not mention YKN`);
+        assert.ok(text.includes('Öğrenci İşleri'), `${language} card reply must send the student to Student Affairs`);
+    }
 });

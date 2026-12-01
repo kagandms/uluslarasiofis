@@ -441,7 +441,7 @@ const PROCESSING_TIME_PATTERNS = Object.freeze([
     // tk
     /(?:^|[^\p{L}])(?:na[c]?h?e\s+(?:wagt(?:da)?|gun(?:de|e)?|hepde(?:de)?|ay(?:da)?)(?:\s+[\p{L}\p{N}-]+){0,5}\s+(?:garas[\p{L}\p{N}]*|cekyar|ceker|alyar|alar|geler|c[h]?ykar|tassyk[\p{L}\p{N}]*|barla[\p{L}\p{N}]*|jogap|tayy?(?:ar|n)|berler|gow(?:us|sur)[\p{L}\p{N}]*|bolar)|ha[c]?h?an(?:\s+[\p{L}\p{N}-]+){0,4}\s+(?:geler|c[h]?ykar|jogap\s+ber[\p{L}\p{N}]*|tassyk[\p{L}\p{N}]*|tayy?(?:ar|n)\s+bol[\p{L}\p{N}]*|berler|gow(?:us|sur)[\p{L}\p{N}]*)|c[h]?altla(?:s|n)dyr[\p{L}\p{N}]*|tizrak\s+(?:c[h]?yk[\p{L}\p{N}]*|gel[\p{L}\p{N}]*|tassyk[\p{L}\p{N}]*)|(?:islenis|barlag|karar)\s+mohlet[\p{L}\p{N}]*|(?:bir\s+(?:ay|hepde)\s+boldy\s+garasyan|(?:hepdelap|aylap)\s+garasyan))(?:[^\p{L}]|$)/u,
     // ar
-    /(?:^|[^\p{L}])(?:(?:كم|بكم)\s+(?:يستغرق|تستغرق|ياخذ|تاخذ|انتظر|ننتظر|(?:ال)?مده|(?:ال)?وقت|(?:يوم[\p{L}\p{N}]*|اسبوع[\p{L}\p{N}]*|شهر[\p{L}\p{N}]*)(?:\s+[\p{L}\p{N}-]+){0,5}\s+(?:تستغرق|يستغرق|ياخذ|تاخذ|تصل|يصل|توصل|يوصل|تطلع|يطلع|تجهز|يجهز|انتظر|ننتظر|للموافقه|للمراجعه|للاصدار|للتسليم))|متي(?:\s+[\p{L}\p{N}-]+){0,4}\s+(?:تصل|يصل|توصل|يوصل|استلم|تجهز|يجهز|تطلع|يطلع|تصدر|يصدر|ترد|يرد|توافق|يوافق|الرد|الموافقه|البطاقه)|تسريع|استعجال|(?:مده|فتره)\s+(?:المراجعه|المعالجه|الموافقه|الانتظار|التسليم)|انتظر\s+منذ\s+(?:اسابيع|اشهر|ايام|مده))(?:[^\p{L}]|$)/u
+    /(?:^|[^\p{L}])(?:(?:كم|بكم)\s+(?:يستغرق|تستغرق|ياخذ|تاخذ|انتظر|ننتظر|(?:ال)?مده|(?:ال)?وقت|(?:يوم[\p{L}\p{N}]*|اسبوع[\p{L}\p{N}]*|شهر[\p{L}\p{N}]*)(?:\s+[\p{L}\p{N}-]+){0,5}\s+(?:تستغرق|يستغرق|ياخذ|تاخذ|تصل|يصل|توصل|يوصل|تطلع|يطلع|تجهز|يجهز|انتظر|ننتظر|للموافقه|للمراجعه|للاصدار|للتسليم))|متي(?:\s+[\p{L}\p{N}-]+){0,4}\s+(?:تصل|يصل|توصل|يوصل|استلم|تجهز|يجهز|تطلع|يطلع|تصدر|يصدر|ترد|يرد|توافق|يوافق|الرد|الموافقه|البطاقه)|تسريع|استعجال|(?:اقصر|اقل|اسرع|اطول)\s+(?:مده|فتره|وقت)|(?:مده|فتره|وقت)\s+(?:ال)?(?:انتظار|معالجه|مراجعه|موافقه|اصدار)|(?:مده|فتره)\s+(?:المراجعه|المعالجه|الموافقه|الانتظار|التسليم)|انتظر\s+منذ\s+(?:اسابيع|اشهر|ايام|مده))(?:[^\p{L}]|$)/u
 ]);
 
 const STATUS_NEXT_STEP_PATTERNS = Object.freeze([
@@ -640,6 +640,33 @@ function buildDocumentReply(labels, language, facts = null) {
         : `${intro}\n\n${renderedList}\n\n${closing}`;
 }
 
+/**
+ * Normalizes a typed reference token. JavaScript upper-cases the Turkish dotless `ı` to `I`
+ * but leaves the dotted capital `İ` unchanged, so `İTU-…` would never match `ITU-…`.
+ * @param {string} value Raw token (already trimmed of edge separators).
+ * @returns {string} Uppercase ASCII-candidate reference.
+ */
+function normalizeTypedReference(value) {
+    return normalizeApplicationReference(value.replace(/[İı]/gu, 'I'));
+}
+
+/**
+ * Returns true when the message contains a physical (in-person receipt) tracking code `ITU-YY-…`.
+ * These codes are not online `ITU-XXXX-XXXX` numbers, so they are answered deterministically.
+ * @param {string} messageContent Raw user message text.
+ * @returns {boolean} True when a token matches the physical tracking code shape.
+ */
+export function isPhysicalTrackingCodeAttempt(messageContent) {
+    if (typeof messageContent !== 'string') return false;
+    const tokens = messageContent.match(REFERENCE_CANDIDATE_PATTERN) || [];
+    return tokens.some((token) => {
+        const candidate = normalizeTypedReference(token.replace(/^[_-]+|[_-]+$/g, ''));
+        return PHYSICAL_TRACKING_CODE_PATTERN.test(candidate);
+    });
+}
+
+const PHYSICAL_TRACKING_CODE_PATTERN = /^ITU-\d{2}-[A-Z0-9]+$/;
+
 function extractApplicationReferences(messageContent) {
     if (typeof messageContent !== 'string') return [];
     const matches = messageContent.match(REFERENCE_CANDIDATE_PATTERN);
@@ -649,7 +676,7 @@ function extractApplicationReferences(messageContent) {
     for (const token of matches) {
         const candidate = token.replace(/^[_-]+|[_-]+$/g, '');
         if (!candidate) continue;
-        const normalized = normalizeApplicationReference(candidate);
+        const normalized = normalizeTypedReference(candidate);
         if (!isValidApplicationReference(normalized) || seen.has(normalized)) continue;
         seen.add(normalized);
         validReferences.push(normalized);
@@ -791,6 +818,58 @@ export function sanitizePlainChatReply(text) {
         .replace(/\*{2}([^*\n]+?)\*{2}/g, '$1')
         .replace(/\[([^\]\n]+)\]\([^)\n]*\)/g, '$1')
         .replace(/\*{2,}/g, '');
+}
+
+// Matched against evidence-normalized text (lower-case, Turkish/Arabic/Turkmen diacritics folded).
+const MISSING_DOCUMENT_NOTICE_PATTERNS = Object.freeze([
+    // tr: "eksik evrak var mesajı geldi", "eksik belgem var"
+    /(?:^|[^\p{L}])eksik\s+(?:evrak|belge|dokuman|resminama)\p{L}*/u,
+    /(?:^|[^\p{L}])(?:evrak|belge|dokuman)\p{L}*\s+eksik(?:[^\p{L}]|$)/u,
+    // en
+    /(?:^|[^\p{L}])missing\s+(?:documents?|docs?|paperwork)(?:[^\p{L}]|$)/u,
+    // ru
+    /(?:^|[^\p{L}])не\s+хватает\s+(?:\p{L}+\s+){0,2}(?:документ|бумаг)\p{L}*/u,
+    /(?:^|[^\p{L}])недостающ\p{L}*\s+(?:\p{L}+\s+)?(?:документ|бумаг)\p{L}*/u,
+    // tk
+    /(?:^|[^\p{L}])(?:yetmeyan|yetmeyen|yetmez)\s+(?:resminama|dokument)\p{L}*/u,
+    // ar: "عندي أوراق ناقصه"
+    /(?:^|[^\p{L}])(?:وال|بال|فال|لل|ال|و|ف|ب|ل)?(?:اوراق|مستندات|وثايق|مستند|وثيقه)\s+(?:ال)?ناقص\p{L}*/u,
+    /(?:^|[^\p{L}])(?:نقص|ناقص)\p{L}*\s+(?:في\s+|من\s+)?(?:ال)?(?:اوراق|مستندات|وثايق)/u
+]);
+
+const DOCUMENT_CHANGE_VERB_PATTERN = /(?:^|[^\p{L}])(?:degis\p{L}*|duzelt\p{L}*|change\p{L}*|replace\p{L}*|swap\p{L}*|edit\p{L}*|correct\p{L}*|fix\p{L}*|modify\p{L}*|update\p{L}*|поменя\p{L}*|замен\p{L}*|измен\p{L}*|исправ\p{L}*|редакт\p{L}*|обнов\p{L}*|calsy\p{L}*|uytget\p{L}*|(?:وال|بال|فال|لل|ال|و|ف|ب|ل)?(?:تغيير|تبديل|استبدال|تعديل|تصحيح|اغير|تغير)\p{L}*)/u;
+const DOCUMENT_WRONG_PATTERN = /(?:^|[^\p{L}])(?:yanlis\p{L}*|wrong\p{L}*|incorrect\p{L}*|неправильн\p{L}*|неверн\p{L}*|ошибочн\p{L}*|nadogry\p{L}*|yalnys\p{L}*|(?:وال|بال|فال|لل|ال|و|ف|ب|ل)?(?:خطا|خاطي|غلط)\p{L}*)/u;
+const DOCUMENT_NOUN_PATTERN = /(?:^|[^\p{L}])(?:(?:belge|evrak|dokuman|dosya|resminama|document|docs?|paperwork|dokument|fayl|документ|бумаг|файл)\p{L}*|(?:وال|بال|فال|لل|ال|و|ف|ب|ل)?(?:مستند|وثيق|وثاي|اوراق|ملف)\p{L}*)/u;
+const DOCUMENT_EDITABLE_FIELD_PATTERN = /(?:^|[^\p{L}])(?:pasaport\p{L}*|pasport\p{L}*|passport\p{L}*|паспорт\p{L}*|(?:وال|بال|فال|لل|ال|و|ف|ب|ل)?جواز\p{L}*|isim\p{L}*|soyisim\p{L}*|soyad\p{L}*|dogum\s+tarih\p{L}*|name|surname|date\s+of\s+birth|имя|фамили\p{L}*|дата\s+рожд\p{L}*)(?:[^\p{L}]|$)/u;
+
+/**
+ * Returns true when the student reports a missing-document message (SMS/e-İkamet/portal) and asks what to do.
+ * Routed to a deterministic two-case answer instead of the document wizard.
+ * @param {string} messageContent Raw user message text.
+ * @returns {boolean} True when the deterministic missing-document notice applies.
+ */
+export function isMissingDocumentNoticeQuestion(messageContent) {
+    if (typeof messageContent !== 'string') return false;
+    if (extractApplicationReferences(messageContent).length > 0) return false;
+    const normalized = evidence.normalizeForEvidence(messageContent);
+    return MISSING_DOCUMENT_NOTICE_PATTERNS.some((pattern) => pattern.test(normalized));
+}
+
+/**
+ * Returns true when the student wants to change/replace an uploaded document, or edit a submitted field
+ * (for example passport number). Such messages must never enter the required-documents slot-filling wizard.
+ * @param {string} messageContent Raw user message text.
+ * @returns {boolean} True when the deterministic document-change guidance applies.
+ */
+export function isDocumentChangeOrEditQuestion(messageContent) {
+    if (typeof messageContent !== 'string') return false;
+    if (extractApplicationReferences(messageContent).length > 0) return false;
+    const normalized = evidence.normalizeForEvidence(messageContent);
+    const hasChangeVerb = DOCUMENT_CHANGE_VERB_PATTERN.test(normalized);
+    if (DOCUMENT_NOUN_PATTERN.test(normalized) && (hasChangeVerb || DOCUMENT_WRONG_PATTERN.test(normalized))) {
+        return true;
+    }
+    return hasChangeVerb && DOCUMENT_EDITABLE_FIELD_PATTERN.test(normalized);
 }
 
 function shouldTreatStudentNumberAsInvalidReference(messageContent, previousAssistantMessage, language) {
@@ -1471,6 +1550,18 @@ function isInsufficientOrWrongScriptReply(replyText, language) {
     return !isReplyInExpectedScript(replyText, language);
 }
 
+const NON_ENGLISH_UI_LEAK_PATTERN = /\b(?:question\s+form|home\s+page|track\s+my\s+application|i\s+forgot\s+my\s+application\s+number|start\s+my\s+application|continue\s+my\s+application)\b/i;
+
+/**
+ * Returns true when a non-English reply contains an English portal label (for example "Question Form").
+ * @param {string} text Model reply text.
+ * @param {string} language Reply language (`tr`, `en`, `ru`, `tk`, `ar`).
+ * @returns {boolean} True when the reply must be replaced with the localized fallback.
+ */
+function hasEnglishUiLeak(text, language) {
+    return language !== 'en' && NON_ENGLISH_UI_LEAK_PATTERN.test(text);
+}
+
 function isUnsafeModelReplyText(trimmedText) {
     if (Object.keys(CHATBOT_TOOLS).some((toolName) => trimmedText.includes(toolName))) {
         return true;
@@ -1779,6 +1870,14 @@ export async function handlePublicChat(request, environment, requestId, executio
                 actions: [{ type: 'inquiry' }]
             });
         }
+        if (isPhysicalTrackingCodeAttempt(lastUserMessage)) {
+            // ITU-YY-… codes are physical receipt numbers, not online ITU-XXXX-XXXX references: answer instantly, no model call.
+            outcome = 'knowledge';
+            return routeResult({
+                reply: getChatbotFixedText('physicalTrackingCode', replyLanguage),
+                actions: [{ type: 'link', href: '/basvurum/', label_key: 'chatbotOpenTracking' }]
+            });
+        }
         if (isGreetingOnlyMessage(lastUserMessage)) {
             outcome = 'ok';
             return routeResult({
@@ -1798,6 +1897,21 @@ export async function handlePublicChat(request, environment, requestId, executio
             return routeResult({
                 reply: getChatbotFixedText('receivedCardUpdate', replyLanguage),
                 actions: []
+            });
+        }
+        if (isMissingDocumentNoticeQuestion(lastUserMessage)) {
+            outcome = 'handoff';
+            return routeResult({
+                reply: getChatbotFixedText('missingDocumentsNotice', replyLanguage),
+                actions: [{ type: 'inquiry' }]
+            });
+        }
+        if (isDocumentChangeOrEditQuestion(lastUserMessage)) {
+            // Never enter the required-documents wizard for replace/edit requests.
+            outcome = 'knowledge';
+            return routeResult({
+                reply: `${getChatbotFixedText('documentChangeGuidance', replyLanguage)}\n\n${readKnowledge('document_resubmission', replyLanguage).text}`,
+                actions: [{ type: 'inquiry' }]
             });
         }
         if (isForgotReferenceQuestion(lastUserMessage)) {
@@ -2288,6 +2402,15 @@ export async function handlePublicChat(request, environment, requestId, executio
                         actions: []
                     });
                 }
+                outcome = 'fallback';
+                return routeResult({
+                    reply: getChatbotFixedText('fallback', validated.language),
+                    actions: [{ type: 'inquiry' }]
+                });
+            }
+
+            if (hasEnglishUiLeak(trimmedText, validated.language)) {
+                // Live-chat leak: a Russian reply carried "(Home Page Question Form)" in English. Use the localized fallback.
                 outcome = 'fallback';
                 return routeResult({
                     reply: getChatbotFixedText('fallback', validated.language),
