@@ -303,7 +303,9 @@ export function createApplicationRepository(database) {
             } else if (hasNote === 'no') {
                 conditions.push(`NOT ${noteExistsClause}`);
             }
-            if (preReview !== null && preReview !== undefined && preReview !== 'all') {
+            if (preReview === 'unscanned') {
+                conditions.push('applications.pre_review_level IS NULL');
+            } else if (preReview !== null && preReview !== undefined && preReview !== 'all') {
                 if (!PRE_REVIEW_LEVEL_VALUES.includes(preReview)) throw new TypeError('Unexpected pre-review filter.');
                 conditions.push('applications.pre_review_level = ?');
                 queryValues.push(preReview);

@@ -24,6 +24,21 @@ import {
     isApplicationFieldEditingAllowed
 } from './application-field-edit.js';
 
+/** Applications reviewed at the same time per PC. Azure OCR calls are serialized per tab in preReviewRunner. */
+const BATCH_PRE_REVIEW_CONCURRENCY = 3;
+/** Unscanned applications fetched per continuous-scan round. */
+const BATCH_PRE_REVIEW_PAGE_SIZE = 25;
+/** Upper bound for the random page used to spread several PCs across the unscanned backlog. */
+const BATCH_PRE_REVIEW_MAX_PAGE = 20;
+
+function shuffleInPlace(list) {
+    for (let index = list.length - 1; index > 0; index -= 1) {
+        const swapIndex = Math.floor(Math.random() * (index + 1));
+        [list[index], list[swapIndex]] = [list[swapIndex], list[index]];
+    }
+    return list;
+}
+
 const STATUS_LABELS = Object.freeze({
     draft: 'Taslak',
     submitted: 'Gönderildi', under_review: 'İncelemede', resubmission_required: 'Yeniden yükleme gerekli',
@@ -1966,9 +1981,9 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
         if (requestId === queueRequestId && state.view === 'queue') {
             state.loading = false;
             render();
-            // Automatic two-stage batch Ön Kontrol over unscanned rows of the loaded page.
+            // Automatic two-stage batch Ön Kontrol: unscanned rows on this page, or unscanned applications elsewhere in the queue.
             if (canRunBatchPreReview && !autoBatchStopped && !state.batchPreReview.running && state.view === 'queue'
-                && state.result?.items?.some((item) => !item.pre_review_level) && !state.bulkExportController
+                && hasBatchPreReviewWork() && !state.bulkExportController
                 && !state.archiveController && !state.combinedPdfController && !state.actionPending) {
                 void runBatchPreReview();
             }
@@ -2317,23 +2332,34 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
         }
     }
 
+    /** Remaining system-wide unscanned applications, from the queue's pre_review_progress (0 when unknown). */
+    function remainingUnscanned() {
+        const progress = state.result?.pre_review_progress;
+        return progress ? Math.max(0, progress.total - progress.scanned) : 0;
+    }
+
+    /** True when the visible page has unscanned rows, or the server reports unscanned applications elsewhere. */
+    function hasBatchPreReviewWork() {
+        if (state.result?.items?.some((item) => !item.pre_review_level)) return true;
+        return typeof api.queryApplications === 'function' && remainingUnscanned() > 0;
+    }
+
     /**
-     * Runs two-stage Ön Kontrol (browser text first, Azure OCR only for warning/high_risk) over the current queue page.
-     * Targets are the unscanned rows, or every row when all of them already have a level. Each result is saved and
-     * mirrored into its queue row; failures are skipped.
+     * Two-stage Ön Kontrol (browser text first, Azure OCR only for warning/high_risk) run by this PC:
+     * round 1 takes the unscanned rows on the visible page, then continuous rounds take unscanned applications from the
+     * whole online queue until the system-wide counter reports none left. Up to BATCH_PRE_REVIEW_CONCURRENCY applications
+     * run at once. Each application is attempted at most once per run; failures are counted as skipped.
      */
     async function runBatchPreReview() {
         const batch = state.batchPreReview;
-        if (batch.running || !canRunBatchPreReview || !state.result?.items?.length) return;
+        if (batch.running || !canRunBatchPreReview || !hasBatchPreReviewWork()) return;
         if (state.loading || state.actionPending || state.bulkExportController || state.archiveController || state.combinedPdfController) return;
-        const items = state.result.items;
-        const unscanned = items.filter((item) => !item.pre_review_level);
-        const targets = unscanned.length > 0 ? unscanned : [...items];
+        // `running` is set before the PDF reader loads so a second queue load cannot start a duplicate run.
+        // The bar is rendered only once the run is really starting, so a failed load never flashes a Durdur button.
         Object.assign(batch, {
-            running: true, stopRequested: false, stopped: false, done: 0, total: targets.length,
+            running: true, stopRequested: false, stopped: false, done: 0, total: 0,
             clean: 0, warning: 0, highRisk: 0, skipped: 0, message: null
         });
-        render();
         try {
             if (!document.defaultView.pdfjsLib?.getDocument) await import('./pdfjs-bootstrap.js');
         } catch {
@@ -2341,32 +2367,108 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             render();
             return;
         }
+        render();
+
+        const attemptedIds = new Set();
+        const isFresh = (item) => !attemptedIds.has(item.id) && !item.pre_review_level;
+        const visibleRow = (applicationId) => state.result?.items?.find((item) => item.id === applicationId) ?? null;
+
+        // Keeps the counter from moving backwards: a response computed before this PC's latest save must not reset it.
+        const syncProgress = (serverProgress) => {
+            if (!state.result) return;
+            const total = Number(serverProgress.total) || 0;
+            const local = state.result.pre_review_progress?.scanned ?? 0;
+            const scanned = Math.min(total, Math.max(local, Number(serverProgress.scanned) || 0));
+            state.result.pre_review_progress = { scanned, total };
+        };
+
+        const processItem = async (item) => {
+            if (batch.stopRequested) return;
+            attemptedIds.add(item.id);
+            try {
+                const detail = await api.getApplication(item.id);
+                const serverLevel = detail?.application?.pre_review_level;
+                if (serverLevel) {
+                    // Another PC finished this application first: mirror its result and skip OCR and the save.
+                    const row = visibleRow(item.id);
+                    if (row) {
+                        row.pre_review_level = serverLevel;
+                        row.pre_review_summary = detail.application.pre_review_summary ?? null;
+                    }
+                    return;
+                }
+                const result = await runTwoStageApplicationPreReview({
+                    application: detail.application,
+                    documents: detail.documents,
+                    api,
+                    pdfjsLib: document.defaultView.pdfjsLib
+                });
+                const counterKey = { clean: 'clean', warning: 'warning', high_risk: 'highRisk' }[result.overall_level];
+                if (!counterKey) throw new Error('Unknown pre-review level.');
+                await api.savePreReview(item.id, result);
+                const summary = { by_code: result.by_code, ocr_pages_used: result.ocr_pages_used };
+                const row = visibleRow(item.id);
+                if (row) {
+                    row.pre_review_level = result.overall_level;
+                    row.pre_review_summary = summary;
+                }
+                batch[counterKey] += 1;
+                // The server had no level a moment ago, so this save is a first-time review and moves the counter.
+                const progress = state.result?.pre_review_progress;
+                if (progress) progress.scanned = Math.min(progress.total, progress.scanned + 1);
+            } catch {
+                batch.skipped += 1;
+            } finally {
+                batch.done += 1;
+                render();
+            }
+        };
+
+        // Worker pool: up to `concurrency` items in flight; no new item starts once a stop is requested.
+        const runPool = async (targets, concurrency, worker) => {
+            let cursor = 0;
+            const lane = async () => {
+                while (cursor < targets.length && !batch.stopRequested) {
+                    const target = targets[cursor];
+                    cursor += 1;
+                    await worker(target);
+                }
+            };
+            await Promise.all(Array.from({ length: Math.min(concurrency, targets.length) }, lane));
+        };
+
+        const runRound = (targets) => {
+            batch.total += targets.length;
+            return runPool(targets, BATCH_PRE_REVIEW_CONCURRENCY, processItem);
+        };
+
+        // Fetches one page of unscanned applications from the whole online queue (not the visible filters).
+        const fetchUnscannedPage = async (page) => {
+            try {
+                const next = await api.queryApplications({
+                    status: 'all', pre_review: 'unscanned', page, page_size: BATCH_PRE_REVIEW_PAGE_SIZE
+                });
+                if (next?.pre_review_progress) syncProgress(next.pre_review_progress);
+                return Array.isArray(next?.items) ? next.items.filter(isFresh) : [];
+            } catch {
+                return [];
+            }
+        };
+
         try {
-            for (const item of targets) {
-                if (batch.stopRequested) break;
-                const wasUnscanned = !item.pre_review_level;
-                try {
-                    const detail = await api.getApplication(item.id);
-                    const result = await runTwoStageApplicationPreReview({
-                        application: detail.application,
-                        documents: detail.documents,
-                        api,
-                        pdfjsLib: document.defaultView.pdfjsLib
-                    });
-                    const counterKey = { clean: 'clean', warning: 'warning', high_risk: 'highRisk' }[result.overall_level];
-                    if (!counterKey) throw new Error('Unknown pre-review level.');
-                    await api.savePreReview(item.id, result);
-                    item.pre_review_level = result.overall_level;
-                    item.pre_review_summary = { by_code: result.by_code, ocr_pages_used: result.ocr_pages_used };
-                    batch[counterKey] += 1;
-                    // Only a first-time review moves the system-wide "scanned" count; a re-run replaces an existing level.
-                    const progress = state.result?.pre_review_progress;
-                    if (wasUnscanned && progress) progress.scanned = Math.min(progress.total, progress.scanned + 1);
-                } catch {
-                    batch.skipped += 1;
-                } finally {
-                    batch.done += 1;
-                    render();
+            const visibleTargets = (state.result?.items ?? []).filter((item) => !item.pre_review_level);
+            if (visibleTargets.length > 0) await runRound(visibleTargets);
+
+            if (typeof api.queryApplications === 'function') {
+                while (!batch.stopRequested && remainingUnscanned() > 0) {
+                    const remaining = remainingUnscanned();
+                    // Several PCs start on different pages; a small backlog is read from the first page.
+                    const pageLimit = Math.max(1, Math.min(BATCH_PRE_REVIEW_MAX_PAGE, Math.ceil(remaining / BATCH_PRE_REVIEW_PAGE_SIZE)));
+                    const randomPage = remaining > BATCH_PRE_REVIEW_PAGE_SIZE ? 1 + Math.floor(Math.random() * pageLimit) : 1;
+                    let fresh = await fetchUnscannedPage(randomPage);
+                    if (fresh.length === 0 && randomPage > 1) fresh = await fetchUnscannedPage(1);
+                    if (fresh.length === 0) break;
+                    await runRound(shuffleInPlace(fresh));
                 }
             }
         } finally {

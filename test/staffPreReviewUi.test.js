@@ -12,6 +12,7 @@ import {
 import {
     MAX_OCR_PAGES_PER_RUN,
     OCR_PRIORITY_CODES,
+    recognizePageText,
     runApplicationPreReview,
     runTwoStageApplicationPreReview
 } from '../src/staff/preReviewRunner.js';
@@ -629,12 +630,21 @@ test('queue auto-starts two-stage batch Ön Kontrol on unscanned rows without a 
         }
 
         // Only the three unscanned rows are read; the already-scanned row is left alone.
+        // The three rows run in parallel, so saves can finish in any order: results are compared per application id.
         assert.deepEqual(fetchedIds, ['app-001', 'app-002', 'app-003']);
-        assert.deepEqual(saved.map(([applicationId]) => applicationId), ['app-001', 'app-002', 'app-003']);
+        assert.equal(saved.length, 3);
+        const savedById = Object.fromEntries(saved);
+        assert.deepEqual(Object.keys(savedById).sort(), ['app-001', 'app-002', 'app-003']);
         // Stage 2 OCR runs only for the high_risk residence form; the clean photographs and the text-layer insurance file make no call.
         assert.equal(ocrCalls.length, 1);
-        assert.deepEqual(saved.map(([, payload]) => payload.ocr_pages_used), [1, 0, 0]);
-        assert.deepEqual(saved.map(([, payload]) => payload.overall_level), ['high_risk', 'clean', 'warning']);
+        assert.deepEqual(
+            Object.fromEntries(Object.entries(savedById).map(([id, payload]) => [id, payload.ocr_pages_used])),
+            { 'app-001': 1, 'app-002': 0, 'app-003': 0 }
+        );
+        assert.deepEqual(
+            Object.fromEntries(Object.entries(savedById).map(([id, payload]) => [id, payload.overall_level])),
+            { 'app-001': 'high_risk', 'app-002': 'clean', 'app-003': 'warning' }
+        );
         assert.equal(
             root.querySelector('.staff-batch-pre-review-status').textContent,
             'Toplu ön kontrol tamamlandı: 3 / 3 · Temiz: 1 · Uyarı: 1 · Riskli: 1'
@@ -853,11 +863,9 @@ test('batch Ön Kontrol bar shows the system-wide pre_review_progress and advanc
             && root.querySelector('[data-action="stop-batch-pre-review"]') === null,
         'the finished run shows the advanced system-wide counter');
         assert.equal(saved.length, 3);
-        assert.deepEqual(statusBeforeRow, [
-            'Ön kontrol: 12 / 50',
-            'Ön kontrol: 13 / 50 · Temiz: 0 · Uyarı: 0 · Riskli: 1',
-            'Ön kontrol: 14 / 50 · Temiz: 1 · Uyarı: 0 · Riskli: 1'
-        ]);
+        // The three rows run in parallel: all three detail requests start before any row finishes, so each one reads the
+        // counter as it was before the run started. The final counter above proves each first-time review moved it once.
+        assert.deepEqual(statusBeforeRow, ['Ön kontrol: 12 / 50', 'Ön kontrol: 12 / 50', 'Ön kontrol: 12 / 50']);
         // The counter is the global one; the already-scanned row is not a target and adds nothing.
         assert.equal(root.querySelector('.staff-batch-pre-review button'), null);
     } finally {
@@ -905,4 +913,187 @@ test('batch Ön Kontrol bar stays visible when every row on the page is already 
     assert.deepEqual(detailRequests, []);
     assert.equal(root.querySelector('[data-action="stop-batch-pre-review"]'), null);
     assert.equal(root.querySelector('[data-action="resume-batch-pre-review"]'), null);
+});
+
+test('continuous Ön Kontrol pages through every unscanned application with pre_review unscanned and follows server progress', async (context) => {
+    const { document, root } = createStaffDom();
+    installDocument(context, document);
+    // Documents are empty, so no PDF is read and no OCR runs: the rules give every application a clean level.
+    document.defaultView.pdfjsLib = createPdfJsMock({});
+    const ids = Array.from({ length: 30 }, (_, index) => `app-${String(index + 1).padStart(3, '0')}`);
+    const visibleIds = ['app-001', 'app-002'];
+    // Server-side state: the level of every application (null = unscanned).
+    const levels = new Map(ids.map((id) => [id, null]));
+    const baseApplication = {
+        passport_number: 'P123456', first_name: 'Ayşe', last_name: 'Yılmaz',
+        application_type: 'renewal', status: 'under_review', submitted_at: '2026-09-29T10:00:00.000Z',
+        updated_at: '2026-09-30T10:00:00.000Z'
+    };
+    const toQueueItem = (id) => ({ ...baseApplication, id, student_number: `STU-${id}`, pre_review_level: levels.get(id) });
+    const progressNow = () => ({ scanned: ids.filter((id) => levels.get(id)).length, total: ids.length });
+    const readStatus = () => root.querySelector('.staff-batch-pre-review-status')?.textContent ?? null;
+    const unscannedQueries = [];
+    const detailRequests = [];
+    const saved = [];
+    let otherPcReviewed = false;
+    const api = {
+        async queryApplications(query) {
+            if (query.pre_review !== 'unscanned') {
+                return { ...createQueuePayload(visibleIds.map(toQueueItem)), pre_review_progress: progressNow() };
+            }
+            unscannedQueries.push(query);
+            // Another PC reviews app-030 while this PC is scanning; the server reports it in the progress and no longer lists it.
+            if (!otherPcReviewed) {
+                otherPcReviewed = true;
+                levels.set('app-030', 'clean');
+            }
+            const unscanned = ids.filter((id) => !levels.get(id));
+            const start = (query.page - 1) * query.page_size;
+            const pageIds = unscanned.slice(start, start + query.page_size);
+            return { ...createQueuePayload(pageIds.map(toQueueItem)), pre_review_progress: progressNow() };
+        },
+        async getApplication(applicationId) {
+            detailRequests.push(applicationId);
+            return {
+                application: { ...baseApplication, id: applicationId, pre_review_level: levels.get(applicationId), pre_review_summary: null },
+                documents: []
+            };
+        },
+        async createArchiveManifest() { return { files: [] }; },
+        async readArchiveFile() { return new Response(new Uint8Array(0)); },
+        async savePreReview(applicationId, payload) {
+            saved.push([applicationId, payload]);
+            levels.set(applicationId, payload.overall_level);
+            return {};
+        }
+    };
+    initWorkspaceNavigation();
+    initializeStaffApplicationsManager(root, api);
+    document.querySelector('.home-actions [data-workspace-view="applications"]').click();
+
+    // Finished when the system-wide counter reaches the total and the run has stopped on its own.
+    await waitUntil(() => readStatus()?.startsWith('Ön kontrol: 30 / 30')
+        && root.querySelector('[data-action="stop-batch-pre-review"]') === null,
+    'the continuous scan drains the backlog and the counter reaches the total');
+
+    // Every server request for the backlog asks for unscanned applications with the queue's page size.
+    assert.ok(unscannedQueries.length >= 2, 'the backlog beyond the visible page is read from the server');
+    for (const query of unscannedQueries) {
+        assert.equal(query.pre_review, 'unscanned');
+        assert.equal(query.status, 'all');
+        assert.equal(query.page_size, 25);
+        assert.equal('limit' in query, false);
+        // With 27 unscanned applications at most two pages exist.
+        assert.ok(query.page >= 1 && query.page <= 2, `page ${query.page} is within the backlog`);
+    }
+    // Each unscanned application is reviewed exactly once; the one another PC reviewed is never fetched or saved.
+    assert.deepEqual(saved.map(([applicationId]) => applicationId).sort(), ids.filter((id) => id !== 'app-030'));
+    assert.equal(new Set(detailRequests).size, detailRequests.length);
+    assert.equal(detailRequests.includes('app-030'), false);
+    // 30 / 30 is only reached because the server's progress (which counts app-030) is taken into the counter.
+    assert.ok(readStatus().startsWith('Ön kontrol: 30 / 30'));
+});
+
+test('batch Ön Kontrol skips an application another PC already reviewed: no OCR, no save, and the row shows that level', async (context) => {
+    const { document, root } = createStaffDom();
+    installDocument(context, document);
+    const originalFetch = globalThis.fetch;
+    context.after(() => { globalThis.fetch = originalFetch; });
+    document.defaultView.pdfjsLib = createPdfJsMock({ residence_application_form: { pages: [{ text: '' }] } });
+    const ocrCalls = [];
+    globalThis.fetch = (url) => {
+        if (String(url).startsWith('/api/ocr')) ocrCalls.push(String(url));
+        return Promise.reject(new Error(`Unexpected fetch in test: ${url}`));
+    };
+    const baseApplication = {
+        passport_number: 'P123456', first_name: 'Ayşe', last_name: 'Yılmaz',
+        application_type: 'renewal', status: 'under_review', submitted_at: '2026-09-29T10:00:00.000Z',
+        updated_at: '2026-09-30T10:00:00.000Z'
+    };
+    const queryCalls = [];
+    const fileReads = [];
+    const saved = [];
+    const api = {
+        async queryApplications(query) {
+            queryCalls.push(query);
+            return createQueuePayload([{ ...baseApplication, id: 'app-001', student_number: 'STU-001' }]);
+        },
+        async getApplication(applicationId) {
+            // Another PC saved this application a moment ago; this PC's queue snapshot still shows it unscanned.
+            return {
+                application: {
+                    ...baseApplication, id: applicationId, pre_review_level: 'warning',
+                    pre_review_summary: { by_code: {}, ocr_pages_used: 0 }
+                },
+                documents: [{
+                    code: 'residence_application_form', label_key: 'documentResidenceApplicationForm', revision_number: 1,
+                    revision_status: 'submitted', upload_status: 'finalized', scan_status: 'clean', access_available: false,
+                    can_request_resubmission: false
+                }]
+            };
+        },
+        async createArchiveManifest(applicationId) { fileReads.push(['manifest', applicationId]); return { files: [] }; },
+        async readArchiveFile() { fileReads.push(['file']); return new Response(new Uint8Array(0)); },
+        async savePreReview(applicationId, payload) { saved.push([applicationId, payload]); return {}; }
+    };
+    initWorkspaceNavigation();
+    initializeStaffApplicationsManager(root, api);
+    document.querySelector('.home-actions [data-workspace-view="applications"]').click();
+
+    await waitUntil(() => root.querySelector('.staff-batch-pre-review-status')?.textContent.startsWith('Toplu ön kontrol tamamlandı'),
+        'the one-row run finishes');
+    assert.deepEqual(saved, []);
+    assert.deepEqual(fileReads, []);
+    assert.deepEqual(ocrCalls, []);
+    assert.ok(root.querySelector('tr[data-application-id="app-001"] .pre-review-badge-warning'), 'the row shows the level the other PC saved');
+    assert.equal(
+        root.querySelector('.staff-batch-pre-review-status').textContent,
+        'Toplu ön kontrol tamamlandı: 1 / 1 · Temiz: 0 · Uyarı: 0 · Riskli: 0'
+    );
+    // Without a pre_review_progress counter the queue never asks for the unscanned backlog.
+    assert.equal(queryCalls.some((query) => query.pre_review === 'unscanned'), false);
+});
+
+test('recognizePageText queues Azure OCR calls one at a time and retries a 429 answer once', async (context) => {
+    const originalFetch = globalThis.fetch;
+    context.after(() => { globalThis.fetch = originalFetch; });
+    const script = new Map([['page-a', [429, 200]], ['page-b', [200]]]);
+    const calls = [];
+    let inFlight = 0;
+    let maxInFlight = 0;
+    globalThis.fetch = async (_url, init) => {
+        const label = await init.body.text();
+        calls.push(label);
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        inFlight -= 1;
+        const status = script.get(label).shift();
+        const body = status === 200 ? JSON.stringify({ responses: [{ textAnnotations: [{ description: label }] }] }) : '{}';
+        return new Response(body, { status, headers: { 'Content-Type': 'application/json' } });
+    };
+    const [first, second] = await Promise.all([
+        recognizePageText(new Blob(['page-a']), { retryDelayMs: 1 }),
+        recognizePageText(new Blob(['page-b']), { retryDelayMs: 1 })
+    ]);
+    assert.equal(first, 'page-a');
+    assert.equal(second, 'page-b');
+    // The retry of page-a happens before page-b starts, and no two OCR calls overlap.
+    assert.deepEqual(calls, ['page-a', 'page-a', 'page-b']);
+    assert.equal(maxInFlight, 1);
+});
+
+test('recognizePageText fails with PRE_REVIEW_OCR_FAILED when the single 503 retry is also refused', async (context) => {
+    const originalFetch = globalThis.fetch;
+    context.after(() => { globalThis.fetch = originalFetch; });
+    let calls = 0;
+    globalThis.fetch = async () => {
+        calls += 1;
+        return new Response('{}', { status: 503, headers: { 'Content-Type': 'application/json' } });
+    };
+    await assert.rejects(
+        () => recognizePageText(new Blob(['page-c']), { retryDelayMs: 1 }),
+        { code: 'PRE_REVIEW_OCR_FAILED' }
+    );
+    assert.equal(calls, 2);
 });

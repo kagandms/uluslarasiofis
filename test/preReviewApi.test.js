@@ -324,6 +324,29 @@ test('staff queue rejects unknown pre_review values with 400', async () => {
     }
 });
 
+test('staff queue pre_review unscanned returns only applications whose pre_review_level is null', async () => {
+    const { environment, database } = createEnvironment();
+    const cookie = await seedStaff(environment, database);
+    for (const id of ['unscanned-a', 'unscanned-b', 'unscanned-reviewed']) {
+        await seedOnlineApplication(database, { id });
+    }
+    const saveResponse = await worker.fetch(createRequest(preReviewPath('unscanned-reviewed'), {
+        method: 'POST', cookie, body: { overall_level: 'clean', by_code: {}, ocr_pages_used: null }
+    }), environment);
+    assert.equal(saveResponse.status, 200);
+
+    const response = await worker.fetch(createRequest('/api/staff/applications/query', {
+        method: 'POST', cookie, body: { pre_review: 'unscanned', status: 'all', page: 1, page_size: 25 }
+    }), environment);
+    assert.equal(response.status, 200);
+    const queue = await response.json();
+    assert.deepEqual(queue.items.map((item) => item.id).sort(), ['unscanned-a', 'unscanned-b']);
+    assert.ok(queue.items.every((item) => item.pre_review_level === null));
+    assert.equal(queue.pagination.total_items, 2);
+    // The global counter is unaffected by the filter: one of three applications is reviewed.
+    assert.deepEqual(queue.pre_review_progress, { scanned: 1, total: 3 });
+});
+
 test('staff queue returns global pre_review_progress that tracks saved pre-reviews and ignores filters', async () => {
     const { environment, database } = createEnvironment();
     const cookie = await seedStaff(environment, database);

@@ -69,16 +69,42 @@ function readOcrText(payload) {
         || '';
 }
 
-/** Default OCR transport: the endpoint reads the raw image body, so no multipart envelope is sent. */
-async function recognizePageText(blob) {
-    const response = await fetch('/api/ocr', {
+/** Azure F0 rate-limit (429) and overload (503) answers get one retry after this delay. */
+const OCR_RETRY_DELAY_MS = 3000;
+const OCR_RETRYABLE_STATUSES = Object.freeze([429, 503]);
+// Tab-wide chain: parallel Stage 1 workers queue their OCR calls here so Azure never sees a burst from one tab.
+let ocrCallChain = Promise.resolve();
+
+function enqueueOcrCall(task) {
+    const run = ocrCallChain.then(task);
+    ocrCallChain = run.then(() => {}, () => {});
+    return run;
+}
+
+function postOcrPage(blob) {
+    return fetch('/api/ocr', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/octet-stream' },
         body: blob
     });
-    if (!response.ok) throw preReviewError('PRE_REVIEW_OCR_FAILED', 'Ön kontrol OCR okuması tamamlanamadı.');
-    return readOcrText(await response.json());
+}
+
+/**
+ * Default OCR transport: the endpoint reads the raw image body, so no multipart envelope is sent.
+ * Calls run one at a time per tab. A 429/503 answer is retried once after retryDelayMs; the wait stays inside the
+ * queue slot so the other workers back off too.
+ */
+export function recognizePageText(blob, { retryDelayMs = OCR_RETRY_DELAY_MS } = {}) {
+    return enqueueOcrCall(async () => {
+        let response = await postOcrPage(blob);
+        if (OCR_RETRYABLE_STATUSES.includes(response.status)) {
+            await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+            response = await postOcrPage(blob);
+        }
+        if (!response.ok) throw preReviewError('PRE_REVIEW_OCR_FAILED', 'Ön kontrol OCR okuması tamamlanamadı.');
+        return readOcrText(await response.json());
+    });
 }
 
 async function readMetadataText(pdf) {

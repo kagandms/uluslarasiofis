@@ -33,7 +33,8 @@ const APPLICATION_STATUS_FILTERS = Object.freeze({
 const MAX_PAGE_SIZE = 100;
 const MAX_SEARCH_LENGTH = 120;
 const READABLE_REVISION_STATUSES = new Set(['submitted', 'approved', 'resubmission_required']);
-const PRE_REVIEW_FILTER_VALUES = Object.freeze(['all', ...Object.values(RISK_LEVELS)]);
+// 'unscanned' selects applications with no pre-review level yet; the batch scanner pages through them.
+const PRE_REVIEW_FILTER_VALUES = Object.freeze(['all', 'unscanned', ...Object.values(RISK_LEVELS)]);
 const PRE_REVIEW_LEVELS = new Set(Object.values(RISK_LEVELS));
 const PRE_REVIEW_BODY_KEYS = new Set(['overall_level', 'by_code', 'ocr_pages_used']);
 const PRE_REVIEW_CODE_ENTRY_KEYS = new Set(['level', 'flags']);
