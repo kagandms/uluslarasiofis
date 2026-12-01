@@ -1185,6 +1185,11 @@ body.dark-mode .pre-review-badge-high_risk {
     white-space: normal;
 }
 
+.staff-applications-table tbody tr:nth-last-child(-n+4):not(:first-child) .staff-pre-review-popover {
+    top: auto;
+    bottom: calc(100% + 0.4rem);
+}
+
 .staff-pre-review-popover-head {
     display: flex;
     align-items: center;
