@@ -875,6 +875,122 @@ test('batch Ön Kontrol bar shows the system-wide pre_review_progress and advanc
     }
 });
 
+test('batch Ön Kontrol bar renders clean, warning and high_risk from pre_review_progress and advances the matching counter as each row is saved', async (context) => {
+    const { document, root } = createStaffDom();
+    installDocument(context, document);
+    const canvasPrototype = document.defaultView.HTMLCanvasElement.prototype;
+    const originalGetContext = canvasPrototype.getContext;
+    const originalToBlob = canvasPrototype.toBlob;
+    const originalFetch = globalThis.fetch;
+    try {
+        // Same stubs and fixtures as the batch test above: its three rows finish as one clean, one warning and one high_risk.
+        canvasPrototype.getContext = () => ({
+            getImageData(_x, _y, width, height) {
+                return { width, height, data: new Uint8ClampedArray(width * height * 4) };
+            }
+        });
+        canvasPrototype.toBlob = (callback) => callback(new Blob(['jpeg'], { type: 'image/jpeg' }));
+        document.defaultView.pdfjsLib = createPdfJsMock({
+            residence_application_form: { pages: [{ text: '' }] },
+            photographs: { pages: [{ text: '' }] },
+            health_insurance: { pages: Array.from({ length: 5 }, () => ({ text: 'Kapsam ve poliçe bilgileri özeti.' })) }
+        });
+        globalThis.fetch = (url) => {
+            if (String(url).startsWith('/api/ocr')) {
+                return Promise.resolve(new Response(JSON.stringify({
+                    responses: [{ textAnnotations: [{ description: 'Başvuru No: 2026-09-123456' }] }]
+                }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+            }
+            return Promise.reject(new Error(`Unexpected fetch in test: ${url}`));
+        };
+
+        const baseApplication = {
+            passport_number: 'P123456', first_name: 'Ayşe', last_name: 'Yılmaz',
+            application_type: 'renewal', status: 'under_review', submitted_at: '2026-09-29T10:00:00.000Z',
+            updated_at: '2026-09-30T10:00:00.000Z'
+        };
+        const queueItems = [
+            { ...baseApplication, id: 'app-001', student_number: 'STU-001' },
+            { ...baseApplication, id: 'app-002', student_number: 'STU-002' },
+            { ...baseApplication, id: 'app-003', student_number: 'STU-003' }
+        ];
+        const codesByApplication = {
+            'app-001': ['residence_application_form'],
+            'app-002': ['photographs'],
+            'app-003': ['health_insurance']
+        };
+        const bytesFor = (code) => encode(`FIXTURE:${code}`);
+        const readStatus = () => root.querySelector('.staff-batch-pre-review-status')?.textContent ?? null;
+        // Each save waits until the test releases it, so the bar can be read after every single finished row.
+        const savedLevels = new Map();
+        const releases = new Map();
+        const api = {
+            async queryApplications() {
+                // Server counter: 12 of 50 applications scanned, with 5 clean, 2 warning and 5 high_risk among them.
+                return {
+                    ...createQueuePayload(queueItems.map((item) => ({ ...item }))),
+                    pre_review_progress: { scanned: 12, total: 50, clean: 5, warning: 2, high_risk: 5 }
+                };
+            },
+            async getApplication(applicationId) {
+                return {
+                    application: { ...baseApplication, id: applicationId },
+                    documents: codesByApplication[applicationId].map((code) => ({
+                        code, label_key: 'documentResidenceApplicationForm', revision_number: 1,
+                        revision_status: 'submitted', upload_status: 'finalized', scan_status: 'clean', access_available: false,
+                        can_request_resubmission: false
+                    }))
+                };
+            },
+            async createArchiveManifest(applicationId) {
+                return { files: codesByApplication[applicationId].map((code) => ({
+                    code, entry_name: `01-${code}.pdf`, media_type: 'application/pdf', byte_size: bytesFor(code).byteLength,
+                    expected_revision_number: 1, object_identity: `identity-${applicationId}-${code}`
+                })) };
+            },
+            async readArchiveFile(_applicationId, file) { return new Response(bytesFor(file.code)); },
+            savePreReview(applicationId, payload) {
+                savedLevels.set(applicationId, payload.overall_level);
+                return new Promise((resolve) => releases.set(applicationId, () => resolve({})));
+            }
+        };
+        initWorkspaceNavigation();
+        initializeStaffApplicationsManager(root, api);
+        document.querySelector('.home-actions [data-workspace-view="applications"]').click();
+
+        const counterText = (scanned, levels) => `Ön kontrol: ${scanned} / 50 · Temiz: ${levels.clean} · Uyarı: ${levels.warning} · Riskli: ${levels.high_risk}`;
+        const levels = { clean: 5, warning: 2, high_risk: 5 };
+        let scanned = 12;
+        await waitUntil(() => readStatus() === counterText(scanned, levels),
+            'the bar renders the global counter with all three level counts');
+        // All three rows run at once and each waits at its save, so the counter has not moved yet.
+        await waitUntil(() => releases.size === 3, 'all three rows wait at their save');
+        assert.equal(readStatus(), counterText(12, { clean: 5, warning: 2, high_risk: 5 }));
+
+        for (const applicationId of ['app-001', 'app-002', 'app-003']) {
+            // A save with no prior level is a first-time review: scanned and the counter of its own level move by one.
+            releases.get(applicationId)();
+            releases.delete(applicationId);
+            const level = savedLevels.get(applicationId);
+            scanned += 1;
+            levels[level] += 1;
+            await waitUntil(() => readStatus() === counterText(scanned, levels),
+                `the ${level} counter advances as ${applicationId} finishes`);
+        }
+        // The three rows covered every level, and the bar ends where the three first-time reviews put it.
+        assert.deepEqual([...savedLevels.values()].sort(), ['clean', 'high_risk', 'warning']);
+        assert.equal(readStatus(), 'Ön kontrol: 15 / 50 · Temiz: 6 · Uyarı: 3 · Riskli: 6');
+        await waitUntil(() => root.querySelector('[data-action="stop-batch-pre-review"]') === null,
+            'the run stops once no unscanned row is left');
+        assert.equal(readStatus(), 'Ön kontrol: 15 / 50 · Temiz: 6 · Uyarı: 3 · Riskli: 6');
+        assert.equal(root.querySelector('.staff-batch-pre-review button'), null);
+    } finally {
+        canvasPrototype.getContext = originalGetContext;
+        canvasPrototype.toBlob = originalToBlob;
+        globalThis.fetch = originalFetch;
+    }
+});
+
 test('batch Ön Kontrol bar stays visible when every row on the page is already scanned, showing the global counter with no buttons', async (context) => {
     const { document, root } = createStaffDom();
     installDocument(context, document);

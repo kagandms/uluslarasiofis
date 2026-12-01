@@ -343,8 +343,8 @@ test('staff queue pre_review unscanned returns only applications whose pre_revie
     assert.deepEqual(queue.items.map((item) => item.id).sort(), ['unscanned-a', 'unscanned-b']);
     assert.ok(queue.items.every((item) => item.pre_review_level === null));
     assert.equal(queue.pagination.total_items, 2);
-    // The global counter is unaffected by the filter: one of three applications is reviewed.
-    assert.deepEqual(queue.pre_review_progress, { scanned: 1, total: 3 });
+    // The global counter is unaffected by the filter: one of three applications is reviewed, and it was clean.
+    assert.deepEqual(queue.pre_review_progress, { scanned: 1, total: 3, clean: 1, warning: 0, high_risk: 0 });
 });
 
 test('staff queue returns global pre_review_progress that tracks saved pre-reviews and ignores filters', async () => {
@@ -353,7 +353,7 @@ test('staff queue returns global pre_review_progress that tracks saved pre-revie
     for (const id of ['progress-a', 'progress-b', 'progress-c']) {
         await seedOnlineApplication(database, { id });
     }
-    // A soft-deleted application is excluded from both numbers, even when it still carries a stored pre-review.
+    // A soft-deleted application is excluded from every number (scanned, total and the level counts), even when it still carries a stored pre-review.
     await seedOnlineApplication(database, { id: 'progress-deleted' });
     await database.prepare(`
         UPDATE applications SET pre_review_level = 'clean', pre_review_summary_json = '{}' WHERE id = ?
@@ -362,7 +362,7 @@ test('staff queue returns global pre_review_progress that tracks saved pre-revie
         INSERT INTO application_deletions (application_id, previous_status, state, deleted_by_staff_id, deleted_at)
         VALUES (?, 'under_review', 'soft_deleted', 'reviewer-1', '2026-11-10T08:00:00.000Z')
     `).bind('progress-deleted').run();
-    // A draft is not in the staff queue, so it is excluded from both numbers even with a stored pre-review.
+    // A draft is not in the staff queue, so it is excluded from every number even with a stored pre-review.
     await seedOnlineApplication(database, { id: 'progress-draft', status: 'draft' });
     await database.prepare(`
         UPDATE applications SET pre_review_level = 'clean', pre_review_summary_json = '{}' WHERE id = ?
@@ -382,21 +382,21 @@ test('staff queue returns global pre_review_progress that tracks saved pre-revie
         assert.equal(response.status, 200);
     };
 
-    assert.deepEqual((await queryBody()).pre_review_progress, { scanned: 0, total: 3 });
+    assert.deepEqual((await queryBody()).pre_review_progress, { scanned: 0, total: 3, clean: 0, warning: 0, high_risk: 0 });
 
     await saveReview('progress-a', 'clean');
-    assert.deepEqual((await queryBody()).pre_review_progress, { scanned: 1, total: 3 });
+    assert.deepEqual((await queryBody()).pre_review_progress, { scanned: 1, total: 3, clean: 1, warning: 0, high_risk: 0 });
 
-    // Re-saving the same application replaces its review and must not count it twice.
+    // Re-saving the same application replaces its review and must not count it twice: it moves from clean to warning.
     await saveReview('progress-a', 'warning');
-    assert.deepEqual((await queryBody()).pre_review_progress, { scanned: 1, total: 3 });
+    assert.deepEqual((await queryBody()).pre_review_progress, { scanned: 1, total: 3, clean: 0, warning: 1, high_risk: 0 });
 
     await saveReview('progress-b', 'high_risk');
     // Queue filters narrow the items but never the global progress numbers.
     const filtered = await queryBody({ pre_review: 'warning' });
     assert.deepEqual(filtered.items.map((item) => item.id), ['progress-a']);
-    assert.deepEqual(filtered.pre_review_progress, { scanned: 2, total: 3 });
-    assert.deepEqual((await queryBody({ pre_review: 'clean' })).pre_review_progress, { scanned: 2, total: 3 });
+    assert.deepEqual(filtered.pre_review_progress, { scanned: 2, total: 3, clean: 0, warning: 1, high_risk: 1 });
+    assert.deepEqual((await queryBody({ pre_review: 'clean' })).pre_review_progress, { scanned: 2, total: 3, clean: 0, warning: 1, high_risk: 1 });
     assert.equal((await queryBody()).pagination.total_items, 3);
 });
 

@@ -527,16 +527,68 @@ function formatBatchCounts(batch) {
     return parts.join(' · ');
 }
 
+/** Per-level keys of the system-wide pre_review_progress counter; they match the server's pre_review_level values. */
+const PRE_REVIEW_LEVEL_PROGRESS_KEYS = ['clean', 'warning', 'high_risk'];
+
+/** True when a system-wide counter carries all three level numbers (legacy responses carry only scanned and total). */
+function hasLevelCounts(progress) {
+    return PRE_REVIEW_LEVEL_PROGRESS_KEYS.every((key) => typeof progress?.[key] === 'number');
+}
+
+/**
+ * Merges a server counter into the local one without moving backwards: scanned and each level count take the larger
+ * value. If the merged levels no longer add up to scanned (several PCs saved different levels), the server counter is
+ * taken as one consistent read, provided it is not behind the local one.
+ * @returns {{scanned: number, total: number}} Merged counter; the level keys are present only when either side has them.
+ */
+function mergePreReviewProgress(local, server) {
+    const total = Number(server.total) || 0;
+    const scanned = Math.min(total, Math.max(local?.scanned ?? 0, Number(server.scanned) || 0));
+    if (!hasLevelCounts(server) && !hasLevelCounts(local)) return { scanned, total };
+    const merged = { scanned, total };
+    for (const key of PRE_REVIEW_LEVEL_PROGRESS_KEYS) {
+        merged[key] = Math.max(Number(local?.[key]) || 0, Number(server[key]) || 0);
+    }
+    const levelSum = PRE_REVIEW_LEVEL_PROGRESS_KEYS.reduce((sum, key) => sum + merged[key], 0);
+    if (levelSum !== scanned && hasLevelCounts(server) && (Number(server.scanned) || 0) >= (local?.scanned ?? 0)) {
+        const consistent = { scanned: Number(server.scanned) || 0, total };
+        for (const key of PRE_REVIEW_LEVEL_PROGRESS_KEYS) consistent[key] = server[key];
+        return consistent;
+    }
+    return merged;
+}
+
+/**
+ * Counts one first-time review on the system-wide counter: scanned and the matching level count move together,
+ * so clean + warning + high_risk keeps equal to scanned. A counter already at total is returned unchanged.
+ * @param {{scanned: number, total: number}} progress Current counter.
+ * @param {string} level Saved overall level ('clean', 'warning' or 'high_risk').
+ * @returns {{scanned: number, total: number}} Counter after the review.
+ */
+function countFirstTimeReview(progress, level) {
+    if (!(progress.scanned < progress.total)) return progress;
+    const next = { ...progress, scanned: progress.scanned + 1 };
+    if (hasLevelCounts(progress) && PRE_REVIEW_LEVEL_PROGRESS_KEYS.includes(level)) next[level] += 1;
+    return next;
+}
+
 /**
  * Status line for the batch bar. When the queue reports the system-wide pre_review_progress, it reads
- * "Ön kontrol: scanned / total" over all online applications, followed by this run's counts once a row finished.
- * Without that counter (legacy responses) it falls back to the page-local "Toplu ön kontrol: done / total · …".
+ * "Ön kontrol: scanned / total · Temiz · Uyarı · Riskli" over all online applications, with the level counts always
+ * shown (so they add up to scanned while running and when idle) and "Atlandı" only when this run skipped rows.
+ * A counter with only scanned and total (legacy responses) keeps the page-local format: the run's counts once a row finished.
+ * Without any counter it falls back to "Toplu ön kontrol: done / total · …".
  * @returns {string} Status text.
  */
 function formatBatchPreReviewStatus(state) {
     const batch = state.batchPreReview;
     const progress = state.result?.pre_review_progress;
     if (!progress) return `Toplu ön kontrol: ${formatBatchCounts(batch)}`;
+    if (hasLevelCounts(progress)) {
+        const levelParts = [`Ön kontrol: ${progress.scanned} / ${progress.total}`, `Temiz: ${progress.clean}`, `Uyarı: ${progress.warning}`, `Riskli: ${progress.high_risk}`];
+        if (batch.skipped > 0) levelParts.push(`Atlandı: ${batch.skipped}`);
+        return levelParts.join(' · ');
+    }
     const parts = [`Ön kontrol: ${progress.scanned} / ${progress.total}`];
     if (batch.done > 0) {
         parts.push(`Temiz: ${batch.clean}`, `Uyarı: ${batch.warning}`, `Riskli: ${batch.highRisk}`);
@@ -2350,12 +2402,9 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
         if (state.result) state.result.pre_review_progress = progress;
     }
 
-    /** Takes a server counter without moving backwards: a response may predate this PC's latest save. */
+    /** Takes a server counter without moving backwards: a response may predate this PC's latest save (see mergePreReviewProgress). */
     function syncPreReviewProgress(serverProgress) {
-        const total = Number(serverProgress.total) || 0;
-        const local = state.backgroundProgress?.scanned ?? 0;
-        const scanned = Math.min(total, Math.max(local, Number(serverProgress.scanned) || 0));
-        commitPreReviewProgress({ scanned, total });
+        commitPreReviewProgress(mergePreReviewProgress(state.backgroundProgress, serverProgress));
     }
 
     /** Batch progress is drawn only on the queue with its list loaded; a background run elsewhere must not touch the DOM. */
@@ -2435,9 +2484,9 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
                     row.pre_review_summary = summary;
                 }
                 batch[counterKey] += 1;
-                // The server had no level a moment ago, so this save is a first-time review and moves the counter.
+                // The server had no level a moment ago, so this save is a first-time review: scanned and its level count move together.
                 const progress = currentPreReviewProgress();
-                if (progress) commitPreReviewProgress({ scanned: Math.min(progress.total, progress.scanned + 1), total: progress.total });
+                if (progress) commitPreReviewProgress(countFirstTimeReview(progress, result.overall_level));
             } catch {
                 batch.skipped += 1;
             } finally {

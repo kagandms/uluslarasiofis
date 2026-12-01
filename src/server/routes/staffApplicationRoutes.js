@@ -376,6 +376,21 @@ function readAllowedStatusTransitions(application, requirements) {
 }
 
 /**
+ * Wire shape of the system-wide Ön Kontrol counter: every count is a number, defaulting to 0.
+ * @param {{scanned?: number, total?: number, clean?: number, warning?: number, highRisk?: number}} progress Repository counter.
+ * @returns {{scanned: number, total: number, clean: number, warning: number, high_risk: number}} JSON-ready counter.
+ */
+function serializePreReviewProgress(progress) {
+    return {
+        scanned: Number(progress?.scanned ?? 0),
+        total: Number(progress?.total ?? 0),
+        clean: Number(progress?.clean ?? 0),
+        warning: Number(progress?.warning ?? 0),
+        high_risk: Number(progress?.highRisk ?? 0)
+    };
+}
+
+/**
  * Returns one staff-filtered, paginated page of non-draft applications.
  * @param {Request} request Same-origin POST request from an authenticated staff member.
  * @param {object} environment Worker bindings containing D1.
@@ -409,7 +424,7 @@ export async function queryStaffApplications(request, environment) {
             total_items: result.totalItems,
             total_pages: result.totalItems === 0 ? 0 : Math.ceil(result.totalItems / query.pageSize)
         },
-        pre_review_progress: result.preReviewProgress
+        pre_review_progress: serializePreReviewProgress(result.preReviewProgress)
     };
 }
 
