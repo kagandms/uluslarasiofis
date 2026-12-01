@@ -253,6 +253,27 @@ not change. Validation status: the baseline records the reviewed source boundary
 artifact equality or rollback safety. No preflight has run for the candidate that carries this baseline. Details:
 [release preparation](2026-11-27-yetkili-yayin-hazirligi.md).
 
+## 0050 baseline evidence
+
+Dated 1 December 2026. Source: the owner approved, in the session conversation, applying
+`migrations/0050_application_pre_review.sql` (SHA-256
+`6000d4437c87c0242b760e4955b90bec51322664657efb0f0722ef1c1916693e`) to production D1 with
+`npm run db:migrate:production` (`wrangler d1 migrations apply uluslarasiofis-production --remote --env production`),
+advancing the code-only baseline, pushing `production`, and running the full release workflow (`preflight` then
+`publish`). This workflow never applies migrations. A Time Travel bookmark was recorded before the apply
+(`00000728-0000148c-00005134-f833817cb141b0ae679be12ba0d0891b`), and `wrangler d1 migrations list --remote --env production`
+listed only `0050_application_pre_review.sql` as pending. The migration only adds schema: three nullable columns on
+`applications` (`pre_review_level` with a `CHECK` constraint, `pre_review_summary_json`, `pre_review_updated_at`) and
+one index (`idx_applications_pre_review_level`). No existing rows were read or modified. Read-only checks after the
+apply: `wrangler d1 migrations list --remote --env production` reports no pending migrations, all three columns and
+`idx_applications_pre_review_level` exist, `applications` row count remained unchanged (`1671`), and
+`PRAGMA foreign_key_check` returned no rows.
+
+The code-only baseline advanced to `25df8a4c13a95f64155a9c00c8c88238080d802d` (the reviewed source that contains
+`0050_application_pre_review.sql`). `wrangler.jsonc`, secrets, bindings, and cron triggers did not change.
+Validation status: the baseline records the reviewed source boundary only; it does not prove live artifact equality
+or rollback safety.
+
 ## Workers AI binding (chatbot)
 
 Dated 2026-11-23. The Workers AI binding (`AI`) is **not** created or updated by the release
