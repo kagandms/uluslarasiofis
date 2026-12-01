@@ -249,7 +249,13 @@ export function createDocumentRepository(database) {
                     WHERE id = ? AND status = 'pending' AND revision_file_id = ?
                       AND EXISTS (SELECT 1 FROM document_revisions WHERE id = ? AND is_current = 1)
                 `).bind(finalizedAt, intentId, fileId, revisionId),
-                createScanJobStatement(database, { fileId, finalizedAt })
+                createScanJobStatement(database, { fileId, finalizedAt }),
+                // Last on purpose: earlier statements' changes() and result indexes stay untouched.
+                // The revision guard means a failed finalize (new revision never became current) clears nothing.
+                database.prepare(`
+                    UPDATE applications SET pre_review_level = NULL, pre_review_summary_json = NULL, pre_review_updated_at = NULL
+                    WHERE id = ? AND EXISTS (SELECT 1 FROM document_revisions WHERE id = ? AND is_current = 1)
+                `).bind(applicationId, revisionId)
             ]);
             return results[4]?.meta?.changes === 1 && results[5]?.meta?.changes === 1;
         },

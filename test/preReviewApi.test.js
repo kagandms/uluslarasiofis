@@ -5,6 +5,7 @@ import { hashSessionToken } from '../src/server/auth/sessionToken.js';
 import { createD1Repositories } from '../src/server/repositories/d1/index.js';
 import worker from '../src/server/worker.js';
 import { applyAllMigrations } from './helpers/apply-migrations.js';
+import { withTestApplicationPrivacyNotice, withTestApplicationPrivacyNoticeVersion } from './helpers/application-privacy-notice.js';
 import { TestD1Database } from './helpers/d1-test-binding.js';
 
 const STAFF_TOKEN = 'reviewer-session-token-000000000000000000';
@@ -373,4 +374,107 @@ test('public student endpoints never expose pre-review data', async () => {
         assert.doesNotMatch(text, /overall_level/);
         assert.doesNotMatch(text, new RegExp(leakMarker));
     }
+});
+
+class LocalR2Bucket {
+    objects = new Map();
+
+    async put(key, body, options = {}) {
+        if (options.onlyIf?.etagDoesNotMatch === '*' && this.objects.has(key)) return null;
+        const bytes = new Uint8Array(await new Response(body).arrayBuffer());
+        const object = { key, size: bytes.byteLength, bytes, httpMetadata: options.httpMetadata };
+        this.objects.set(key, object);
+        return object;
+    }
+
+    async head(key) {
+        const object = this.objects.get(key);
+        return object ? { key, size: object.size, httpMetadata: object.httpMetadata } : null;
+    }
+
+    async delete(key) { this.objects.delete(key); }
+}
+
+test('finalizing a student document upload clears the stored pre-review result on that application', async () => {
+    const DB = new TestD1Database();
+    applyAllMigrations(DB);
+    const environment = {
+        DB,
+        APP_ENV: 'local',
+        LOCAL_DOCUMENT_UPLOADS: 'enabled',
+        DOCUMENTS: new LocalR2Bucket(),
+        R2_BUCKET_NAME: 'uluslarasiofis-documents-local',
+        STAFF_SHARED_USERNAME: 'reviewer-1',
+        ...withTestApplicationPrivacyNotice({})
+    };
+    const cookie = await seedStaff(environment, DB);
+
+    const applicantResponse = await worker.fetch(createRequest('/api/public/applications', {
+        method: 'POST',
+        body: withTestApplicationPrivacyNoticeVersion({
+            student_number: 'PR-FINALIZE-CLEAR-1',
+            application_type: 'initial',
+            email: 'pr-finalize-clear-1@example.edu',
+            phone: '+905551112233'
+        })
+    }), environment);
+    assert.equal(applicantResponse.status, 201);
+    const ownerCookie = applicantResponse.headers.get('Set-Cookie').split(';')[0];
+    const applicationId = DB.prepare('SELECT id FROM applications ORDER BY created_at DESC LIMIT 1').first().id;
+
+    const saved = await worker.fetch(createRequest(preReviewPath(applicationId), {
+        method: 'POST',
+        cookie,
+        body: {
+            overall_level: 'high_risk',
+            by_code: {
+                passport: {
+                    level: 'high_risk',
+                    flags: [{ code: 'wrong_document_slot', level: 'high_risk', message: 'Belge yanlış alana yüklenmiş.' }]
+                }
+            },
+            ocr_pages_used: 1
+        }
+    }), environment);
+    assert.equal(saved.status, 200);
+    const selectPreReview = 'SELECT pre_review_level, pre_review_summary_json, pre_review_updated_at FROM applications WHERE id = ?';
+    assert.equal(DB.prepare(selectPreReview).bind(applicationId).first().pre_review_level, 'high_risk');
+
+    const intentResponse = await worker.fetch(createRequest('/api/public/applications/current/documents/upload-intent', {
+        method: 'POST',
+        cookie: ownerCookie,
+        body: { code: 'passport', filename: 'PR-CLEAR-passport.pdf', media_type: 'application/pdf', byte_size: 4 }
+    }), environment);
+    assert.equal(intentResponse.status, 201, await intentResponse.clone().text());
+    const intent = await intentResponse.json();
+    assert.equal(DB.prepare(selectPreReview).bind(applicationId).first().pre_review_level, 'high_risk',
+        'creating the upload intent alone does not clear the pre-review');
+
+    const uploaded = await worker.fetch(new Request(`https://portal.test${new URL(intent.upload.url).pathname}`, {
+        method: 'PUT',
+        headers: new Headers({
+            Origin: 'https://portal.test',
+            Cookie: ownerCookie,
+            'Content-Type': 'application/pdf',
+            'Content-Length': '4',
+            'If-None-Match': '*'
+        }),
+        body: new Uint8Array([37, 80, 68, 70])
+    }), environment);
+    assert.equal(uploaded.status, 204);
+
+    const finalized = await worker.fetch(createRequest('/api/public/applications/current/documents/finalize', {
+        method: 'POST',
+        cookie: ownerCookie,
+        body: { intent_id: intent.upload.intent_id }
+    }), environment);
+    assert.equal(finalized.status, 200, await finalized.clone().text());
+    assert.equal((await finalized.json()).document.upload_status, 'finalized');
+
+    // node:sqlite returns null-prototype rows; spread them so deepEqual compares against a plain object literal.
+    assert.deepEqual({ ...DB.prepare(selectPreReview).bind(applicationId).first() }, {
+        pre_review_level: null,
+        pre_review_summary_json: null,
+        pre_review_updated_at: null
+    });
 });

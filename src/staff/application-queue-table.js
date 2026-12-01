@@ -22,6 +22,31 @@ function resolveColumnClass(label) {
 
 const PRE_REVIEW_LABELS = new Map([['clean', 'Temiz'], ['warning', 'Uyarı'], ['high_risk', 'Riskli']]);
 
+/** Turkish document titles for Ön Kontrol document codes, shown in the queue reason card. */
+export const PRE_REVIEW_DOCUMENT_LABELS = Object.freeze({
+    residence_application_form: 'İkamet İzni Başvuru Formu',
+    passport: 'Pasaport ve Vize',
+    passport_identity: 'Pasaport ve Vize',
+    student_certificate: 'Öğrenci Belgesi',
+    health_insurance: 'Sağlık Sigortası',
+    residence_permit_fee: 'Harç Makbuzu',
+    photographs: 'Biyometrik Fotoğraf',
+    uets: 'UETS Belgesi',
+    address_rental_contract: 'Kira Sözleşmesi',
+    address_residence_certificate: 'Yerleşim Yeri Belgesi',
+    address_dormitory: 'Yurt Belgesi',
+    address_hotel: 'Otel / Konaklama Belgesi',
+    address_undertaking: 'Noter Onaylı Taahhütname',
+    host_residence_certificate: 'Taahhüt Veren Yerleşim Yeri',
+    host_population_record: 'Vukuatlı Nüfus Kayıt Örneği',
+    home_utility_bill: 'Fatura',
+    minor_consent: 'Muvafakatname',
+    residence_card: 'İkamet Kartı',
+    dormitory_tax_certificate: 'Yurt Vergi Levhası',
+    dormitory_signature_circular: 'Yurt İmza Sirküleri',
+    address_dask: 'DASK'
+});
+
 /**
  * Counts flags in a summary: a document result ({ flags }), an application summary ({ by_code }), a flag array, or a number.
  * @returns {number|null} Flag count, or null when the summary carries no count.
@@ -55,14 +80,92 @@ export function createPreReviewBadge(document, level, summary) {
 }
 
 /**
+ * Reason card for a warning/high_risk row: one block per document that has flags, each with its Turkish title,
+ * an optional Önizle button and the flag messages (textContent only).
+ * @param {Document} document Owner document. @param {{ id: string, pre_review_summary?: object }} item Queue row.
+ * @param {{ onToggleReasonCard: Function, onPreviewDocument?: Function }} options Card callbacks.
+ * @returns {HTMLDivElement} Reason card region.
+ */
+function createPreReviewReasonCard(document, item, options) {
+    const card = document.createElement('div');
+    card.className = 'staff-pre-review-popover';
+    card.setAttribute('role', 'region');
+    card.setAttribute('aria-label', 'Ön kontrol nedenleri');
+
+    const head = document.createElement('div');
+    head.className = 'staff-pre-review-popover-head';
+    const title = document.createElement('strong');
+    title.textContent = 'Ön Kontrol Nedenleri';
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'staff-pre-review-popover-close';
+    close.textContent = '×';
+    close.setAttribute('aria-label', 'Kapat');
+    close.dataset.action = 'close-pre-review-card';
+    close.addEventListener('click', () => options.onToggleReasonCard(item.id));
+    head.append(title, close);
+    card.append(head);
+
+    let flaggedDocuments = 0;
+    for (const [code, entry] of Object.entries(item.pre_review_summary?.by_code || {})) {
+        if (!Array.isArray(entry?.flags) || entry.flags.length === 0) continue;
+        flaggedDocuments += 1;
+        const section = document.createElement('div');
+        section.className = 'staff-pre-review-popover-item';
+
+        const sectionHead = document.createElement('div');
+        sectionHead.className = 'staff-pre-review-popover-item-head';
+        const docName = document.createElement('span');
+        docName.className = 'staff-pre-review-popover-doc';
+        docName.textContent = PRE_REVIEW_DOCUMENT_LABELS[code] || code;
+        sectionHead.append(docName);
+        if (typeof options.onPreviewDocument === 'function') {
+            const preview = document.createElement('button');
+            preview.type = 'button';
+            preview.className = 'btn btn-secondary staff-pre-review-popover-preview';
+            preview.textContent = 'Önizle';
+            preview.dataset.action = 'preview-flagged-document';
+            preview.dataset.documentCode = code;
+            preview.addEventListener('click', () => options.onPreviewDocument(item.id, code));
+            sectionHead.append(preview);
+        }
+        section.append(sectionHead);
+
+        const list = document.createElement('ul');
+        list.className = 'staff-pre-review-popover-flags';
+        for (const flag of entry.flags) {
+            if (typeof flag?.message !== 'string') continue;
+            const line = document.createElement('li');
+            line.textContent = flag.message;
+            list.append(line);
+        }
+        section.append(list);
+        card.append(section);
+    }
+
+    if (flaggedDocuments === 0) {
+        const empty = document.createElement('p');
+        empty.className = 'staff-pre-review-popover-empty';
+        empty.textContent = 'Ayrıntılı neden kaydı bulunamadı.';
+        card.append(empty);
+    }
+    return card;
+}
+
+/**
  * Appends the Ön Kontrol badge after a status value when the row carries a pre-review level.
+ * With options.onToggleReasonCard, a warning or high_risk badge becomes a button that opens the reason card
+ * (rendered when options.isReasonCardOpen is true). Without options the output is the plain badge, as before.
  * @param {Document} document Owner document. @param {string|HTMLElement} statusValue Existing status cell content.
- * @param {{ pre_review_level?: string, pre_review_summary?: object }|null|undefined} item Queue row.
+ * @param {{ id?: string, pre_review_level?: string, pre_review_summary?: object }|null|undefined} item Queue row.
+ * @param {{ onToggleReasonCard?: Function, isReasonCardOpen?: boolean, onPreviewDocument?: Function }|null} [options]
  * @returns {string|HTMLElement} The unchanged value, or a wrapper holding it and the badge.
  */
-export function createStatusWithPreReviewBadge(document, statusValue, item) {
+export function createStatusWithPreReviewBadge(document, statusValue, item, options = null) {
     const badge = item ? createPreReviewBadge(document, item.pre_review_level, item.pre_review_summary) : null;
     if (!badge) return statusValue;
+    const clickable = typeof options?.onToggleReasonCard === 'function'
+        && (item.pre_review_level === 'warning' || item.pre_review_level === 'high_risk');
     const wrap = document.createElement('div');
     wrap.className = 'staff-pre-review-status-wrap';
     if (statusValue?.nodeType) {
@@ -72,7 +175,19 @@ export function createStatusWithPreReviewBadge(document, statusValue, item) {
         statusEl.textContent = statusValue || '—';
         wrap.append(statusEl);
     }
-    wrap.append(badge);
+    if (clickable) {
+        const toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.className = `${badge.className} pre-review-badge-clickable`;
+        toggle.textContent = badge.textContent;
+        toggle.dataset.action = 'toggle-pre-review-card';
+        toggle.setAttribute('aria-expanded', options.isReasonCardOpen ? 'true' : 'false');
+        toggle.addEventListener('click', () => options.onToggleReasonCard(item.id));
+        wrap.append(toggle);
+        if (options.isReasonCardOpen) wrap.append(createPreReviewReasonCard(document, item, options));
+    } else {
+        wrap.append(badge);
+    }
     return wrap;
 }
 

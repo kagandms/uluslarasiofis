@@ -187,7 +187,9 @@ function readFinalizeStatements(database, input) {
         `).bind(input.finalizedAt, input.documentRecordId, input.applicationId,
             input.mode === 'unsafe_scan_retry' ? 'pending' : 'resubmission_required', input.replacementRevisionId),
         database.prepare(`
-            UPDATE applications SET updated_at = ?, last_activity_at = ?
+            UPDATE applications
+            SET updated_at = ?, last_activity_at = ?,
+                pre_review_level = NULL, pre_review_summary_json = NULL, pre_review_updated_at = NULL
             WHERE id = ? AND status = 'resubmission_required' AND changes() = 1
               AND EXISTS (
                 SELECT 1 FROM document_records

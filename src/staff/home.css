@@ -501,7 +501,6 @@ body.dark-mode #home-screen .home-action:focus-visible {
     margin: 0.75rem 0;
     min-width: 0;
 }
-.staff-batch-pre-review-button,
 .staff-batch-pre-review .btn-secondary {
     min-height: 36px;
     padding: 0.4rem 0.8rem;
@@ -1133,6 +1132,7 @@ body.dark-mode .pre-review-badge-high_risk {
 }
 
 .staff-pre-review-status-wrap {
+    position: relative;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -1141,6 +1141,140 @@ body.dark-mode .pre-review-badge-high_risk {
 
 .staff-pre-review-status-wrap .pre-review-badge {
     margin-left: 0;
+}
+
+/* Warning/high_risk badge used as a button that opens the queue reason card. */
+.pre-review-badge-clickable {
+    margin: 0;
+    font-family: inherit;
+    cursor: pointer;
+}
+
+.pre-review-badge-clickable:hover {
+    filter: brightness(0.97);
+}
+
+.pre-review-badge-clickable:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+}
+
+.pre-review-badge-clickable[aria-expanded="true"] {
+    box-shadow: inset 0 0 0 1px currentColor;
+}
+
+/* Queue reason card (Ön Kontrol Nedenleri): floats over the rows below the status badge. */
+.staff-pre-review-popover {
+    position: absolute;
+    top: calc(100% + 0.4rem);
+    left: 0;
+    z-index: 30;
+    display: grid;
+    gap: 0.6rem;
+    width: min(22rem, 80vw);
+    padding: 0.75rem;
+    border: 1px solid rgb(0 0 0 / 0.12);
+    border-radius: 0.6rem;
+    background: #ffffff;
+    box-shadow: 0 10px 28px rgb(0 0 0 / 0.16);
+    color: #1f2937;
+    font-size: 0.85rem;
+    font-weight: 400;
+    line-height: 1.45;
+    text-align: left;
+    white-space: normal;
+}
+
+.staff-pre-review-popover-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.staff-pre-review-popover-head strong {
+    font-size: 0.9rem;
+}
+
+.staff-pre-review-popover-close {
+    min-width: 1.8rem;
+    min-height: 1.8rem;
+    margin: 0;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 0.4rem;
+    background: transparent;
+    color: inherit;
+    font-size: 1.1rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.staff-pre-review-popover-close:hover {
+    background: rgb(0 0 0 / 0.06);
+}
+
+.staff-pre-review-popover-item {
+    display: grid;
+    gap: 0.35rem;
+    padding-top: 0.6rem;
+    border-top: 1px solid rgb(0 0 0 / 0.08);
+}
+
+.staff-pre-review-popover-item-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem 0.6rem;
+}
+
+.staff-pre-review-popover-doc {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.staff-pre-review-popover-preview {
+    min-height: 30px;
+    margin: 0;
+    padding: 0.25rem 0.6rem;
+    font-size: 0.8rem;
+    white-space: nowrap;
+}
+
+.staff-pre-review-popover-flags {
+    margin: 0;
+    padding: 0 0 0 1.1rem;
+    color: #374151;
+    overflow-wrap: anywhere;
+}
+
+.staff-pre-review-popover-empty {
+    margin: 0;
+    color: #6b7280;
+}
+
+body.dark-mode .staff-pre-review-popover {
+    border-color: rgb(255 255 255 / 0.14);
+    background: #1f2937;
+    box-shadow: 0 10px 28px rgb(0 0 0 / 0.45);
+    color: #e5e7eb;
+}
+
+body.dark-mode .staff-pre-review-popover-close:hover {
+    background: rgb(255 255 255 / 0.08);
+}
+
+body.dark-mode .staff-pre-review-popover-item {
+    border-top-color: rgb(255 255 255 / 0.12);
+}
+
+body.dark-mode .staff-pre-review-popover-flags {
+    color: #e5e7eb;
+}
+
+body.dark-mode .staff-pre-review-popover-empty {
+    color: #9ca3af;
 }
 
 .staff-pre-review-bar {

@@ -50,6 +50,15 @@ function createQueuePayload(items) {
 
 const encode = (text) => new TextEncoder().encode(text);
 
+/** Polls until the predicate is truthy (queue and detail renders are async); fails the test on timeout. */
+async function waitUntil(predicate, message) {
+    const deadline = Date.now() + 3000;
+    while (!predicate() && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.ok(predicate(), message);
+}
+
 /** Fake canvas whose pixels are white when the page was rendered blank, dark otherwise. */
 function createFakeCanvas(width, height) {
     const context = {
@@ -385,13 +394,10 @@ test('detail view runs Ön Kontrol, saves the result and shows flags and badges 
     root.querySelector('[data-action="open-detail"]').click();
     await new Promise((resolve) => setImmediate(resolve));
 
-    const runButton = root.querySelector('[data-staff-pre-review-run]');
-    assert.ok(runButton);
-    assert.equal(runButton.textContent, 'Ön Kontrolü Çalıştır (+ OCR)');
-    assert.equal(runButton.disabled, false);
-    assert.equal(root.querySelector('.doc-pre-review'), null);
+    // No manual run button: the check starts by itself because the application has no saved level yet.
+    assert.equal(root.querySelector('[data-staff-pre-review-run]'), null);
+    assert.equal([...root.querySelectorAll('button')].some((button) => button.textContent.includes('Ön Kontrolü Çalıştır')), false);
 
-    runButton.click();
     const deadline = Date.now() + 3000;
     while (!root.querySelector('.staff-pre-review-status')?.textContent.startsWith('Ön kontrol tamamlandı') && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 5));
@@ -636,10 +642,9 @@ test('queue auto-starts two-stage batch Ön Kontrol on unscanned rows without a 
         assert.ok(root.querySelector('.pre-review-badge-clean'), 'green badge rendered');
         assert.ok(root.querySelector('.pre-review-badge-warning'), 'yellow badge rendered');
         assert.ok(root.querySelector('.pre-review-badge-high_risk'), 'red badge rendered');
-        // Idle again: the manual button stays available for re-running the page.
-        const batchButton = root.querySelector('[data-action="batch-pre-review"]');
-        assert.equal(batchButton.disabled, false);
-        assert.equal(batchButton.textContent, 'Toplu Ön Kontrol (Bu sayfayı yenile · 4)');
+        // Idle after a finished run: the result message stays, and the bar has no buttons at all.
+        assert.equal(root.querySelector('[data-action="batch-pre-review"]'), null);
+        assert.equal(root.querySelector('.staff-batch-pre-review button'), null);
         await new Promise((resolve) => setTimeout(resolve, 20));
         assert.deepEqual(fetchedIds, ['app-001', 'app-002', 'app-003']);
     } finally {
@@ -647,4 +652,104 @@ test('queue auto-starts two-stage batch Ön Kontrol on unscanned rows without a 
         canvasPrototype.toBlob = originalToBlob;
         globalThis.fetch = originalFetch;
     }
+});
+
+test('queue high-risk badge opens a reason card with Turkish titles and flag messages; Önizle opens the detail and previews that document', async (context) => {
+    const { document, root } = createStaffDom();
+    installDocument(context, document);
+    const flaggedMessage = 'Belge yanlış alana yüklenmiş.';
+    const warningMessage = 'Form kısmen okunabiliyor.';
+    const baseApplication = {
+        passport_number: 'P123456', first_name: 'Ayşe', last_name: 'Yılmaz', application_type: 'renewal',
+        status: 'under_review', submitted_at: '2026-09-29T10:00:00.000Z', updated_at: '2026-09-30T10:00:00.000Z'
+    };
+    const flaggedApplication = {
+        ...baseApplication, id: 'app-001', student_number: 'STU-001', pre_review_level: 'high_risk',
+        pre_review_summary: {
+            by_code: {
+                passport: { level: 'high_risk', flags: [{ code: 'wrong_document_slot', level: 'high_risk', message: flaggedMessage }] },
+                photographs: { level: 'clean', flags: [] },
+                residence_application_form: { level: 'warning', flags: [{ code: 'partial_read', level: 'warning', message: warningMessage }] }
+            },
+            ocr_pages_used: 0
+        }
+    };
+    const cleanApplication = {
+        ...baseApplication, id: 'app-002', student_number: 'STU-002', pre_review_level: 'clean',
+        pre_review_summary: { by_code: {}, ocr_pages_used: 0 }
+    };
+    const documentItems = [
+        { code: 'passport', label_key: 'documentPassport', filename: 'passport.pdf', revision_number: 1, revision_status: 'submitted',
+            upload_status: 'finalized', scan_status: 'clean', access_available: true, can_request_resubmission: false },
+        { code: 'residence_application_form', label_key: 'documentResidenceApplicationForm', filename: 'form.pdf', revision_number: 1,
+            revision_status: 'submitted', upload_status: 'finalized', scan_status: 'clean', access_available: true, can_request_resubmission: false }
+    ];
+    const previewRequests = [];
+    const saved = [];
+    const api = {
+        async queryApplications() { return createQueuePayload([{ ...flaggedApplication }, { ...cleanApplication }]); },
+        async readApplicationDetail() { return { application: { ...flaggedApplication }, documents: documentItems.map((item) => ({ ...item })) }; },
+        async createPreviewCapability(applicationId, code) {
+            previewRequests.push([applicationId, code]);
+            return {
+                url: 'blob:https://portal.test/00000000-0000-4000-8000-000000000001',
+                expires_at: new Date(Date.now() + 60_000).toISOString(),
+                media_type: 'image/png',
+                blob: new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' })
+            };
+        },
+        async createArchiveManifest() { return { files: [] }; },
+        async readArchiveFile() { return new Response(new Uint8Array(0)); },
+        async savePreReview(applicationId, payload) { saved.push([applicationId, payload]); return {}; }
+    };
+    initWorkspaceNavigation();
+    initializeStaffApplicationsManager(root, api);
+    document.querySelector('.home-actions [data-workspace-view="applications"]').click();
+    await waitUntil(() => root.querySelector('.pre-review-badge-clickable'), 'the queue renders the clickable risk badge');
+
+    // Only the warning/high_risk row gets the button; the clean row keeps a plain badge.
+    assert.equal(root.querySelectorAll('.pre-review-badge-clickable').length, 1);
+    assert.equal(root.querySelector('tr[data-application-id="app-002"] .pre-review-badge-clean').tagName, 'SPAN');
+    const toggleSelector = 'tr[data-application-id="app-001"] [data-action="toggle-pre-review-card"]';
+    assert.equal(root.querySelector(toggleSelector).textContent, 'Riskli (2)');
+    assert.equal(root.querySelector(toggleSelector).getAttribute('aria-expanded'), 'false');
+    assert.equal(root.querySelector('.staff-pre-review-popover'), null);
+
+    root.querySelector(toggleSelector).click();
+    const card = root.querySelector('.staff-pre-review-popover');
+    assert.ok(card, 'clicking the badge opens the reason card');
+    assert.equal(card.getAttribute('role'), 'region');
+    assert.equal(card.getAttribute('aria-label'), 'Ön kontrol nedenleri');
+    assert.equal(card.querySelector('.staff-pre-review-popover-head strong').textContent, 'Ön Kontrol Nedenleri');
+    assert.equal(root.querySelector(toggleSelector).getAttribute('aria-expanded'), 'true');
+    // Clean documents are left out; titles come from PRE_REVIEW_DOCUMENT_LABELS.
+    assert.deepEqual(
+        [...card.querySelectorAll('.staff-pre-review-popover-doc')].map((node) => node.textContent),
+        ['Pasaport ve Vize', 'İkamet İzni Başvuru Formu']
+    );
+    assert.deepEqual(
+        [...card.querySelectorAll('.staff-pre-review-popover-flags li')].map((node) => node.textContent),
+        [flaggedMessage, warningMessage]
+    );
+    assert.equal(card.querySelector('.staff-pre-review-popover-empty'), null);
+
+    root.querySelector('[data-action="close-pre-review-card"]').click();
+    assert.equal(root.querySelector('.staff-pre-review-popover'), null);
+    root.querySelector(toggleSelector).click();
+    assert.ok(root.querySelector('.staff-pre-review-popover'), 'the badge reopens the card');
+
+    const previewButton = root.querySelector('.staff-pre-review-popover-preview[data-document-code="passport"]');
+    assert.equal(previewButton.textContent, 'Önizle');
+    previewButton.click();
+    await waitUntil(() => {
+        const preview = root.querySelector('.staff-document-preview');
+        return previewRequests.length === 1 && root.querySelector('.staff-application-detail-view') && preview
+            && !preview.textContent.includes('hazırlanıyor');
+    }, 'Önizle opens the detail view and the flagged document preview');
+    assert.deepEqual(previewRequests, [['app-001', 'passport']]);
+    assert.equal(root.querySelector('.staff-document-preview').getAttribute('aria-label'), 'Belge önizlemesi: passport.pdf');
+    assert.equal(root.querySelector('.staff-document-preview').textContent.includes('açılamadı'), false);
+    assert.equal(root.querySelector('.staff-pre-review-popover'), null);
+    // The application already has a saved level, so opening its detail does not re-run Ön Kontrol.
+    assert.deepEqual(saved, []);
 });
