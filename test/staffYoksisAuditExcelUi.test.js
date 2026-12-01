@@ -32,6 +32,16 @@ function attachFakeFile(window, input, fileName, size = 128) {
     return fakeFile;
 }
 
+// Today's date in the YÖKSİS DD.MM.YYYY format, using the Istanbul calendar day.
+function todayTrDate() {
+    return new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Europe/Istanbul',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric'
+    }).format(new Date()).replace(/\//g, '.');
+}
+
 test('yetkili/index.html #view-yoksis-audit includes Excel upload controls and preserves backup scan button', () => {
     const { dom, root } = createDomFromYetkili();
     assert.ok(root, '#view-yoksis-audit should exist');
@@ -124,9 +134,12 @@ test('latest import line renders formatted staff/date/count and handles null res
 
 test('Excel upload displays summary, rejected rows as plain text, stale warning when older than 24h, and sends final:true', async () => {
     const { dom, window, root } = createDomFromYetkili();
+    // 'Göç Son Sorgu Tarihi' (index 12) is refreshed to today so the 7-day staleness warning stays off.
+    const today = todayTrDate();
+    const freshRows = fixture.rows.map((row) => row.map((cell, i) => (i === 12 && cell ? today : cell)));
     const aoa = [
         fixture.headers,
-        ...fixture.rows,
+        ...freshRows,
         [
             '2026-00-0000099',
             '<img src=x onerror=alert(1)>',
