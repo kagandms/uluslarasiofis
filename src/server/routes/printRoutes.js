@@ -7,7 +7,8 @@ import { requireStaff } from '../auth/staffAuth.js';
 import { ApiError } from '../domain/errors.js';
 import {
     MAX_PRINT_BYTES, PRINT_FAILURE_RETENTION_MS, PRINT_HEARTBEAT_MAX_AGE_MS, PRINT_ROW_RETENTION_MS,
-    PRINT_UPLOAD_TTL_MS, readPrintLimits, readPrintOptionCapabilities, validatePrintMagicBytes, validatePrintUpload
+    PRINT_UPLOAD_TTL_MS, isPublicPrintScheduleOpen, readPrintLimits, readPrintOptionCapabilities,
+    readPublicPrintLimits, validatePrintMagicBytes, validatePrintUpload
 } from '../domain/printPolicy.js';
 import { createRateLimitRepository } from '../repositories/d1/rateLimitRepository.js';
 import { createPrintRepository } from '../repositories/d1/printRepository.js';
@@ -38,21 +39,33 @@ function createStorage(environment) {
     });
 }
 
+function toPublicLimitsDto(publicLimits) {
+    return { max_copies: publicLimits.maxCopies, max_page_copies: publicLimits.maxPageCopies };
+}
+
 export async function readPublicPrintStatus(request, environment) {
     requireMethod(request, 'GET');
-    if (!isPrintEnabled(environment)) return { available: false, options: readPrintOptionCapabilities(environment) };
+    if (!isPrintEnabled(environment)) {
+        return { available: false, options: readPrintOptionCapabilities(environment, 0, { isPublic: true }) };
+    }
     const repository = createPrintRepository(environment.DB);
     await enforceRateLimit({ rateLimits: createRateLimitRepository(environment.DB) }, request,
         { endpoint: 'print-status', maxRequests: 60, windowSeconds: 60 });
     const limits = readPrintLimits(environment);
+    const publicLimits = toPublicLimitsDto(readPublicPrintLimits(environment));
     const status = await repository.readPublicStatus(new Date().toISOString(), limits);
-    const options = readPrintOptionCapabilities(environment, status.settingsProtocol);
+    const options = readPrintOptionCapabilities(environment, status.settingsProtocol, { isPublic: true });
+    if (!isPublicPrintScheduleOpen(environment, new Date())) {
+        return { available: false, outside_hours: true, queue_paused: status.queuePaused, options, limits: publicLimits };
+    }
     if (!limits.isValid || !environment.PRINT_FILES || !environment.R2_ACCOUNT_ID || !environment.PRINT_BUCKET_NAME
-        || !environment.PRINT_R2_ACCESS_KEY_ID || !environment.PRINT_R2_SECRET_ACCESS_KEY) return { available: false, options };
-    return { available: status.available, queue_paused: status.queuePaused, options, limits: status.limits };
+        || !environment.PRINT_R2_ACCESS_KEY_ID || !environment.PRINT_R2_SECRET_ACCESS_KEY) {
+        return { available: false, options, limits: publicLimits };
+    }
+    return { available: status.available, queue_paused: status.queuePaused, options, limits: publicLimits };
 }
 
-async function readPrintUpload(request, environment, repository) {
+async function readPrintUpload(request, environment, repository, { isPublic = false } = {}) {
     const body = await readJsonBody(request, 2048);
     const allowedKeys = ['byte_size', 'color_mode', 'copies', 'duplex', 'idempotency_key', 'media_type',
         'orientation', 'paper_size', 'tracking_token', 'upload_token'];
@@ -63,7 +76,7 @@ async function readPrintUpload(request, environment, repository) {
     const limits = readPrintLimits(environment);
     if (!limits.isValid) throw new ApiError(503, 'PRINT_UNAVAILABLE', 'Yazdırma şu anda kullanılamıyor.', true);
     const status = await repository.readPublicStatus(now, limits);
-    const upload = validatePrintUpload(body, readPrintOptionCapabilities(environment, status.settingsProtocol));
+    const upload = validatePrintUpload(body, readPrintOptionCapabilities(environment, status.settingsProtocol, { isPublic }));
     requirePrintUatUpload(body, environment);
     return { now, upload, idempotencyKey: requireToken(body.idempotency_key),
         uploadToken: requireToken(body.upload_token), trackingToken: requireToken(body.tracking_token) };
@@ -115,14 +128,14 @@ function createPrintUploadCapability(jobId, uploadToken, staffActor, contentType
  * @returns {Promise<object>} Job state and its upload instructions.
  * @throws {ApiError} When input, availability or UAT authorization is invalid.
  */
-async function createPrintUploadIntent(request, environment, staffActor = null) {
+async function createPrintUploadIntent(request, environment, staffActor = null, { isPublic = false } = {}) {
     requireMethod(request, 'POST');
     requireSameOrigin(request);
     const storage = createStorage(environment);
     const repository = createPrintRepository(environment.DB);
     await enforceRateLimit({ rateLimits: createRateLimitRepository(environment.DB) }, request,
         { endpoint: staffActor ? 'staff-print-upload' : 'print-upload', maxRequests: 20, windowSeconds: 120 });
-    const context = await readPrintUpload(request, environment, repository);
+    const context = await readPrintUpload(request, environment, repository, { isPublic });
     const intent = await preparePrintIntent(request, environment, context, staffActor);
     const job = await repository.createUploadIntent(intent);
     if (!job) {
@@ -137,9 +150,14 @@ async function createPrintUploadIntent(request, environment, staffActor = null) 
     return { job_id: job.id, status: job.status, upload: capability };
 }
 
-/** Creates a student print job or an authenticated staff print job using the shared upload contract. */
+/** Creates a student print job; public hours and public copy limits apply only on this path. */
 export async function createPublicPrintUploadIntent(request, environment) {
-    return createPrintUploadIntent(request, environment);
+    requireMethod(request, 'POST');
+    requireSameOrigin(request);
+    if (!isPublicPrintScheduleOpen(environment, new Date())) {
+        throw new ApiError(503, 'PRINT_OUTSIDE_HOURS', 'Yazdırma hizmeti hafta içi 09:00–18:00 saatleri arasında açıktır.', true);
+    }
+    return createPrintUploadIntent(request, environment, null, { isPublic: true });
 }
 
 /** Creates a print job attributed to the already-authorized staff session. */
@@ -147,15 +165,21 @@ export async function createStaffPrintUploadIntent(request, environment, staffAc
     return createPrintUploadIntent(request, environment, staffActor);
 }
 
-async function streamPrintUpload(request, environment, jobId) {
+async function streamPrintUpload(request, environment, jobId, { isPublic = false } = {}) {
     requireMethod(request, 'PUT');
     requireSameOrigin(request);
     if (!request.body || !['application/pdf', 'image/jpeg', 'image/png'].includes(request.headers.get('Content-Type'))) {
         throw new ApiError(409, 'PRINT_UPLOAD_INVALID', 'Dosya yeniden seçin.');
     }
     const repository = createPrintRepository(environment.DB);
-    await enforceRateLimit({ rateLimits: createRateLimitRepository(environment.DB) }, request,
-        { endpoint: 'print-upload-body', maxRequests: 5, windowSeconds: 300 });
+    const rateLimits = createRateLimitRepository(environment.DB);
+    if (isPublic) {
+        // Public bodies share a per-IP budget that cannot be spent by staff uploads (separate endpoint keys).
+        await enforceRateLimit({ rateLimits }, request, { endpoint: 'print-upload-body', maxRequests: 4, windowSeconds: 300 });
+        await enforceRateLimit({ rateLimits }, request, { endpoint: 'print-upload-hourly', maxRequests: 15, windowSeconds: 3600 });
+    } else {
+        await enforceRateLimit({ rateLimits }, request, { endpoint: 'staff-print-upload-body', maxRequests: 5, windowSeconds: 300 });
+    }
     const tokenHash = await hashValue(requireToken(request.headers.get('X-Print-Upload-Token')));
     const job = await repository.findUploadIntent({ id: jobId, tokenHash, now: new Date().toISOString() });
     if (!job || job.media_type !== request.headers.get('Content-Type')) {
@@ -203,7 +227,7 @@ async function streamPrintUpload(request, environment, jobId) {
 
 /** Streams a public upload through the Worker with an exact declared-byte limit. */
 export async function uploadPublicPrintDocument(request, environment, jobId) {
-    return streamPrintUpload(request, environment, jobId);
+    return streamPrintUpload(request, environment, jobId, { isPublic: true });
 }
 
 /** Streams a staff upload through the Worker after its staff route authorizes the session. */

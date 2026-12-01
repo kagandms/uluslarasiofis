@@ -1,7 +1,7 @@
 import { buildPrintIntentStatement } from './print-intent-statement.js';
 import {
     DEFAULT_PRINT_LIMITS, MAX_PENDING_PRINT_JOBS, PRINT_FAILURE_RETENTION_MS, PRINT_LEASE_MS, PRINT_MAX_ATTEMPTS,
-    PRINT_ROW_RETENTION_MS, PRINT_SUCCESS_RETENTION_MS
+    PRINT_ROW_RETENTION_MS, PRINT_SUCCESS_RETENTION_MS, PUBLIC_PRINT_MAX_PENDING_JOBS
 } from '../../domain/printPolicy.js';
 
 function addMilliseconds(value, amount) {
@@ -11,11 +11,18 @@ function addMilliseconds(value, amount) {
 export function createPrintRepository(database) {
     if (!database) throw new TypeError('A D1 database binding is required.');
     return Object.freeze({
-        async readPublicStatus(now, limits = DEFAULT_PRINT_LIMITS, excludedJobId = null) {
-            const [heartbeat, queue, controls] = await Promise.all([
+        /**
+         * Reads public availability. Receipt jobs (source 'staff') call this with publicCap: false so a
+         * full public queue never blocks staff printing.
+         */
+        async readPublicStatus(now, limits = DEFAULT_PRINT_LIMITS, excludedJobId = null, { publicCap = true } = {}) {
+            const [heartbeat, queue, publicQueue, controls] = await Promise.all([
                 database.prepare(`SELECT health, seen_at, settings_protocol FROM printer_heartbeats
                     ORDER BY seen_at DESC LIMIT 1`).first(),
                 database.prepare(`SELECT count(*) AS count FROM print_jobs WHERE status IN
+                    ('uploading','queued','leased','ready','submission_started') AND cleanup_status='none'
+                    AND (? IS NULL OR id<>?)`).bind(excludedJobId, excludedJobId).first(),
+                database.prepare(`SELECT count(*) AS count FROM print_jobs WHERE source='student' AND status IN
                     ('uploading','queued','leased','ready','submission_started') AND cleanup_status='none'
                     AND (? IS NULL OR id<>?)`).bind(excludedJobId, excludedJobId).first(),
                 database.prepare(`SELECT is_paused FROM print_queue_controls WHERE id='global'`).first()
@@ -23,8 +30,9 @@ export function createPrintRepository(database) {
             const heartbeatAge = heartbeat ? Date.parse(now) - Date.parse(heartbeat.seen_at) : Infinity;
             const heartbeatIsFresh = heartbeat && heartbeat.health === 'ready' && heartbeatAge >= -30_000 && heartbeatAge <= 60_000;
             const settingsProtocol = heartbeatIsFresh ? heartbeat?.settings_protocol || 0 : 0;
-            return { available: Boolean(heartbeatIsFresh && queue.count < MAX_PENDING_PRINT_JOBS && limits.isValid
-                    && controls?.is_paused === 0), queuePaused: controls?.is_paused !== 0,
+            const publicQueueOpen = !publicCap || publicQueue.count < PUBLIC_PRINT_MAX_PENDING_JOBS;
+            return { available: Boolean(heartbeatIsFresh && queue.count < MAX_PENDING_PRINT_JOBS && publicQueueOpen
+                    && limits.isValid && controls?.is_paused === 0), queuePaused: controls?.is_paused !== 0,
                 settingsProtocol, limits: { max_copies: settingsProtocol >= 2 ? limits.maxCopies : Math.min(limits.maxCopies, 3),
                     max_page_copies: limits.maxPageCopies } };
         },

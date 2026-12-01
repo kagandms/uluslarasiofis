@@ -104,7 +104,7 @@ export async function resumeReceiptPrint(context, attempt) {
     const receipt = await context.receipts.receipt(attempt.receipt_id);
     if (receipt.metadata_version!==context.intake.metadata_version) throw new ApiError(409,'RECEIPT_STALE','Bilgiler değişti; eski işi iptal edip yeni A4 hazırlayın.');
     const repository = createPrintRepository(context.environment.DB);
-    const status = await repository.readPublicStatus(context.now,readPrintLimits(context.environment),job.id);
+    const status = await repository.readPublicStatus(context.now,readPrintLimits(context.environment),job.id,{publicCap:false});
     if (!status.available) throw new ApiError(503,status.queuePaused?'PRINT_QUEUE_PAUSED':'PRINT_UNAVAILABLE','Yazıcı veya kuyruk kullanılamıyor.',true);
     await copyPrintObject(context,receipt,job);
     const queued = await repository.markQueued({id:job.id,tokenHash:job.upload_token_hash,now:context.now,requiresQueueOpen:true,

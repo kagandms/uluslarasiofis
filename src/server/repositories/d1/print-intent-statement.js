@@ -1,4 +1,4 @@
-import { MAX_PENDING_PRINT_JOBS } from '../../domain/printPolicy.js';
+import { MAX_PENDING_PRINT_JOBS, PUBLIC_PRINT_MAX_PENDING_JOBS } from '../../domain/printPolicy.js';
 
 /** Builds the shared atomic queue reservation statement. @param {D1Database} database Binding. @param {object} input Validated intent. @returns {object} Bound statement. */
 export function buildPrintIntentStatement(database, input) {
@@ -9,6 +9,8 @@ export function buildPrintIntentStatement(database, input) {
             ) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'uploading',?,?,?,?,?
               WHERE (SELECT count(*) FROM print_jobs WHERE status IN
                     ('uploading','queued','leased','ready','submission_started') AND cleanup_status='none') < ?
+                AND (? <> 'student' OR (SELECT count(*) FROM print_jobs WHERE source='student' AND status IN
+                    ('uploading','queued','leased','ready','submission_started') AND cleanup_status='none') < ?)
                 AND (SELECT health FROM printer_heartbeats ORDER BY seen_at DESC LIMIT 1)='ready'
                 AND (SELECT seen_at FROM printer_heartbeats ORDER BY seen_at DESC LIMIT 1)>=?
                 AND (SELECT settings_protocol FROM printer_heartbeats ORDER BY seen_at DESC LIMIT 1)>=?
@@ -20,6 +22,7 @@ export function buildPrintIntentStatement(database, input) {
                 input.duplex, input.orientation || 'portrait', input.source || 'student', input.createdByStaffId || null,
                 input.createdByStaffRole || null,
                 input.now, input.now, input.now, input.expiresAt, input.purgeAfter,
-                MAX_PENDING_PRINT_JOBS, input.heartbeatCutoff, input.requiredProtocol || 0,
+                MAX_PENDING_PRINT_JOBS, input.source || 'student', PUBLIC_PRINT_MAX_PENDING_JOBS,
+                input.heartbeatCutoff, input.requiredProtocol || 0,
                 input.uatExpiresAt || null, input.uatExpiresAt || null);
 }

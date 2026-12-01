@@ -7,6 +7,16 @@ export const MAX_PRINT_COPIES = 50;
 export const MAX_PRINT_PAGE_COPIES = 1000;
 export const DEFAULT_PRINT_LIMITS = Object.freeze({ maxCopies: 50, maxPageCopies: 200, isValid: true });
 export const MAX_PENDING_PRINT_JOBS = 50;
+// Public (student /yazdir) jobs get tighter caps than staff jobs; staff keeps the limits above.
+export const PUBLIC_PRINT_MAX_COPIES = 3;
+export const PUBLIC_PRINT_MAX_PAGE_COPIES = 20;
+export const PUBLIC_PRINT_MAX_PENDING_JOBS = 10;
+const PUBLIC_PRINT_TIME_ZONE = 'Europe/Istanbul';
+const PUBLIC_PRINT_OPEN_WEEKDAYS = new Set(['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
+const PUBLIC_PRINT_OPEN_HOUR = 9;
+const PUBLIC_PRINT_CLOSE_HOUR = 18;
+const publicPrintClock = new Intl.DateTimeFormat('en-US', { timeZone: PUBLIC_PRINT_TIME_ZONE,
+    weekday: 'short', hour: '2-digit', hourCycle: 'h23' });
 export const PRINT_HEARTBEAT_MAX_AGE_MS = 60_000;
 export const PRINT_UPLOAD_TTL_MS = 10 * 60_000;
 export const PRINT_SUCCESS_RETENTION_MS = 15 * 60_000;
@@ -37,10 +47,43 @@ function readConfiguredLimit(value, fallback, maximum) {
     return { value: parsed, isValid: true };
 }
 
-export function readPrintOptionCapabilities(environment = {}, settingsProtocol = 0) {
+/** Caps the configured staff limits for student/public submissions without raising them. */
+export function readPublicPrintLimits(environment = {}) {
+    const limits = readPrintLimits(environment);
+    return Object.freeze({ maxCopies: Math.min(limits.maxCopies, PUBLIC_PRINT_MAX_COPIES),
+        maxPageCopies: Math.min(limits.maxPageCopies, PUBLIC_PRINT_MAX_PAGE_COPIES), isValid: limits.isValid });
+}
+
+/** True only on Mon–Fri 09:00 through 17:59 in Europe/Istanbul. */
+export function isWithinPublicPrintHours(now = new Date()) {
+    if (Number.isNaN(now.getTime())) return false;
+    const parts = publicPrintClock.formatToParts(now);
+    const weekday = parts.find((part) => part.type === 'weekday')?.value;
+    const hour = Number(parts.find((part) => part.type === 'hour')?.value);
+    return PUBLIC_PRINT_OPEN_WEEKDAYS.has(weekday) && hour >= PUBLIC_PRINT_OPEN_HOUR && hour < PUBLIC_PRINT_CLOSE_HOUR;
+}
+
+/**
+ * Enforces public hours in production (or when PRINT_HOURS_ENFORCED=true). Other environments stay open so
+ * tests and local development never depend on the wall clock. PRINT_NOW_ISO pins "now" for deterministic tests.
+ */
+export function isPublicPrintScheduleOpen(environment = {}, now = new Date()) {
+    const pinnedNow = parsePinnedIsoDate(environment.PRINT_NOW_ISO);
+    const effectiveNow = pinnedNow ?? now;
+    const enforced = environment.APP_ENV === 'production' || environment.PRINT_HOURS_ENFORCED === 'true';
+    return enforced ? isWithinPublicPrintHours(effectiveNow) : true;
+}
+
+function parsePinnedIsoDate(value) {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T/.test(value)) return null;
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+export function readPrintOptionCapabilities(environment = {}, settingsProtocol = 0, { isPublic = false } = {}) {
     const agentSupportsSettings = settingsProtocol >= 1;
     const orientationModes = settingsProtocol >= 3 ? ['portrait', 'landscape'] : ['portrait'];
-    const limits = readPrintLimits(environment);
+    const limits = isPublic ? readPublicPrintLimits(environment) : readPrintLimits(environment);
     return Object.freeze({
         paper_sizes: Object.freeze(environment.PRINT_ENABLE_A3 === 'true' && agentSupportsSettings ? ['A4', 'A3'] : ['A4']),
         color_modes: Object.freeze(environment.PRINT_ENABLE_COLOR === 'true' && agentSupportsSettings

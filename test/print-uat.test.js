@@ -180,7 +180,7 @@ test('UAT availability and job tracking require staff while machine claims still
     const status = await staff.json();
     assert.equal(status.available, true);
     assert.equal(status.options.limits.max_copies, 1);
-    assert.equal(status.options.limits.max_page_copies, 200);
+    assert.equal(status.options.limits.max_page_copies, 20);
     assert.equal(anonymous.status, 200);
     assert.equal((await anonymous.json()).available, false);
     assert.equal(tracking.status, 401);

@@ -224,7 +224,7 @@ test('public availability stays false when the isolated print bucket is not conf
     assert.equal(status.available, false);
     assert.deepEqual(status.options, {
         paper_sizes: ['A4'], color_modes: ['monochrome'], duplex_modes: ['simplex'],
-        orientations: ['portrait'], limits: { max_copies: 3, max_page_copies: 200 }
+        orientations: ['portrait'], limits: { max_copies: 3, max_page_copies: 20 }
     });
 });
 
@@ -249,7 +249,7 @@ test('configured print settings are stored and returned to the printer claim', a
     const legacyStatusResponse = await worker.fetch(request('/api/public/print/status'), environment);
     assert.deepEqual((await legacyStatusResponse.json()).options, {
         paper_sizes: ['A4'], color_modes: ['monochrome'], duplex_modes: ['simplex'],
-        orientations: ['portrait'], limits: { max_copies: 3, max_page_copies: 200 }
+        orientations: ['portrait'], limits: { max_copies: 3, max_page_copies: 20 }
     });
     const heartbeatResponse = await worker.fetch(request('/api/printer/heartbeat', {
         method: 'POST', body: { health: 'ready', printer_id: 'office-printer', printer_name: 'Uluslararası Ofis',
@@ -259,7 +259,7 @@ test('configured print settings are stored and returned to the printer claim', a
     const capableStatusResponse = await worker.fetch(request('/api/public/print/status'), environment);
     assert.deepEqual((await capableStatusResponse.json()).options, {
         paper_sizes: ['A4', 'A3'], color_modes: ['monochrome', 'color'], duplex_modes: ['simplex', 'duplexlong'],
-        orientations: ['portrait', 'landscape'], limits: { max_copies: 50, max_page_copies: 200 }
+        orientations: ['portrait', 'landscape'], limits: { max_copies: 3, max_page_copies: 20 }
     });
     const tokens = { idempotency_key: 'd'.repeat(64), tracking_token: 'e'.repeat(64), upload_token: 'f'.repeat(64) };
     const intentResponse = await worker.fetch(request('/api/public/print/upload-intents', {
@@ -291,7 +291,7 @@ test('configured print settings are stored and returned to the printer claim', a
     assert.equal(claimed.duplex, 'duplexlong');
 });
 
-test('protocol 3 carries landscape and higher copies while protocol 2 cannot claim landscape jobs', async () => {
+test('protocol 3 carries public landscape jobs while protocol 2 cannot claim them', async () => {
     const { environment, database, objects } = createEnvironment({
         PRINT_MAX_COPIES_PER_JOB: '50', PRINT_MAX_PAGE_COPIES: '200'
     });
@@ -302,7 +302,7 @@ test('protocol 3 carries landscape and higher copies while protocol 2 cannot cla
     assert.equal((await heartbeat(3)).status, 200);
     const tokens = { idempotency_key: '1'.repeat(64), tracking_token: '2'.repeat(64), upload_token: '3'.repeat(64) };
     const intentResponse = await worker.fetch(request('/api/public/print/upload-intents', {
-        method: 'POST', body: { byte_size: 8, copies: 25, media_type: 'application/pdf', paper_size: 'A4',
+        method: 'POST', body: { byte_size: 8, copies: 3, media_type: 'application/pdf', paper_size: 'A4',
             color_mode: 'monochrome', duplex: 'simplex', orientation: 'landscape', ...tokens }
     }), environment);
     assert.equal(intentResponse.status, 200);
@@ -327,18 +327,18 @@ test('protocol 3 carries landscape and higher copies while protocol 2 cannot cla
         method: 'POST', body: { runner_id: 'runner-1' }, headers: printerHeaders()
     }), environment);
     const claimed = (await newAgentClaim.json()).job;
-    assert.equal(claimed.copies, 25);
+    assert.equal(claimed.copies, 3);
     assert.equal(claimed.orientation, 'landscape');
 });
 
-test('Worker rejects a verified page count that exceeds the configured impression budget', async () => {
+test('Worker rejects a verified public page count that exceeds the public impression budget', async () => {
     const { environment, database, objects } = createEnvironment();
     const repository = createPrintRepository(database);
     await repository.heartbeat({ printerId: 'office-printer', runnerId: 'runner-1', health: 'ready',
         printerName: 'Uluslararası Ofis', settingsProtocol: 2, now: new Date().toISOString() });
     const tokens = { idempotency_key: '4'.repeat(64), tracking_token: '5'.repeat(64), upload_token: '6'.repeat(64) };
     const intentResponse = await worker.fetch(request('/api/public/print/upload-intents', {
-        method: 'POST', body: { byte_size: 8, copies: 11, media_type: 'application/pdf', paper_size: 'A4',
+        method: 'POST', body: { byte_size: 8, copies: 3, media_type: 'application/pdf', paper_size: 'A4',
             color_mode: 'monochrome', duplex: 'simplex', orientation: 'portrait', ...tokens }
     }), environment);
     const intent = await intentResponse.json();
@@ -354,7 +354,7 @@ test('Worker rejects a verified page count that exceeds the configured impressio
     }), environment);
     const claimed = (await claim.json()).job;
     const result = await worker.fetch(request(`/api/printer/jobs/${intent.job_id}/validation-result`, {
-        method: 'POST', body: { status: 'ready', page_count: 20 },
+        method: 'POST', body: { status: 'ready', page_count: 7 },
         headers: printerHeaders(PRINTER_SECRET, { 'X-Print-Lease': claimed.lease_token })
     }), environment);
 

@@ -2,7 +2,7 @@ import { ApiError } from '../domain/errors.js';
 import { requirePrintUatContent, readPrintUatPolicy, readPrintUatDeadline } from '../domain/print-uat-policy.js';
 import { readPrintUatJobId } from '../repositories/d1/print-uat-repository.js';
 import { requirePrintUatJob } from '../services/print-uat-job.js';
-import { MAX_PRINT_BYTES, MAX_PRINT_PAGES, readPrintLimits, validatePrintResult } from '../domain/printPolicy.js';
+import { MAX_PRINT_BYTES, MAX_PRINT_PAGES, PUBLIC_PRINT_MAX_PAGE_COPIES, readPrintLimits, validatePrintResult } from '../domain/printPolicy.js';
 import { createPrintRepository } from '../repositories/d1/printRepository.js';
 import { createPrintStorage } from '../storage/printStorage.js';
 import { readJsonBody } from '../http/requestBody.js';
@@ -173,13 +173,16 @@ async function handleJobRequest(request, environment, repository, jobId, action)
         }
         const limits = readPrintLimits(environment);
         if (!limits.isValid) throw new ApiError(503, 'PRINT_UNAVAILABLE', 'Yazdırma şu anda kullanılamıyor.', true);
-        if (body.page_count * job.copies > limits.maxPageCopies) {
+        // Student (public) jobs use the tighter page-copy budget; staff jobs keep the configured limit.
+        const maxPageCopies = job.source === 'student'
+            ? Math.min(limits.maxPageCopies, PUBLIC_PRINT_MAX_PAGE_COPIES) : limits.maxPageCopies;
+        if (body.page_count * job.copies > maxPageCopies) {
             await repository.markValidationFailed({ id: jobId, tokenHash, resultCode: 'page_copy_budget_exceeded',
                 now: new Date().toISOString() });
             return { ready: false, result_code: 'page_copy_budget_exceeded' };
         }
         if (!await repository.markReady({ id: jobId, tokenHash, pageCount: body.page_count,
-            maxPageCopies: limits.maxPageCopies, now: new Date().toISOString(),
+            maxPageCopies, now: new Date().toISOString(),
             uatExpiresAt: readPrintUatDeadline(environment) })) {
             throw new ApiError(409, 'PRINT_LEASE_INVALID', 'Yazdırma işi artık bu agent tarafından sahiplenilemiyor.');
         }
