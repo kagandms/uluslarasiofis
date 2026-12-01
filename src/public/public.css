@@ -258,6 +258,7 @@ a { color: inherit; }
 .application-document-card:hover { border-color: var(--public-burgundy-border); }
 .application-document-card h3 { margin: 0; font-size: 1.05rem; overflow-wrap: anywhere; word-break: break-word; }
 .application-document-card > p:not(.document-upload-status) { margin: 0; color: #59616d; line-height: 1.55; overflow-wrap: anywhere; word-break: break-word; }
+.application-document-card > p.document-upload-help-emphasis { font-weight: 800; text-transform: uppercase; color: var(--public-burgundy); letter-spacing: 0.01em; }
 .requirement-badge { width: fit-content; padding: 0.2rem 0.55rem; border-radius: 99px; background: #f0f1f3; color: #4c5562; font-size: 0.75rem; font-weight: 700; }
 .requirement-badge.is-required { background: var(--public-burgundy-soft); color: var(--public-burgundy); border: 1px solid var(--public-burgundy-border); }
 .document-upload-status, .application-document-filename { margin: 0; color: #586170; font-size: 0.9rem; overflow-wrap: anywhere; word-break: break-word; }

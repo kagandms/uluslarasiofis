@@ -38,7 +38,7 @@ const MESSAGES = Object.freeze({
     registrationMissing: 'e-İkamet başvuru numarası okunamadı.',
     formDeadlineExceeded: 'e-İkamet başvurusunun üzerinden 30 günden fazla geçmiş.',
     formDeadlineNear: '30 günlük Göç İdaresi gönderim süresinin bitimine az kaldı.',
-    formPageCountIncomplete: 'İkamet izni başvuru formunun en az ilk 2 sayfası yüklenmelidir.',
+    formPageCountIncomplete: 'İkamet izni başvuru formunun 4 sayfasının tamamı yüklenmelidir.',
     applicationTypeMismatch: 'Başvuru formundaki başvuru türü seçilen başvuru türüyle uyuşmuyor.',
     passportIdentityMissing: 'Pasaport kimlik/fotoğraflı sayfası bulunamadı.',
     passportExpired: 'Pasaport geçerlilik süresi dolmuş.',
@@ -249,7 +249,7 @@ function checkResidenceApplicationForm(doc, env, flags) {
         }
     }
 
-    if (typeof doc.pageCount === 'number' && doc.pageCount < 2) {
+    if (typeof doc.pageCount === 'number' && doc.pageCount < 4) {
         flags.push(makeFlag('form_page_count', RISK_LEVELS.HIGH_RISK, MESSAGES.formPageCountIncomplete));
     }
 

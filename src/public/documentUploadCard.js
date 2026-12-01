@@ -185,6 +185,7 @@ export function populateDocumentCard(card, requirement, state, options = {}) {
         requirement.description_key || '',
         requirement.description_key ? (messages[requirement.description_key] || '') : ''
     );
+    if (requirement.code === 'residence_application_form') description.classList.add('document-upload-help-emphasis');
     const statusKey = isDeleting ? 'deleteInProgress' : (task?.errorKey || getDocumentStatusKey(requirement, task));
     const status = createTranslatedElement(document, 'p', statusKey, messages[statusKey] || messages.documentNotUploaded);
     status.className = 'document-upload-status';

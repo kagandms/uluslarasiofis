@@ -165,7 +165,7 @@ test('residence form with 4 pages is clean', () => {
         { level: 'clean', flags: [] });
 });
 
-const FORM_PAGE_COUNT_MESSAGE = 'İkamet izni başvuru formunun en az ilk 2 sayfası yüklenmelidir.';
+const FORM_PAGE_COUNT_MESSAGE = 'İkamet izni başvuru formunun 4 sayfasının tamamı yüklenmelidir.';
 
 test('residence form with 1 page is high risk even when application number and date are present', () => {
     const result = evaluateDocumentPreReview({
@@ -208,10 +208,11 @@ test('single-page residence form keeps high risk when a date is supplied without
     assert.deepEqual(result.flags, [{ code: 'form_page_count', level: 'high_risk', message: FORM_PAGE_COUNT_MESSAGE }]);
 });
 
-test('residence form with 2 or 3 pages is clean on page count', () => {
+test('residence form with 2 or 3 pages is high risk', () => {
     for (const pageCount of [2, 3]) {
         const result = evaluateDocumentPreReview({ code: 'residence_application_form', pageCount, extractedText: 'Başvuru No: 2026-11-12345' }, ctx);
-        assert.deepEqual(result, { level: 'clean', flags: [] }, `pageCount ${pageCount}`);
+        assert.equal(result.level, 'high_risk', `pageCount ${pageCount}`);
+        assert.deepEqual(result.flags, [{ code: 'form_page_count', level: 'high_risk', message: FORM_PAGE_COUNT_MESSAGE }]);
     }
 });
 
