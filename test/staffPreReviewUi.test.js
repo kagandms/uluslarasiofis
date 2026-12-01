@@ -1054,6 +1054,57 @@ test('batch Ön Kontrol skips an application another PC already reviewed: no OCR
     assert.equal(queryCalls.some((query) => query.pre_review === 'unscanned'), false);
 });
 
+test('background Ön Kontrol starts on any staff screen without opening the queue and scans every unscanned application', async (context) => {
+    const { document, root } = createStaffDom();
+    installDocument(context, document);
+    // Documents are empty, so no PDF is read and every application gets a clean level.
+    document.defaultView.pdfjsLib = createPdfJsMock({});
+    const ids = ['app-001', 'app-002', 'app-003'];
+    const levels = new Map(ids.map((id) => [id, null]));
+    const baseApplication = {
+        passport_number: 'P123456', first_name: 'Ayşe', last_name: 'Yılmaz',
+        application_type: 'renewal', status: 'under_review', submitted_at: '2026-09-29T10:00:00.000Z',
+        updated_at: '2026-09-30T10:00:00.000Z'
+    };
+    const queryCalls = [];
+    const saved = [];
+    const viewEvents = [];
+    document.addEventListener('workspace:view-changed', (event) => viewEvents.push(event.detail?.viewName));
+    const api = {
+        async queryApplications(query) {
+            queryCalls.push(query);
+            const unscanned = ids.filter((id) => !levels.get(id));
+            const start = (query.page - 1) * query.page_size;
+            const pageIds = unscanned.slice(start, start + query.page_size);
+            return {
+                ...createQueuePayload(pageIds.map((id) => ({ ...baseApplication, id, student_number: `STU-${id}` }))),
+                pre_review_progress: { scanned: ids.length - unscanned.length, total: ids.length }
+            };
+        },
+        async getApplication(applicationId) {
+            return { application: { ...baseApplication, id: applicationId, pre_review_summary: null }, documents: [] };
+        },
+        async createArchiveManifest() { return { files: [] }; },
+        async readArchiveFile() { return new Response(new Uint8Array(0)); },
+        async savePreReview(applicationId, payload) {
+            saved.push([applicationId, payload.overall_level]);
+            levels.set(applicationId, payload.overall_level);
+            return {};
+        }
+    };
+    // No view change is dispatched: the staff member never opens the applications queue.
+    initializeStaffApplicationsManager(root, api, { autoStartBackground: true, backgroundStartDelayMs: 0 });
+
+    await waitUntil(() => saved.length === ids.length, 'the background scanner saves a result for every unscanned application');
+    // The probe asks for one unscanned application; the backlog is then read as unscanned pages only.
+    assert.deepEqual(queryCalls[0], { status: 'all', pre_review: 'unscanned', page: 1, page_size: 1 });
+    assert.ok(queryCalls.every((query) => query.pre_review === 'unscanned'), 'every server request is an unscanned probe or page');
+    assert.deepEqual(saved.map(([applicationId]) => applicationId).sort(), ids);
+    assert.deepEqual(viewEvents, []);
+    // The queue is not loaded, so the batch bar is not drawn on this (hidden) queue.
+    assert.equal(root.querySelector('.staff-batch-pre-review-status'), null);
+});
+
 test('recognizePageText queues Azure OCR calls one at a time and retries a 429 answer once', async (context) => {
     const originalFetch = globalThis.fetch;
     context.after(() => { globalThis.fetch = originalFetch; });

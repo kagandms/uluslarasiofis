@@ -30,6 +30,8 @@ const BATCH_PRE_REVIEW_CONCURRENCY = 3;
 const BATCH_PRE_REVIEW_PAGE_SIZE = 25;
 /** Upper bound for the random page used to spread several PCs across the unscanned backlog. */
 const BATCH_PRE_REVIEW_MAX_PAGE = 20;
+/** Delay before the background Ön Kontrol probe after the staff page loads (services.autoStartBackground). */
+const BACKGROUND_PRE_REVIEW_START_DELAY_MS = 1500;
 
 function shuffleInPlace(list) {
     for (let index = list.length - 1; index > 0; index -= 1) {
@@ -1441,7 +1443,7 @@ function createStaffApplicationsApi() {
  * Initializes the authenticated, read-only staff application queue and detail workspace.
  * @param {HTMLElement} root Manager mount element inside the applications workspace.
  * @param {{queryApplications: (query: object) => Promise<object>, readApplicationDetail: (id: string) => Promise<object>}|null} [api] Optional API adapter for tests.
- * @param {{mergeDocumentsToPdf?: Function, downloadPdfFile?: Function, openPdfMergerModal?: Function}} [services] Optional PDF service overrides for tests.
+ * @param {{mergeDocumentsToPdf?: Function, downloadPdfFile?: Function, openPdfMergerModal?: Function, autoStartBackground?: boolean, backgroundStartDelayMs?: number}} [services] Optional PDF service overrides for tests. With `autoStartBackground: true`, Ön Kontrol starts once after `backgroundStartDelayMs` on any staff screen, without opening the queue.
  * @returns {void} Registers the workspace view handler.
  */
 export function initializeStaffApplicationsManager(root, api = createStaffApplicationsApi(), services = {}) {
@@ -1457,7 +1459,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
         resubmissionReason: '',
         fieldEdit: null, fieldEditNotice: null, fieldEditBannerError: null,
         rejectionTarget: null, rejectionReason: '',
-        preview: null, result: null, archiveApplicationId: null, archiveController: null,
+        preview: null, result: null, backgroundProgress: null, archiveApplicationId: null, archiveController: null,
         deletingApplicationId: null,
         combinedPdfApplicationId: null, combinedPdfController: null, bulkExportController: null, bulkExportReport: null,
         bulkExportProgress: null,
@@ -1971,6 +1973,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             const result = await api.queryApplications(buildQueueQuery(state.query));
             if (requestId !== queueRequestId || state.view !== 'queue') return;
             state.result = result;
+            if (result?.pre_review_progress) syncPreReviewProgress(result.pre_review_progress);
             state.recordNotesResult = null;
             state.recordNotes.clear();
         } catch (error) {
@@ -2282,6 +2285,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
         if (typeof api.queryApplications !== 'function') return;
         try {
             state.result = await api.queryApplications(buildQueueQuery(state.query));
+            if (state.result?.pre_review_progress) syncPreReviewProgress(state.result.pre_review_progress);
             state.recordNotesResult = null;
             state.recordNotes.clear();
         } catch {
@@ -2332,9 +2336,36 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
         }
     }
 
-    /** Remaining system-wide unscanned applications, from the queue's pre_review_progress (0 when unknown). */
+    /**
+     * System-wide Ön Kontrol counter. Once the queue is loaded it lives on state.result; before that (a background run
+     * started from another staff screen) it lives on state.backgroundProgress. Both are always written together.
+     */
+    function currentPreReviewProgress() {
+        return state.result?.pre_review_progress || state.backgroundProgress || null;
+    }
+
+    /** Stores the counter in both places so the queue, once it loads, continues from the same value. */
+    function commitPreReviewProgress(progress) {
+        state.backgroundProgress = progress;
+        if (state.result) state.result.pre_review_progress = progress;
+    }
+
+    /** Takes a server counter without moving backwards: a response may predate this PC's latest save. */
+    function syncPreReviewProgress(serverProgress) {
+        const total = Number(serverProgress.total) || 0;
+        const local = state.backgroundProgress?.scanned ?? 0;
+        const scanned = Math.min(total, Math.max(local, Number(serverProgress.scanned) || 0));
+        commitPreReviewProgress({ scanned, total });
+    }
+
+    /** Batch progress is drawn only on the queue with its list loaded; a background run elsewhere must not touch the DOM. */
+    function renderBatchProgress() {
+        if (state.view === 'queue' && state.result) render();
+    }
+
+    /** Remaining system-wide unscanned applications, from the system-wide pre_review_progress (0 when unknown). */
     function remainingUnscanned() {
-        const progress = state.result?.pre_review_progress;
+        const progress = currentPreReviewProgress();
         return progress ? Math.max(0, progress.total - progress.scanned) : 0;
     }
 
@@ -2364,23 +2395,14 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             if (!document.defaultView.pdfjsLib?.getDocument) await import('./pdfjs-bootstrap.js');
         } catch {
             Object.assign(batch, { running: false, stopRequested: false, message: 'Toplu ön kontrol başlatılamadı: PDF okuyucu yüklenemedi.' });
-            render();
+            renderBatchProgress();
             return;
         }
-        render();
+        renderBatchProgress();
 
         const attemptedIds = new Set();
         const isFresh = (item) => !attemptedIds.has(item.id) && !item.pre_review_level;
         const visibleRow = (applicationId) => state.result?.items?.find((item) => item.id === applicationId) ?? null;
-
-        // Keeps the counter from moving backwards: a response computed before this PC's latest save must not reset it.
-        const syncProgress = (serverProgress) => {
-            if (!state.result) return;
-            const total = Number(serverProgress.total) || 0;
-            const local = state.result.pre_review_progress?.scanned ?? 0;
-            const scanned = Math.min(total, Math.max(local, Number(serverProgress.scanned) || 0));
-            state.result.pre_review_progress = { scanned, total };
-        };
 
         const processItem = async (item) => {
             if (batch.stopRequested) return;
@@ -2414,13 +2436,13 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
                 }
                 batch[counterKey] += 1;
                 // The server had no level a moment ago, so this save is a first-time review and moves the counter.
-                const progress = state.result?.pre_review_progress;
-                if (progress) progress.scanned = Math.min(progress.total, progress.scanned + 1);
+                const progress = currentPreReviewProgress();
+                if (progress) commitPreReviewProgress({ scanned: Math.min(progress.total, progress.scanned + 1), total: progress.total });
             } catch {
                 batch.skipped += 1;
             } finally {
                 batch.done += 1;
-                render();
+                renderBatchProgress();
             }
         };
 
@@ -2448,7 +2470,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
                 const next = await api.queryApplications({
                     status: 'all', pre_review: 'unscanned', page, page_size: BATCH_PRE_REVIEW_PAGE_SIZE
                 });
-                if (next?.pre_review_progress) syncProgress(next.pre_review_progress);
+                if (next?.pre_review_progress) syncPreReviewProgress(next.pre_review_progress);
                 return Array.isArray(next?.items) ? next.items.filter(isFresh) : [];
             } catch {
                 return [];
@@ -2477,8 +2499,29 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             batch.stopRequested = false;
             batch.stopped = stopped;
             batch.message = `${stopped ? 'Toplu ön kontrol durduruldu:' : 'Toplu ön kontrol tamamlandı:'} ${formatBatchCounts(batch)}`;
-            render();
+            renderBatchProgress();
         }
+    }
+
+    /**
+     * Background Ön Kontrol for a PC whose staff member has not opened the applications queue (services.autoStartBackground).
+     * One silent probe: the batch starts only when the server reports unscanned applications. Errors are ignored.
+     */
+    async function startBackgroundPreReview() {
+        const batch = state.batchPreReview;
+        if (batch.running || autoBatchStopped || state.bulkExportController || state.archiveController
+            || state.combinedPdfController || state.actionPending) return;
+        let response = null;
+        try {
+            response = await api.queryApplications({ status: 'all', pre_review: 'unscanned', page: 1, page_size: 1 });
+        } catch {
+            return;
+        }
+        const serverProgress = response?.pre_review_progress;
+        if (!serverProgress || !(serverProgress.scanned < serverProgress.total)) return;
+        syncPreReviewProgress(serverProgress);
+        // runBatchPreReview repeats the guards above (plus a loading check) and returns if the queue started a run meanwhile.
+        void runBatchPreReview();
     }
     function stopBatchPreReview() {
         autoBatchStopped = true;
@@ -2796,6 +2839,10 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
     document.getElementById('btn-workspace-home')?.addEventListener('click', closePreviewOnWorkspaceExit);
     document.getElementById('btn-go-home-global')?.addEventListener('click', closePreviewOnWorkspaceExit);
     render();
+    if (services?.autoStartBackground === true && canRunBatchPreReview) {
+        const delay = Number.isFinite(services.backgroundStartDelayMs) ? services.backgroundStartDelayMs : BACKGROUND_PRE_REVIEW_START_DELAY_MS;
+        document.defaultView.setTimeout(() => { void startBackgroundPreReview(); }, delay);
+    }
 }
 
 const DEEP_LINK_PARAM = 'basvuru';

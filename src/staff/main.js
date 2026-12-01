@@ -110,7 +110,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             scannerPanel.setAttribute('aria-label', 'Belge güvenlik taraması durumu');
             applicationsRoot.before(scannerPanel);
             initializeScannerManager(scannerPanel);
-            initializeStaffApplicationsManager(applicationsRoot);
+            initializeStaffApplicationsManager(applicationsRoot, undefined, { autoStartBackground: true });
             const ratingsRoot = document.getElementById('staff-application-ratings');
             if (ratingsRoot) initializeStaffApplicationRatings(ratingsRoot);
             document.addEventListener('staff-applications:view-changed', (event) => {
