@@ -13,7 +13,7 @@ import { openTebligatDialog } from '../ui/tebligatDialog.js';
 import { canPrintTebligat } from '../shared/tebligatPage.js';
 import { createApplicationQueueFilters, PRE_REVIEW_FILTER_OPTIONS, splitNoteStatus } from './application-queue-filters.js';
 import { createPreReviewBadge, createStatusWithMigrationBadge, createStatusWithPreReviewBadge } from './application-queue-table.js';
-import { runApplicationPreReview } from './preReviewRunner.js';
+import { runApplicationPreReview, runTwoStageApplicationPreReview } from './preReviewRunner.js';
 import { describeGocnetPreparationError, readRegistrationNumberFromForm, resolveRegistrationNumber } from './gocnet-transfer.js';
 import { requestGocnetCorrection } from './gocnet-correction-dialog.js';
 import { createRecordNoteButton, loadTableRecordNotes } from './record-note.js';
@@ -1431,6 +1431,12 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
     let previewRenderTask = null;
     const canRunBatchPreReview = typeof api?.getApplication === 'function' && typeof api?.createArchiveManifest === 'function'
         && typeof api?.readArchiveFile === 'function' && typeof api?.savePreReview === 'function';
+    // Set when the user stops a batch run; blocks automatic restarts until the user clicks the batch button again.
+    let autoBatchStopped = false;
+    const runBatchPreReviewManually = () => {
+        autoBatchStopped = false;
+        void runBatchPreReview();
+    };
     const clearPreviewTimer = () => {
         if (previewTimer !== null) document.defaultView.clearTimeout(previewTimer);
         previewTimer = null;
@@ -1488,7 +1494,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             onSpreadsheetTransfer: transferApplicationToSpreadsheet, onGocnetTransfer: checkGocnetTransfer,
             onBulkMigrationExport: exportMigrationApplications,
             canRunBatchPreReview,
-            onRunBatchPreReview: runBatchPreReview, onStopBatchPreReview: stopBatchPreReview
+            onRunBatchPreReview: runBatchPreReviewManually, onStopBatchPreReview: stopBatchPreReview
         });
         root.dataset.staffView = state.view;
         try {
@@ -1907,6 +1913,12 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
         if (requestId === queueRequestId && state.view === 'queue') {
             state.loading = false;
             render();
+            // Automatic two-stage batch Ön Kontrol over unscanned rows of the loaded page.
+            if (canRunBatchPreReview && !autoBatchStopped && !state.batchPreReview.running && state.view === 'queue'
+                && state.result?.items?.some((item) => !item.pre_review_level) && !state.bulkExportController
+                && !state.archiveController && !state.combinedPdfController && !state.actionPending) {
+                void runBatchPreReview();
+            }
         }
     }
     async function deleteApplication(item, trigger = null) {
@@ -2218,8 +2230,9 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
     }
 
     /**
-     * Runs Ön Kontrol with zero OCR calls over the current queue page. Targets are the unscanned rows, or every row
-     * when all of them already have a level. Each result is saved and mirrored into its queue row; failures are skipped.
+     * Runs two-stage Ön Kontrol (browser text first, Azure OCR only for warning/high_risk) over the current queue page.
+     * Targets are the unscanned rows, or every row when all of them already have a level. Each result is saved and
+     * mirrored into its queue row; failures are skipped.
      */
     async function runBatchPreReview() {
         const batch = state.batchPreReview;
@@ -2245,12 +2258,11 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
                 if (batch.stopRequested) break;
                 try {
                     const detail = await api.getApplication(item.id);
-                    const result = await runApplicationPreReview({
+                    const result = await runTwoStageApplicationPreReview({
                         application: detail.application,
                         documents: detail.documents,
                         api,
-                        pdfjsLib: document.defaultView.pdfjsLib,
-                        maxOcrPages: 0
+                        pdfjsLib: document.defaultView.pdfjsLib
                     });
                     const counterKey = { clean: 'clean', warning: 'warning', high_risk: 'highRisk' }[result.overall_level];
                     if (!counterKey) throw new Error('Unknown pre-review level.');
@@ -2274,6 +2286,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
         }
     }
     function stopBatchPreReview() {
+        autoBatchStopped = true;
         if (!state.batchPreReview.running) return;
         state.batchPreReview.stopRequested = true;
         render();

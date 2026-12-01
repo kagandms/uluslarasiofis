@@ -275,3 +275,36 @@ export async function runApplicationPreReview({
         ocr_pages_used: budget.used
     };
 }
+
+/**
+ * Two-stage Ön Kontrol. Stage 1 runs the rules on browser-side text only (0 OCR calls). Stage 2 (Azure OCR) runs
+ * only when Stage 1 is warning or high_risk and the OCR budget is non-zero; a transient Stage 2 failure keeps Stage 1.
+ * The returned result is the final one: Stage 2 when it ran and succeeded, otherwise Stage 1.
+ *
+ * @param {object} input Same inputs as runApplicationPreReview; maxOcrPages defaults to MAX_OCR_PAGES_PER_RUN.
+ * @returns {Promise<{ overall_level: string, by_code: object, ocr_pages_used: number }>}
+ */
+export async function runTwoStageApplicationPreReview({
+    application,
+    documents,
+    api,
+    pdfjsLib,
+    ocrFetch = recognizePageText,
+    onProgress = () => {},
+    createCanvas = createDocumentCanvas,
+    maxOcrPages = MAX_OCR_PAGES_PER_RUN
+} = {}) {
+    if (!Number.isInteger(maxOcrPages) || maxOcrPages < 0) throw new TypeError('maxOcrPages must be a non-negative integer.');
+    const stage1 = await runApplicationPreReview({
+        application, documents, api, pdfjsLib, ocrFetch, onProgress, createCanvas, maxOcrPages: 0
+    });
+    if (stage1.overall_level === 'clean' || maxOcrPages === 0) return stage1;
+    try {
+        return await runApplicationPreReview({
+            application, documents, api, pdfjsLib, ocrFetch, onProgress, createCanvas, maxOcrPages
+        });
+    } catch {
+        // Graceful fallback: a transient OCR error must not discard the browser-side Stage 1 result.
+        return stage1;
+    }
+}
