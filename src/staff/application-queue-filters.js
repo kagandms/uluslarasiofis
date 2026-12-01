@@ -78,6 +78,7 @@ export function createApplicationQueueFilters(document, options) {
         preReviewSelect.className = 'glass-input';
         preReviewSelect.name = 'pre_review';
         preReviewSelect.id = `${options.idPrefix}-pre-review`;
+        form.classList.add('has-pre-review-filter');
         for (const [value, label] of preReviewOptionList) {
             const option = createText(document, 'option', label);
             option.value = value;

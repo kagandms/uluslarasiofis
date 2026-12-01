@@ -2060,9 +2060,10 @@ body.dark-mode .history-badge {
     grid-template-columns: minmax(220px, 2fr) repeat(3, minmax(140px, 1fr)) auto;
 }
 
-/* Çevrimiçi listede Not filtresi eklendiğinde 6 sütunlu ızgara düzeni */
-.staff-applications-filters.has-note-filter {
-    grid-template-columns: minmax(200px, 2fr) repeat(4, minmax(130px, 1fr)) auto;
+/* Not veya Ön Kontrol filtresi eklendiğinde 6 sütunlu ızgara düzeni (Filtrele düğmesi aynı satırda kalır) */
+.staff-applications-filters.has-note-filter,
+.staff-applications-filters.has-pre-review-filter {
+    grid-template-columns: minmax(180px, 2fr) repeat(4, minmax(120px, 1fr)) auto;
 }
 
 .staff-applications-filters > div {
@@ -2912,7 +2913,8 @@ body.dark-mode .staff-scanner-failure-item.is-danger {
 }
 
 @media (max-width: 900px) {
-    .staff-applications-filters {
+    .staff-applications-filters,
+    .staff-applications-filters.has-pre-review-filter {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
@@ -3028,6 +3030,7 @@ body.dark-mode .staff-scanner-failure-item.is-danger {
 
 @media (max-width: 600px) {
     .staff-applications-filters,
+    .staff-applications-filters.has-pre-review-filter,
     .staff-application-details-grid,
     .staff-application-document-list {
         grid-template-columns: minmax(0, 1fr);
