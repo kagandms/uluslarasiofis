@@ -148,33 +148,34 @@ test('residence form with 4 pages is clean (preferred)', () => {
         { level: 'clean', flags: [] });
 });
 
-test('residence form with 1 page is a warning when application number and date are present', () => {
+const FORM_PAGE_COUNT_MESSAGE = 'İkamet izni başvuru formunun 4 sayfasının tamamı yüklenmelidir.';
+
+test('residence form with 1 page is high risk even when application number and date are present', () => {
     const result = evaluateDocumentPreReview({
         code: 'residence_application_form',
         pageCount: 1,
         extractedText: 'e-İkamet Başvuru No: 2026-11-12345 Tarih: 12.11.2026',
         formDate: '2026-11-12'
     }, ctx);
-    assert.equal(result.level, 'warning');
-    assert.deepEqual(result.flags, [{ code: 'form_page_count', level: 'warning', message: 'Tek sayfalık form yüklendi (başvuru no ve tarih mevcut; tercih edilen 4 sayfa).' }]);
+    assert.equal(result.level, 'high_risk');
+    assert.deepEqual(result.flags, [{ code: 'form_page_count', level: 'high_risk', message: FORM_PAGE_COUNT_MESSAGE }]);
 });
 
 test('residence form with 1 page is high risk when application number or date is missing', () => {
     const missingDate = evaluateDocumentPreReview({ code: 'residence_application_form', pageCount: 1, extractedText: 'Başvuru No: 2026-11-12345' }, ctx);
     assert.equal(missingDate.level, 'high_risk');
-    assert.deepEqual(missingDate.flags, [{ code: 'form_page_count', level: 'high_risk', message: 'Tek sayfalık formda başvuru numarası veya tarih eksik.' }]);
+    assert.deepEqual(missingDate.flags, [{ code: 'form_page_count', level: 'high_risk', message: FORM_PAGE_COUNT_MESSAGE }]);
     const missingNumber = evaluateDocumentPreReview({ code: 'residence_application_form', pageCount: 1, formDate: '2026-11-12', extractedText: 'Tarih 12.11.2026' }, ctx);
     assert.equal(missingNumber.level, 'high_risk');
     assert.deepEqual(codesOf(missingNumber), ['registration_number_missing', 'form_page_count']);
 });
 
-test('scanned single-page residence form with no text layer and no date is a warning, not high risk', () => {
-    const message = 'Tek sayfalık taranmış form yüklendi — başvuru numarası ve tarihini kontrol edin (tercih edilen 4 sayfa).';
-    const expected = [{ code: 'form_page_count', level: 'warning', message }];
-    assert.deepEqual(evaluateDocumentPreReview({ code: 'residence_application_form', pageCount: 1 }, ctx), { level: 'warning', flags: expected });
+test('scanned single-page residence form with no text layer skips the registration check but is still high risk', () => {
+    const expected = [{ code: 'form_page_count', level: 'high_risk', message: FORM_PAGE_COUNT_MESSAGE }];
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'residence_application_form', pageCount: 1 }, ctx), { level: 'high_risk', flags: expected });
     for (const extractedText of [undefined, null, '', '   ']) {
         const result = evaluateDocumentPreReview({ code: 'residence_application_form', pageCount: 1, extractedText }, ctx);
-        assert.deepEqual(result, { level: 'warning', flags: expected }, `extractedText ${JSON.stringify(extractedText)}`);
+        assert.deepEqual(result, { level: 'high_risk', flags: expected }, `extractedText ${JSON.stringify(extractedText)}`);
     }
 });
 
@@ -187,14 +188,14 @@ test('single-page residence form keeps high risk when extracted text is provided
 test('single-page residence form keeps high risk when a date is supplied without a text layer', () => {
     const result = evaluateDocumentPreReview({ code: 'residence_application_form', pageCount: 1, formDate: '2026-11-12' }, ctx);
     assert.equal(result.level, 'high_risk');
-    assert.deepEqual(result.flags, [{ code: 'form_page_count', level: 'high_risk', message: 'Tek sayfalık formda başvuru numarası veya tarih eksik.' }]);
+    assert.deepEqual(result.flags, [{ code: 'form_page_count', level: 'high_risk', message: FORM_PAGE_COUNT_MESSAGE }]);
 });
 
-test('residence form with 2 or 3 pages is a warning', () => {
+test('residence form with 2 or 3 pages is high risk', () => {
     for (const pageCount of [2, 3]) {
         const result = evaluateDocumentPreReview({ code: 'residence_application_form', pageCount, extractedText: 'Başvuru No: 2026-11-12345' }, ctx);
-        assert.equal(result.level, 'warning', `pageCount ${pageCount}`);
-        assert.deepEqual(result.flags, [{ code: 'form_page_count', level: 'warning', message: 'Başvuru formu 4 sayfadan eksik görünüyor.' }]);
+        assert.equal(result.level, 'high_risk', `pageCount ${pageCount}`);
+        assert.deepEqual(result.flags, [{ code: 'form_page_count', level: 'high_risk', message: FORM_PAGE_COUNT_MESSAGE }]);
     }
 });
 
@@ -224,6 +225,12 @@ test('passport expiry: past date is high risk, under 60 days remaining is a warn
     assert.equal(evaluateDocumentPreReview({ code: 'passport', passportExpiryDate: '2027-01-28' }, ctx).level, 'warning'); // 59 days
     assert.equal(evaluateDocumentPreReview({ code: 'passport', passportExpiryDate: '2027-01-29' }, ctx).level, 'clean'); // 60 days
     assert.equal(evaluateDocumentPreReview({ code: 'passport', passportExpiryDate: '2027-11-30' }, ctx).level, 'clean');
+});
+
+test('passport page count is never checked: a 1-page extension passport and a multi-page passport with visa stay clean', () => {
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'passport', hasIdentityPage: true, pageCount: 1 }, ctx), { level: 'clean', flags: [] });
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'passport', hasIdentityPage: true, pageCount: 3 }, ctx), { level: 'clean', flags: [] });
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'passport', hasIdentityPage: true, pageCount: 2, detectedKind: 'visa' }, ctx), { level: 'clean', flags: [] });
 });
 
 // Student certificate
@@ -312,26 +319,28 @@ test('student certificate text dates are ignored when invalid, when mixed outsid
 
 // Health insurance
 
-test('health insurance with fewer than 4 pages is high risk', () => {
-    const result = evaluateDocumentPreReview({ code: 'health_insurance', pageCount: 3 }, ctx);
-    assert.equal(result.level, 'high_risk');
-    assert.deepEqual(result.flags, [{ code: 'health_insurance_pages', level: 'high_risk', message: 'Sağlık sigortası poliçesi en az 4–5 sayfa olmalıdır (eksik sayfa).' }]);
+test('health insurance with fewer than 5 pages is high risk', () => {
+    for (const pageCount of [3, 4]) {
+        const result = evaluateDocumentPreReview({ code: 'health_insurance', pageCount }, ctx);
+        assert.equal(result.level, 'high_risk', `pageCount ${pageCount}`);
+        assert.deepEqual(result.flags, [{ code: 'health_insurance_pages', level: 'high_risk', message: 'Sağlık sigortası poliçesinin ilk 5 sayfası eksiksiz yüklenmelidir.' }]);
+    }
 });
 
-test('health insurance with 4 or 5 pages is clean on page count', () => {
-    assert.deepEqual(evaluateDocumentPreReview({ code: 'health_insurance', pageCount: 4 }, ctx), { level: 'clean', flags: [] });
+test('health insurance with 5 or more pages is clean on page count', () => {
     assert.deepEqual(evaluateDocumentPreReview({ code: 'health_insurance', pageCount: 5 }, ctx), { level: 'clean', flags: [] });
+    assert.deepEqual(evaluateDocumentPreReview({ code: 'health_insurance', pageCount: 30 }, ctx), { level: 'clean', flags: [] });
 });
 
 test('health insurance without residence circular wording is a warning', () => {
-    const result = evaluateDocumentPreReview({ code: 'health_insurance', pageCount: 4, extractedText: 'Genel sağlık sigortası poliçesi' }, ctx);
+    const result = evaluateDocumentPreReview({ code: 'health_insurance', pageCount: 5, extractedText: 'Genel sağlık sigortası poliçesi' }, ctx);
     assert.equal(result.level, 'warning');
     assert.deepEqual(result.flags, [{ code: 'health_insurance_wording', level: 'warning', message: 'Poliçede ikamet izni genelge ibaresi doğrulanamadı.' }]);
 });
 
 test('health insurance wording is accepted via ikamet, 6/6/2014, 9 sayılı or genelge', () => {
     for (const text of ['Yabancılar ikamet izni kapsamında', 'Genelge No: 2014/9', 'Karar 6/6/2014 tarihli', '9 sayılı Genelge kapsamında']) {
-        assert.equal(evaluateDocumentPreReview({ code: 'health_insurance', pageCount: 4, extractedText: text }, ctx).level, 'clean', text);
+        assert.equal(evaluateDocumentPreReview({ code: 'health_insurance', pageCount: 5, extractedText: text }, ctx).level, 'clean', text);
     }
 });
 

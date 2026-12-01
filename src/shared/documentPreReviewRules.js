@@ -36,10 +36,7 @@ const MESSAGES = Object.freeze({
     registrationMissing: 'e-İkamet başvuru numarası okunamadı.',
     formDeadlineExceeded: 'e-İkamet başvurusunun üzerinden 30 günden fazla geçmiş.',
     formDeadlineNear: '30 günlük Göç İdaresi gönderim süresinin bitimine az kaldı.',
-    formSinglePageAccepted: 'Tek sayfalık form yüklendi (başvuru no ve tarih mevcut; tercih edilen 4 sayfa).',
-    formSinglePageScanned: 'Tek sayfalık taranmış form yüklendi — başvuru numarası ve tarihini kontrol edin (tercih edilen 4 sayfa).',
-    formSinglePageIncomplete: 'Tek sayfalık formda başvuru numarası veya tarih eksik.',
-    formShortPageCount: 'Başvuru formu 4 sayfadan eksik görünüyor.',
+    formPageCountIncomplete: 'İkamet izni başvuru formunun 4 sayfasının tamamı yüklenmelidir.',
     applicationTypeMismatch: 'Başvuru formundaki başvuru türü seçilen başvuru türüyle uyuşmuyor.',
     passportIdentityMissing: 'Pasaport kimlik/fotoğraflı sayfası bulunamadı.',
     passportExpired: 'Pasaport geçerlilik süresi dolmuş.',
@@ -47,7 +44,7 @@ const MESSAGES = Object.freeze({
     studentUniversityMissing: 'Belgede İstanbul Topkapı Üniversitesi bilgisi bulunamadı.',
     studentInactive: 'Öğrenci durumu aktif görünmüyor.',
     studentWrongTerm: (year) => `Öğrenci belgesi mevcut eğitim dönemine (${year}) ait değil.`,
-    insurancePagesShort: 'Sağlık sigortası poliçesi en az 4–5 sayfa olmalıdır (eksik sayfa).',
+    insurancePagesShort: 'Sağlık sigortası poliçesinin ilk 5 sayfası eksiksiz yüklenmelidir.',
     insuranceWordingMissing: 'Poliçede ikamet izni genelge ibaresi doğrulanamadı.',
     insuranceExpired: 'Sağlık sigortası süresi dolmuş.',
     photoFaceNotDetected: 'Fotoğrafta yüz net algılanamadı; gözle kontrol edin.',
@@ -234,7 +231,7 @@ function checkCommonRules(doc, env, flags) {
 function checkResidenceApplicationForm(doc, env, flags) {
     const text = typeof doc.extractedText === 'string' ? doc.extractedText : null;
     const hasApplicationNumber = text !== null && APPLICATION_NUMBER_PATTERN.test(text);
-    // One page with no text layer and no supplied date is a scan that cannot be read yet: manual-check warning, not a high risk.
+    // A single page with no text layer and no supplied date cannot be read yet, so the registration-number check is skipped.
     const unreadableSinglePage = doc.pageCount === 1 && !isNonEmptyString(doc.extractedText) && !isNonEmptyString(doc.formDate);
     if (text !== null && !hasApplicationNumber && !unreadableSinglePage) {
         flags.push(makeFlag('registration_number_missing', RISK_LEVELS.HIGH_RISK, MESSAGES.registrationMissing));
@@ -250,19 +247,8 @@ function checkResidenceApplicationForm(doc, env, flags) {
         }
     }
 
-    if (typeof doc.pageCount === 'number') {
-        if (doc.pageCount === 1) {
-            const hasDate = formDay !== null || (text !== null && DOCUMENT_DATE_TEXT_PATTERN.test(text));
-            if (hasApplicationNumber && hasDate) {
-                flags.push(makeFlag('form_page_count', RISK_LEVELS.WARNING, MESSAGES.formSinglePageAccepted));
-            } else if (unreadableSinglePage) {
-                flags.push(makeFlag('form_page_count', RISK_LEVELS.WARNING, MESSAGES.formSinglePageScanned));
-            } else {
-                flags.push(makeFlag('form_page_count', RISK_LEVELS.HIGH_RISK, MESSAGES.formSinglePageIncomplete));
-            }
-        } else if (doc.pageCount > 1 && doc.pageCount < 4) {
-            flags.push(makeFlag('form_page_count', RISK_LEVELS.WARNING, MESSAGES.formShortPageCount));
-        }
+    if (typeof doc.pageCount === 'number' && doc.pageCount < 4) {
+        flags.push(makeFlag('form_page_count', RISK_LEVELS.HIGH_RISK, MESSAGES.formPageCountIncomplete));
     }
 
     if (isNonEmptyString(doc.extractedApplicationType) && isNonEmptyString(env.ctx.applicationType)
@@ -325,7 +311,7 @@ function checkStudentCertificate(doc, env, flags) {
 }
 
 function checkHealthInsurance(doc, env, flags) {
-    if (typeof doc.pageCount === 'number' && doc.pageCount < 4) {
+    if (typeof doc.pageCount === 'number' && doc.pageCount < 5) {
         flags.push(makeFlag('health_insurance_pages', RISK_LEVELS.HIGH_RISK, MESSAGES.insurancePagesShort));
     }
     if (typeof doc.extractedText === 'string') {

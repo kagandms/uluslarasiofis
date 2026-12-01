@@ -99,7 +99,7 @@ test('landing document guidance renders policy-derived titles and highlights the
     assert.match(root.textContent, /Taahhüt veren kişinin yerleşim yeri belgesi/);
     assert.match(root.textContent, /Taahhüt veren kişi adına elektrik, su veya doğal gaz faturası/);
     assert.match(root.textContent, /Pasaport/);
-    assert.match(root.textContent, /İlk başvuruda vize ve Türkiye’ye son giriş sayfalarını da aynı pasaport dosyasına ekleyin/);
+    assert.match(root.textContent, /Pasaportun kimlik ve fotoğraf sayfası ile vize ve Türkiye’ye son giriş sayfalarını aynı dosyada yükleyin/);
     assert.match(root.textContent, /E-Devlet’ten son bir ay içinde alınmış/i);
     assert.match(root.textContent, /Yurttan alacağınız, yurtta kaldığınızı gösteren belgeyi yükleyin/i);
     assert.doesNotMatch(root.textContent, /İkamet kartı/);

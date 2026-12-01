@@ -2772,7 +2772,7 @@ test('routing harden 4: helpful model answers to document-keyword troubleshootin
 
     // Two distinct catalog document titles in the model reply still trigger deterministic replacement.
     const proseListEnv = createEnvironment({
-        response: 'Gerekli belgeler: Pasaport ve Öğrenci belgesi hazırlamalısınız.'
+        response: 'Gerekli belgeler: Pasaport ve Vize ile Öğrenci belgesi hazırlamalısınız.'
     });
     const proseListResponse = await worker.fetch(
         createChatRequest(validChatBody({
