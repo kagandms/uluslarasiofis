@@ -1,4 +1,4 @@
-import { evaluateApplicationPreReview } from '../shared/documentPreReviewRules.js';
+import { evaluateApplicationPreReview, evaluateDocumentPreReview } from '../shared/documentPreReviewRules.js';
 import { buildPdfJsDocumentOptions } from '../shared/pdfjs-options.js';
 import { isCanvasMostlyBlank } from '../services/pdfMergerService.js';
 
@@ -6,6 +6,17 @@ import { isCanvasMostlyBlank } from '../services/pdfMergerService.js';
 export const MAX_OCR_PAGES_PER_RUN = 3;
 /** Document codes whose scanned first page is worth an OCR call when there is no text layer. */
 export const OCR_PRIORITY_CODES = Object.freeze(['residence_application_form', 'student_certificate', 'residence_permit_fee', 'health_insurance']);
+/**
+ * High-risk text-layer flags that can stem from a garbled embedded scanner OCR layer on page 1.
+ * When a priority PDF has a text layer yet raises one of these flags, Stage 2 re-reads page 1 via Azure OCR.
+ */
+const TEXT_RETRY_FLAG_CODES = Object.freeze(new Set([
+    'registration_number_missing',
+    'student_university',
+    'student_status',
+    'student_term',
+    'fee_unpaid_assessment'
+]));
 
 const MAX_TEXT_PAGES = 6;
 const MIN_TEXT_LENGTH = 20;
@@ -168,12 +179,33 @@ async function readFileBytes(api, applicationId, file) {
 }
 
 /**
- * Decides whether page 1 of a PDF gets one OCR call. Zero OCR calls are allowed by passing maxOcrPages = 0.
+ * Builds the pure rule-engine application context from a staff application record.
  */
-function shouldRunOcr({ code, textLength, pageCount, firstPageBlank, budgetUsed, maxOcrPages }) {
-    return textLength < MIN_TEXT_LENGTH
+function buildApplicationContext(application) {
+    const fullName = [application.first_name, application.last_name].filter(Boolean).join(' ').trim();
+    return {
+        fullName: fullName || undefined,
+        passportNumber: application.passport_number || undefined,
+        applicationType: application.application_type || undefined,
+        hostIsMarried: application.host_is_married || undefined
+    };
+}
+
+/**
+ * True when a priority PDF's extracted text layer triggers a high-risk text flag that page-1 OCR can verify.
+ */
+function hasRetryableTextFlag(docInput, applicationContext) {
+    if (typeof docInput.extractedText !== 'string') return false;
+    const { flags } = evaluateDocumentPreReview(docInput, applicationContext);
+    return flags.some((flag) => TEXT_RETRY_FLAG_CODES.has(flag.code));
+}
+
+/**
+ * True when page 1 of a PDF is eligible for an OCR call (priority code, non-blank page 1, non-zero budget).
+ */
+function isOcrEligiblePage({ code, pageCount, firstPageBlank, maxOcrPages }) {
+    return maxOcrPages > 0
         && OCR_PRIORITY_CODES.includes(code)
-        && budgetUsed < maxOcrPages
         && pageCount >= 1
         && !firstPageBlank;
 }
@@ -264,8 +296,10 @@ async function collectApplicationDocuments({ application, documents, api, pdfjsL
 
     const files = await readManifestFiles(api, application.id, currentDocuments);
     const fileByCode = new Map(files.map((file) => [file.code, file]));
+    const applicationContext = buildApplicationContext(application);
     const docInputs = [];
-    const ocrCandidates = [];
+    const textRetryCandidates = [];
+    const textlessCandidates = [];
     const total = currentDocuments.length;
 
     for (const [offset, doc] of currentDocuments.entries()) {
@@ -277,21 +311,29 @@ async function collectApplicationDocuments({ application, documents, api, pdfjsL
         if (file.media_type === 'application/pdf') {
             const inspected = await inspectPdf({ doc, bytes, sha256, pdfjsLib, createCanvas });
             docInputs.push(inspected.docInput);
-            const isCandidate = shouldRunOcr({
+            const eligible = isOcrEligiblePage({
                 code: doc.code,
-                textLength: inspected.textLength,
                 pageCount: inspected.docInput.pageCount,
                 firstPageBlank: inspected.firstPageBlank,
-                budgetUsed: ocrCandidates.length,
                 maxOcrPages
             });
-            if (isCandidate) ocrCandidates.push({ doc, bytes, docInput: inspected.docInput, index: offset + 1 });
+            if (eligible) {
+                if (inspected.textLength < MIN_TEXT_LENGTH) {
+                    if (textlessCandidates.length < maxOcrPages) {
+                        textlessCandidates.push({ doc, bytes, docInput: inspected.docInput, index: offset + 1 });
+                    }
+                } else if (textRetryCandidates.length < maxOcrPages
+                    && hasRetryableTextFlag(inspected.docInput, applicationContext)) {
+                    textRetryCandidates.push({ doc, bytes, docInput: inspected.docInput, index: offset + 1 });
+                }
+            }
         } else {
             // Images are single pages without a text layer; the rules treat them as unreadable, not as risky.
             docInputs.push({ code: doc.code, sha256, pageCount: 1 });
         }
         await yieldToMainThread();
     }
+    const ocrCandidates = [...textRetryCandidates, ...textlessCandidates].slice(0, maxOcrPages);
     return { docInputs, ocrCandidates, total };
 }
 
@@ -350,13 +392,7 @@ async function runOcrPass({ candidates, total, pdfjsLib, ocrFetch, onProgress, c
 }
 
 function evaluateCollected(application, docInputs, ocrPagesUsed) {
-    const fullName = [application.first_name, application.last_name].filter(Boolean).join(' ').trim();
-    const result = evaluateApplicationPreReview(docInputs, {
-        fullName: fullName || undefined,
-        passportNumber: application.passport_number || undefined,
-        applicationType: application.application_type || undefined,
-        hostIsMarried: application.host_is_married || undefined
-    });
+    const result = evaluateApplicationPreReview(docInputs, buildApplicationContext(application));
     return {
         overall_level: result.overallLevel,
         by_code: result.byCode,

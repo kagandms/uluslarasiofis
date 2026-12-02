@@ -143,8 +143,8 @@ test('registration number tolerates spaces around the dashes of a PDF text layer
     assert.equal(evaluateDocumentPreReview({ code: 'residence_application_form', pageCount: 4, extractedText: 'Başvuru No: 2026 - 11 - 1234' }, ctx).level, 'high_risk');
 });
 
-test('registration number accepts OCR separator variants (dot, space, en dash)', () => {
-    for (const text of ['Başvuru No: 2026.31.1238639', '2026 31 1238639', 'Başvuru No: 2026–31–1238639']) {
+test('registration number accepts OCR separator variants (dot, space, en dash, minus)', () => {
+    for (const text of ['Başvuru No: 2026.31.1238639', '2026 31 1238639', 'Başvuru No: 2026–31–1238639', 'Kayıt Numarası: 2026−01−1245580']) {
         assert.deepEqual(evaluateDocumentPreReview({ code: 'residence_application_form', pageCount: 4, extractedText: text }, ctx),
             { level: 'clean', flags: [] }, text);
     }

@@ -340,86 +340,105 @@ test('runApplicationPreReview refuses to run while a current document is still b
 test('detail view runs Ön Kontrol, saves the result and shows flags and badges inside the document card', async (context) => {
     const { document, root } = createStaffDom();
     installDocument(context, document);
-    document.defaultView.HTMLCanvasElement.prototype.getContext = () => ({});
-    const pdfMock = createPdfJsMock({
-        residence_application_form: { pages: [{ text: 'Başvuru formu içeriği bu sayfada okunabilir metin olarak duruyor.' }] }
-    });
-    document.defaultView.pdfjsLib = pdfMock;
-    const application = {
-        id: 'app-001', student_number: 'STU-001', passport_number: 'P123456', first_name: 'Ayşe', last_name: 'Yılmaz',
-        application_type: 'renewal', status: 'under_review', submitted_at: '2026-09-29T10:00:00.000Z',
-        updated_at: '2026-09-30T10:00:00.000Z'
-    };
-    const documentItem = {
-        code: 'residence_application_form', label_key: 'documentResidenceApplicationForm', revision_number: 1,
-        revision_status: 'submitted', upload_status: 'finalized', scan_status: 'clean', access_available: false,
-        can_request_resubmission: false
-    };
-    const bytes = encode('FIXTURE:residence_application_form');
-    const saved = [];
-    const queries = [];
-    const api = {
-        async queryApplications(query) {
-            queries.push(query);
-            return createQueuePayload([application]);
-        },
-        async readApplicationDetail() { return { application: { ...application }, documents: [documentItem] }; },
-        async createArchiveManifest() {
-            return { files: [{
-                code: 'residence_application_form', entry_name: '01-residence_application_form.pdf',
-                media_type: 'application/pdf', byte_size: bytes.byteLength, expected_revision_number: 1,
-                object_identity: 'identity-1'
-            }] };
-        },
-        async readArchiveFile() { return new Response(bytes); },
-        async savePreReview(applicationId, payload) { saved.push([applicationId, payload]); return {}; }
-    };
-    initWorkspaceNavigation();
-    initializeStaffApplicationsManager(root, api);
-    document.querySelector('.home-actions [data-workspace-view="applications"]').click();
-    await new Promise((resolve) => setImmediate(resolve));
+    const canvasPrototype = document.defaultView.HTMLCanvasElement.prototype;
+    const originalGetContext = canvasPrototype.getContext;
+    const originalToBlob = canvasPrototype.toBlob;
+    const originalFetch = globalThis.fetch;
+    try {
+        canvasPrototype.getContext = () => ({});
+        canvasPrototype.toBlob = (callback) => callback(new Blob(['jpeg'], { type: 'image/jpeg' }));
+        globalThis.fetch = (url) => {
+            if (String(url).startsWith('/api/ocr')) {
+                return Promise.resolve(new Response(JSON.stringify({
+                    responses: [{ textAnnotations: [{ description: 'Başvuru formu içeriği bu sayfada okunabilir metin olarak duruyor.' }] }]
+                }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+            }
+            return Promise.reject(new Error(`Unexpected fetch in test: ${url}`));
+        };
+        const pdfMock = createPdfJsMock({
+            residence_application_form: { pages: [{ text: 'Başvuru formu içeriği bu sayfada okunabilir metin olarak duruyor.' }] }
+        });
+        document.defaultView.pdfjsLib = pdfMock;
+        const application = {
+            id: 'app-001', student_number: 'STU-001', passport_number: 'P123456', first_name: 'Ayşe', last_name: 'Yılmaz',
+            application_type: 'renewal', status: 'under_review', submitted_at: '2026-09-29T10:00:00.000Z',
+            updated_at: '2026-09-30T10:00:00.000Z'
+        };
+        const documentItem = {
+            code: 'residence_application_form', label_key: 'documentResidenceApplicationForm', revision_number: 1,
+            revision_status: 'submitted', upload_status: 'finalized', scan_status: 'clean', access_available: false,
+            can_request_resubmission: false
+        };
+        const bytes = encode('FIXTURE:residence_application_form');
+        const saved = [];
+        const queries = [];
+        const api = {
+            async queryApplications(query) {
+                queries.push(query);
+                return createQueuePayload([application]);
+            },
+            async readApplicationDetail() { return { application: { ...application }, documents: [documentItem] }; },
+            async createArchiveManifest() {
+                return { files: [{
+                    code: 'residence_application_form', entry_name: '01-residence_application_form.pdf',
+                    media_type: 'application/pdf', byte_size: bytes.byteLength, expected_revision_number: 1,
+                    object_identity: 'identity-1'
+                }] };
+            },
+            async readArchiveFile() { return new Response(bytes); },
+            async savePreReview(applicationId, payload) { saved.push([applicationId, payload]); return {}; }
+        };
+        initWorkspaceNavigation();
+        initializeStaffApplicationsManager(root, api);
+        document.querySelector('.home-actions [data-workspace-view="applications"]').click();
+        await new Promise((resolve) => setImmediate(resolve));
 
-    const queueSelect = root.querySelector('select[name="pre_review"]');
-    assert.ok(queueSelect, 'queue renders the Ön Kontrol dropdown');
-    assert.equal(queueSelect.options.length, 4);
-    queueSelect.value = 'high_risk';
-    root.querySelector('.staff-applications-filters').dispatchEvent(new document.defaultView.Event('submit', { bubbles: true, cancelable: true }));
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(queries.at(-1).pre_review, 'high_risk');
-    // The queue re-renders after each search, so the select must be read again from the live DOM.
-    root.querySelector('select[name="pre_review"]').value = 'all';
-    root.querySelector('.staff-applications-filters').dispatchEvent(new document.defaultView.Event('submit', { bubbles: true, cancelable: true }));
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal('pre_review' in queries.at(-1), false);
+        const queueSelect = root.querySelector('select[name="pre_review"]');
+        assert.ok(queueSelect, 'queue renders the Ön Kontrol dropdown');
+        assert.equal(queueSelect.options.length, 4);
+        queueSelect.value = 'high_risk';
+        root.querySelector('.staff-applications-filters').dispatchEvent(new document.defaultView.Event('submit', { bubbles: true, cancelable: true }));
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.equal(queries.at(-1).pre_review, 'high_risk');
+        // The queue re-renders after each search, so the select must be read again from the live DOM.
+        root.querySelector('select[name="pre_review"]').value = 'all';
+        root.querySelector('.staff-applications-filters').dispatchEvent(new document.defaultView.Event('submit', { bubbles: true, cancelable: true }));
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.equal('pre_review' in queries.at(-1), false);
 
-    root.querySelector('[data-action="open-detail"]').click();
-    await new Promise((resolve) => setImmediate(resolve));
+        root.querySelector('[data-action="open-detail"]').click();
+        await new Promise((resolve) => setImmediate(resolve));
 
-    // No manual run button: the check starts by itself because the application has no saved level yet.
-    assert.equal(root.querySelector('[data-staff-pre-review-run]'), null);
-    assert.equal([...root.querySelectorAll('button')].some((button) => button.textContent.includes('Ön Kontrolü Çalıştır')), false);
+        // No manual run button: the check starts by itself because the application has no saved level yet.
+        assert.equal(root.querySelector('[data-staff-pre-review-run]'), null);
+        assert.equal([...root.querySelectorAll('button')].some((button) => button.textContent.includes('Ön Kontrolü Çalıştır')), false);
 
-    const deadline = Date.now() + 3000;
-    while (!root.querySelector('.staff-pre-review-status')?.textContent.startsWith('Ön kontrol tamamlandı') && Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, 5));
+        const deadline = Date.now() + 3000;
+        while (!root.querySelector('.staff-pre-review-status')?.textContent.startsWith('Ön kontrol tamamlandı') && Date.now() < deadline) {
+            await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+
+        assert.equal(saved.length, 1);
+        assert.equal(saved[0][0], 'app-001');
+        assert.equal(saved[0][1].overall_level, 'high_risk');
+        assert.equal(saved[0][1].ocr_pages_used, 1);
+        assert.equal(root.querySelector('.staff-pre-review-status').textContent, 'Ön kontrol tamamlandı (1 sayfa OCR kullanıldı).');
+        const savedFlags = saved[0][1].by_code.residence_application_form.flags;
+        assert.ok(savedFlags.some((flag) => flag.message === RESIDENCE_NUMBER_MISSING));
+        assert.equal(root.querySelector('.staff-pre-review-bar .pre-review-badge-high_risk').textContent, `Riskli (${savedFlags.length})`);
+
+        const card = root.querySelector('.staff-application-document-card');
+        const badge = card.querySelector('.doc-pre-review .pre-review-badge-high_risk');
+        assert.ok(badge);
+        assert.equal(badge.textContent, `Riskli (${savedFlags.length})`);
+        const flagItems = [...card.querySelectorAll('.doc-pre-review-flags li')];
+        assert.deepEqual(flagItems.map((item) => item.textContent), savedFlags.map((flag) => flag.message));
+        assert.ok(flagItems.some((item) => item.textContent === RESIDENCE_NUMBER_MISSING));
+    } finally {
+        canvasPrototype.getContext = originalGetContext;
+        canvasPrototype.toBlob = originalToBlob;
+        globalThis.fetch = originalFetch;
     }
-
-    assert.equal(saved.length, 1);
-    assert.equal(saved[0][0], 'app-001');
-    assert.equal(saved[0][1].overall_level, 'high_risk');
-    assert.equal(saved[0][1].ocr_pages_used, 0);
-    assert.equal(root.querySelector('.staff-pre-review-status').textContent, 'Ön kontrol tamamlandı (0 sayfa OCR kullanıldı).');
-    const savedFlags = saved[0][1].by_code.residence_application_form.flags;
-    assert.ok(savedFlags.some((flag) => flag.message === RESIDENCE_NUMBER_MISSING));
-    assert.equal(root.querySelector('.staff-pre-review-bar .pre-review-badge-high_risk').textContent, `Riskli (${savedFlags.length})`);
-
-    const card = root.querySelector('.staff-application-document-card');
-    const badge = card.querySelector('.doc-pre-review .pre-review-badge-high_risk');
-    assert.ok(badge);
-    assert.equal(badge.textContent, `Riskli (${savedFlags.length})`);
-    const flagItems = [...card.querySelectorAll('.doc-pre-review-flags li')];
-    assert.deepEqual(flagItems.map((item) => item.textContent), savedFlags.map((flag) => flag.message));
-    assert.ok(flagItems.some((item) => item.textContent === RESIDENCE_NUMBER_MISSING));
 });
 
 test('runApplicationPreReview with maxOcrPages: 0 makes no OCR call and no OCR-scale render, even for scanned priority PDFs', async () => {
@@ -536,6 +555,116 @@ test('runTwoStageApplicationPreReview with maxOcrPages: 0 never runs Stage 2', a
 
     assert.equal(result.overall_level, 'high_risk');
     assert.equal(ocrCalls.length, 0);
+});
+
+test('runTwoStageApplicationPreReview retries page 1 with OCR when a residence form has a garbled embedded text layer', async () => {
+    const garbledPages = Array.from({ length: 4 }, () => ({
+        text: 'Kayıt Numaİasl (Registration Number) 2026al124558tl. ReferaıısNo: GCGM03-920260l'
+    }));
+    const ocrCalls = [];
+    const { input } = createRunnerInput({
+        codes: ['residence_application_form'],
+        fixtures: { residence_application_form: { pages: garbledPages } },
+        ocrFetch: async (blob) => {
+            ocrCalls.push(blob);
+            return 'İKAMET İZNİ ÖĞRENCİ KAYIT FORMU Kayıt Numarası: 2026-01-1245580';
+        }
+    });
+
+    const result = await runTwoStageApplicationPreReview(input);
+
+    assert.equal(ocrCalls.length, 1);
+    assert.equal(result.ocr_pages_used, 1);
+    assert.equal(result.overall_level, 'clean');
+    assert.deepEqual(result.by_code.residence_application_form, { level: 'clean', flags: [] });
+});
+
+test('runTwoStageApplicationPreReview retries page 1 with OCR when a student certificate has a garbled embedded text layer', async () => {
+    const ocrCalls = [];
+    const { input } = createRunnerInput({
+        codes: ['student_certificate'],
+        fixtures: {
+            student_certificate: { pages: [{ text: 'lstanbuI T0pkapl Üniverstesi ögrenci beIgesi 2026-2027' }] }
+        },
+        ocrFetch: async (blob) => {
+            ocrCalls.push(blob);
+            return 'İstanbul Topkapı Üniversitesi Öğrenci Belgesi 2026-2027 Aktif';
+        }
+    });
+
+    const result = await runTwoStageApplicationPreReview(input);
+
+    assert.equal(ocrCalls.length, 1);
+    assert.equal(result.ocr_pages_used, 1);
+    assert.equal(result.overall_level, 'clean');
+    assert.deepEqual(result.by_code.student_certificate, { level: 'clean', flags: [] });
+});
+
+test('runTwoStageApplicationPreReview prioritizes text-flagged PDFs ahead of unflagged textless PDFs within MAX_OCR_PAGES_PER_RUN', async () => {
+    const ocrProgressCodes = [];
+    const { input } = createRunnerInput({
+        codes: ['student_certificate', 'residence_permit_fee', 'health_insurance', 'residence_application_form'],
+        fixtures: {
+            student_certificate: { pages: [{ text: '' }] },
+            residence_permit_fee: { pages: [{ text: '' }] },
+            health_insurance: { pages: Array.from({ length: 4 }, () => ({ text: '' })) },
+            residence_application_form: {
+                pages: Array.from({ length: 4 }, () => ({ text: 'Kayıt Numaİasl 2026al124558tl. okunamayan tarama metni' }))
+            }
+        },
+        ocrFetch: async () => 'Kayıt Numarası: 2026-01-1245580 İstanbul Topkapı Üniversitesi 2026-2027 Ödeme Alındısı'
+    });
+
+    const result = await runTwoStageApplicationPreReview({
+        ...input,
+        onProgress: (progress) => { if (progress.stage === 'ocr') ocrProgressCodes.push(progress.code); }
+    });
+
+    assert.equal(result.ocr_pages_used, MAX_OCR_PAGES_PER_RUN);
+    assert.equal(ocrProgressCodes[0], 'residence_application_form');
+    assert.equal(result.overall_level, 'clean');
+    assert.deepEqual(result.by_code.residence_application_form, { level: 'clean', flags: [] });
+});
+
+test('runTwoStageApplicationPreReview keeps high_risk when Stage 2 OCR confirms no application number on a garbled-text residence form', async () => {
+    const ocrCalls = [];
+    const { input } = createRunnerInput({
+        codes: ['residence_application_form'],
+        fixtures: {
+            residence_application_form: {
+                pages: Array.from({ length: 4 }, () => ({ text: 'Alakasız belge metni burada numara yok.' }))
+            }
+        },
+        ocrFetch: async (blob) => {
+            ocrCalls.push(blob);
+            return 'Alakasız belge görüntüsü, başvuru numarası bulunmuyor.';
+        }
+    });
+
+    const result = await runTwoStageApplicationPreReview(input);
+
+    assert.equal(ocrCalls.length, 1);
+    assert.equal(result.ocr_pages_used, 1);
+    assert.equal(result.overall_level, 'high_risk');
+    assert.deepEqual(result.by_code.residence_application_form.flags.map((flag) => flag.code), ['registration_number_missing']);
+});
+
+test('runTwoStageApplicationPreReview falls back to Stage 1 when OCR retry fails on a garbled-text residence form', async () => {
+    const { input } = createRunnerInput({
+        codes: ['residence_application_form'],
+        fixtures: {
+            residence_application_form: {
+                pages: Array.from({ length: 4 }, () => ({ text: 'Kayıt Numaİasl 2026al124558tl. bozuk metin katmanı' }))
+            }
+        },
+        ocrFetch: async () => { throw new Error('OCR geçici olarak kullanılamıyor'); }
+    });
+
+    const result = await runTwoStageApplicationPreReview(input);
+
+    assert.equal(result.overall_level, 'high_risk');
+    assert.equal(result.ocr_pages_used, 0);
+    assert.deepEqual(result.by_code.residence_application_form.flags.map((flag) => flag.code), ['registration_number_missing']);
 });
 
 test('queue auto-starts two-stage batch Ön Kontrol on unscanned rows without a click, saves results and shows green, yellow and red badges', async (context) => {
