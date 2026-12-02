@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { PDFJS_VERSION, buildPdfJsDocumentOptions } from '../src/shared/pdfjs-options.js';
 import { isCanvasMostlyBlank, mergeDocumentsToPdf } from '../src/services/pdfMergerService.js';
+import { PDFDocument } from 'pdf-lib';
 
 const projectRoot = fileURLToPath(new URL('../', import.meta.url));
 const readProjectFile = (relativePath) => readFileSync(`${projectRoot}${relativePath}`, 'utf8');
@@ -136,4 +137,105 @@ test('isCanvasMostlyBlank returns false instead of throwing for unreadable canva
         height: 10,
         getContext() { throw new Error('tainted canvas'); }
     }), false);
+});
+
+// Smallest JPEG that pdf-lib accepts: SOI, a 1x1 three-component SOF0 header, EOI. pdf-lib reads only the header.
+const ONE_PIXEL_JPEG = new Uint8Array([
+    0xff, 0xd8,
+    0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x01, 0x00, 0x01, 0x03,
+    0x01, 0x11, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01,
+    0xff, 0xd9
+]);
+
+/**
+ * Test double for an encrypted source PDF. pdf-lib still loads the bytes (ignoreEncryption), but reports isEncrypted,
+ * so the merger takes the encrypted branch. Page copies and pdf.js document opens are counted, and restore() puts back
+ * every global and prototype it replaced.
+ */
+function stubEncryptedSourcePdf() {
+    const originalLoad = PDFDocument.load;
+    const originalCopyPages = PDFDocument.prototype.copyPages;
+    const previousWindow = globalThis.window;
+    const previousDocument = globalThis.document;
+    const stats = { copyPages: 0, pdfJsDocumentsOpened: 0 };
+    PDFDocument.load = async (...args) => {
+        const loaded = await originalLoad.apply(PDFDocument, args);
+        loaded.isEncrypted = true;
+        return loaded;
+    };
+    PDFDocument.prototype.copyPages = function countedCopyPages(...args) {
+        stats.copyPages += 1;
+        return originalCopyPages.apply(this, args);
+    };
+    const onePagePdfJsDocument = {
+        numPages: 1,
+        getPage: async () => ({
+            getViewport: ({ scale }) => ({ width: 612 * scale, height: 792 * scale }),
+            render: () => ({ promise: Promise.resolve() }),
+            cleanup() {}
+        })
+    };
+    globalThis.window = {
+        pdfjsLib: {
+            getDocument() {
+                stats.pdfJsDocumentsOpened += 1;
+                return { promise: Promise.resolve(onePagePdfJsDocument), destroy() {} };
+            }
+        }
+    };
+    globalThis.document = {
+        createElement: () => ({
+            width: 0,
+            height: 0,
+            getContext: () => ({}),
+            toBlob(callback) { callback(new Blob([ONE_PIXEL_JPEG], { type: 'image/jpeg' })); }
+        })
+    };
+    return {
+        stats,
+        restore() {
+            PDFDocument.load = originalLoad;
+            PDFDocument.prototype.copyPages = originalCopyPages;
+            if (previousWindow === undefined) delete globalThis.window;
+            else globalThis.window = previousWindow;
+            if (previousDocument === undefined) delete globalThis.document;
+            else globalThis.document = previousDocument;
+        }
+    };
+}
+
+async function makeOnePagePdfBytes() {
+    const source = await PDFDocument.create();
+    source.addPage([612, 792]);
+    return source.save();
+}
+
+test('mergeDocumentsToPdf rasterizes an encrypted PDF instead of copying its still-encrypted pages', async () => {
+    const sourceBytes = await makeOnePagePdfBytes();
+    const stub = stubEncryptedSourcePdf();
+    let result;
+    try {
+        result = await mergeDocumentsToPdf([{ name: 'encrypted.pdf', type: 'application/pdf', bytes: sourceBytes }]);
+    } finally {
+        stub.restore();
+    }
+    assert.equal(stub.stats.copyPages, 0, 'encrypted pages must never be copied with copyPages');
+    assert.equal(stub.stats.pdfJsDocumentsOpened, 1, 'pdf.js renders the encrypted source');
+    assert.equal(result.metrics.rasterizedPdfs, true);
+    assert.equal((await PDFDocument.load(result.bytes)).getPageCount(), 1);
+});
+
+test('mergeDocumentsToPdf throws for an encrypted PDF when the caller passes rasterizePdfs: false', async () => {
+    const sourceBytes = await makeOnePagePdfBytes();
+    const stub = stubEncryptedSourcePdf();
+    try {
+        await assert.rejects(
+            mergeDocumentsToPdf([{ name: 'encrypted.pdf', type: 'application/pdf', bytes: sourceBytes }], undefined, { rasterizePdfs: false }),
+            /rasterizePdfs: false/
+        );
+    } finally {
+        stub.restore();
+    }
+    assert.equal(stub.stats.copyPages, 0, 'the refused encrypted PDF is not copied');
+    assert.equal(stub.stats.pdfJsDocumentsOpened, 0, 'the refused encrypted PDF is not rendered either');
 });

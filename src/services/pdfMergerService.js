@@ -11,6 +11,8 @@ const YOKSIS_SAFE_LIMIT_BYTES = 9 * 1024 * 1024;
 const INITIAL_COMPRESSION_PERCENT = 40;
 const COMPRESSION_STEP_PERCENT = 5;
 const MAX_COMPRESSION_PERCENT = 95;
+// Encrypted sources are rasterized at a fixed, readable quality when no compression profile applies.
+const ENCRYPTED_PDF_RASTER_PROFILE = Object.freeze({ dpi: 180, quality: 0.85 });
 
 function readCompressionProfile(compressionPercent) {
     const step = (compressionPercent - INITIAL_COMPRESSION_PERCENT) / COMPRESSION_STEP_PERCENT;
@@ -157,15 +159,36 @@ async function appendRasterizedPages(pdfDoc, pages) {
     }
 }
 
-async function appendVectorPdf(pdfDoc, bytes, fileName) {
+/**
+ * Appends a source PDF's pages. Unencrypted pages are copied losslessly. ignoreEncryption lets pdf-lib load an encrypted
+ * file but does not decrypt it, so copying its pages would write still-encrypted streams (blank or corrupt output);
+ * encrypted sources are therefore always rasterized through pdf.js, unless the caller explicitly refused rasterization.
+ * @returns {Promise<{ rasterized: boolean }>}
+ */
+async function appendVectorPdf(pdfDoc, bytes, fileName, { profile, onProgress, allowEncryptedRasterize }) {
+    let sourcePdf;
     try {
-        const sourcePdf = await PDFDocument.load(bytes, { ignoreEncryption: true });
+        sourcePdf = await PDFDocument.load(bytes, { ignoreEncryption: true });
+    } catch (error) {
+        console.error('PDF input could not be read.', { errorName: error.name });
+        throw new Error(`${fileName} okunamadı; hiçbir belge atlanarak PDF oluşturulmadı.`, { cause: error });
+    }
+    if (sourcePdf.isEncrypted) {
+        if (!allowEncryptedRasterize) {
+            throw new Error(`${fileName} şifreli bir PDF; rasterizePdfs: false ile birleştirilemedi, hiçbir belge atlanarak PDF oluşturulmadı.`);
+        }
+        const pages = await rasterizePdfPages(bytes, fileName, profile || ENCRYPTED_PDF_RASTER_PROFILE, onProgress);
+        await appendRasterizedPages(pdfDoc, pages);
+        return { rasterized: true };
+    }
+    try {
         const pages = await pdfDoc.copyPages(sourcePdf, sourcePdf.getPageIndices());
         pages.forEach(page => pdfDoc.addPage(page));
     } catch (error) {
         console.error('PDF input could not be read.', { errorName: error.name });
         throw new Error(`${fileName} okunamadı; hiçbir belge atlanarak PDF oluşturulmadı.`, { cause: error });
     }
+    return { rasterized: false };
 }
 
 function canvasToJpeg(canvas, quality) {
@@ -219,6 +242,7 @@ async function buildPdf(files, profile, onProgress, options) {
         job.catch(() => {});
         preparedImages.set(index, job);
     });
+    let rasterizedPdfs = false;
     try {
         for (let index = 0; index < files.length; index += 1) {
             const file = files[index];
@@ -226,8 +250,17 @@ async function buildPdf(files, profile, onProgress, options) {
             const isPdf = isPdfFile(file);
             onProgress?.({ current: index + 1, total: files.length, message: `İşleniyor (${index + 1}/${files.length}): ${fileName}` });
             if (isPdf) {
-                if (profile && options.rasterizePdfs !== false) await appendRasterizedPages(mergedPdf, await preparedImages.get(index));
-                else await appendVectorPdf(mergedPdf, await readBytes(getFilePayload(file)), fileName);
+                if (profile && options.rasterizePdfs !== false) {
+                    await appendRasterizedPages(mergedPdf, await preparedImages.get(index));
+                    rasterizedPdfs = true;
+                } else {
+                    const outcome = await appendVectorPdf(mergedPdf, await readBytes(getFilePayload(file)), fileName, {
+                        profile,
+                        onProgress,
+                        allowEncryptedRasterize: options.allowEncryptedRasterize === true
+                    });
+                    rasterizedPdfs ||= outcome.rasterized;
+                }
             } else {
                 await appendJpegToPdf(mergedPdf, await preparedImages.get(index));
             }
@@ -237,11 +270,12 @@ async function buildPdf(files, profile, onProgress, options) {
         throw error;
     }
     if (mergedPdf.getPageCount() === 0) throw new Error('Hiçbir geçerli sayfa birleştirilemedi.');
-    return mergedPdf.save({ useObjectStreams: true });
+    return { bytes: await mergedPdf.save({ useObjectStreams: true }), rasterizedPdfs };
 }
 
 /**
  * Builds an ordered PDF, preserving source PDF pages unless staged compression is needed to meet the YÖKSİS size limit.
+ * Encrypted PDFs are never copied as-is: they are rasterized, or the call throws when `rasterizePdfs: false` was passed.
  * @param {Array<{ name?: string, bytes?: Uint8Array|ArrayBuffer|Blob, mediaType?: string, type?: string, size?: number, isValidatedTransferPhoto?: boolean }|Blob>} files
  * @param {(progress: { current?: number, total?: number, message: string }) => void} [onProgress]
  * @param {{ rasterizePdfs?: boolean }} [options]
@@ -253,18 +287,22 @@ export async function mergeDocumentsToPdf(files, onProgress, options = {}) {
     const containsPdf = files.some(isPdfFile);
     const containsImages = files.some(file => !isPdfFile(file));
     const initialProfile = containsImages ? { ...readCompressionProfile(INITIAL_COMPRESSION_PERCENT), initial: true } : null;
-    const initialOptions = { ...options, rasterizePdfs: false };
+    // The internal first pass copies unencrypted PDFs (rasterizePdfs is false there). Whether the caller refused
+    // rasterization is kept separately, so an encrypted source is still rasterized when the caller did not refuse it.
+    const initialOptions = { rasterizePdfs: false, allowEncryptedRasterize: options.rasterizePdfs !== false };
     let bytes = null;
+    let rasterizedPdfs = false;
     let compressionPercent = containsImages ? INITIAL_COMPRESSION_PERCENT : null;
     try {
         onProgress?.({ message: containsImages
             ? `PDF hızlıca birleştiriliyor; görseller için %${INITIAL_COMPRESSION_PERCENT} kademesi uygulanıyor…`
             : 'PDF sayfaları korunarak hızlıca birleştiriliyor…' });
-        bytes = await buildPdf(files, initialProfile, onProgress, initialOptions);
+        const initialPass = await buildPdf(files, initialProfile, onProgress, initialOptions);
+        bytes = initialPass.bytes;
+        rasterizedPdfs = initialPass.rasterizedPdfs;
     } catch (error) {
         if (!containsPdf || options.rasterizePdfs === false) throw error;
     }
-    let rasterizedPdfs = false;
     if (!bytes || bytes.byteLength > YOKSIS_SAFE_LIMIT_BYTES) {
         const canRasterizePdfs = options.rasterizePdfs !== false;
         const firstCompressionPercent = containsPdf && canRasterizePdfs
@@ -273,9 +311,10 @@ export async function mergeDocumentsToPdf(files, onProgress, options = {}) {
         for (let level = firstCompressionPercent; level <= MAX_COMPRESSION_PERCENT; level += COMPRESSION_STEP_PERCENT) {
             if (!containsImages && (!containsPdf || !canRasterizePdfs)) break;
             onProgress?.({ message: `PDF 10 MB sınırını aşıyor; %${level} sıkıştırma kademesi deneniyor…` });
-            bytes = await buildPdf(files, readCompressionProfile(level), onProgress,
-                { ...options, rasterizePdfs: canRasterizePdfs });
-            rasterizedPdfs = containsPdf && canRasterizePdfs;
+            const compressionPass = await buildPdf(files, readCompressionProfile(level), onProgress,
+                { ...options, rasterizePdfs: canRasterizePdfs, allowEncryptedRasterize: canRasterizePdfs });
+            bytes = compressionPass.bytes;
+            rasterizedPdfs = compressionPass.rasterizedPdfs;
             compressionPercent = level;
             if (bytes.byteLength <= YOKSIS_SAFE_LIMIT_BYTES) break;
         }

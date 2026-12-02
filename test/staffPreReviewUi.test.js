@@ -1368,6 +1368,100 @@ test('off-screen batch completions update the status text in place and do not re
     assert.equal(root.querySelector('.staff-batch-pre-review button'), null);
 });
 
+test('an open PDF preview keeps its drawn page while a batch pre-review finishes a visible row and the run ends', async (context) => {
+    const { document, root } = createStaffDom();
+    installDocument(context, document);
+    // jsdom canvases have no 2D context; this stand-in lets the page render draw into a real-sized canvas.
+    document.defaultView.HTMLCanvasElement.prototype.getContext = () => ({});
+    document.defaultView.pdfjsLib = createPdfJsMock({ passport: { pages: [{ text: '' }] } });
+    const baseApplication = {
+        passport_number: 'P123456', first_name: 'Ayşe', last_name: 'Yılmaz', application_type: 'renewal',
+        status: 'under_review', submitted_at: '2026-09-29T10:00:00.000Z', updated_at: '2026-09-30T10:00:00.000Z'
+    };
+    const flaggedApplication = {
+        ...baseApplication, id: 'app-001', student_number: 'STU-001', pre_review_level: 'high_risk',
+        pre_review_summary: {
+            by_code: { passport: { level: 'high_risk', flags: [{ code: 'wrong_document_slot', level: 'high_risk', message: 'Belge yanlış alana yüklenmiş.' }] } },
+            ocr_pages_used: 0
+        }
+    };
+    const documentItems = [
+        { code: 'passport', label_key: 'documentPassport', filename: 'passport.pdf', revision_number: 1, revision_status: 'submitted',
+            upload_status: 'finalized', scan_status: 'clean', access_available: true, can_request_resubmission: false }
+    ];
+    // The unscanned row is on the visible page, so its completion updates a visible badge; the save waits for the test.
+    let unscannedSaved = false;
+    const releases = new Map();
+    const unscannedRow = () => ({
+        ...baseApplication, id: 'app-002', student_number: 'STU-002',
+        pre_review_level: unscannedSaved ? 'clean' : null,
+        pre_review_summary: unscannedSaved ? { by_code: {}, ocr_pages_used: 0 } : null
+    });
+    const progress = () => ({ scanned: unscannedSaved ? 2 : 1, total: 2 });
+    const readStatus = () => root.querySelector('.staff-batch-pre-review-status')?.textContent ?? null;
+    const api = {
+        async queryApplications(query) {
+            const items = query.pre_review === 'unscanned'
+                ? (unscannedSaved ? [] : [unscannedRow()])
+                : [{ ...flaggedApplication }, unscannedRow()];
+            return { ...createQueuePayload(items), pre_review_progress: progress() };
+        },
+        async readApplicationDetail() {
+            return { application: { ...flaggedApplication }, documents: documentItems.map((item) => ({ ...item })) };
+        },
+        async getApplication() {
+            return { application: unscannedRow(), documents: [] };
+        },
+        async createPreviewCapability(applicationId, code) {
+            return {
+                url: 'blob:https://portal.test/00000000-0000-4000-8000-000000000002',
+                expires_at: new Date(Date.now() + 60_000).toISOString(),
+                media_type: 'application/pdf',
+                blob: new Blob([encode(`FIXTURE:${code}`)], { type: 'application/pdf' })
+            };
+        },
+        async createArchiveManifest() { return { files: [] }; },
+        async readArchiveFile() { return new Response(new Uint8Array(0)); },
+        savePreReview(applicationId) {
+            return new Promise((resolve) => releases.set(applicationId, () => {
+                releases.delete(applicationId);
+                unscannedSaved = true;
+                resolve({});
+            }));
+        }
+    };
+    initWorkspaceNavigation();
+    initializeStaffApplicationsManager(root, api, { batchPreReviewItemDelayMs: 0 });
+    document.querySelector('.home-actions [data-workspace-view="applications"]').click();
+
+    await waitUntil(() => releases.size === 1, 'the unscanned row waits at its save while the batch runs');
+    assert.deepEqual([...releases.keys()], ['app-002']);
+    root.querySelector('tr[data-application-id="app-001"] [data-action="toggle-pre-review-card"]').click();
+    root.querySelector('.staff-pre-review-popover-preview[data-document-code="passport"]').click();
+    await waitUntil(() => root.querySelector('#staff-document-preview .staff-preview-pdf-page')?.dataset.renderedPageNumber === '1',
+        'the preview page is drawn before the batch completes');
+    const previewCanvas = root.querySelector('#staff-document-preview .staff-preview-pdf-page');
+    assert.ok(previewCanvas.width > 0 && previewCanvas.height > 0, 'the drawn page has a real size');
+    assert.equal(readStatus(), 'Ön kontrol: 1 / 2', 'the batch bar is on screen behind the preview');
+
+    // The visible row finishes while the preview is open, and the run then ends.
+    releases.get('app-002')();
+    await waitUntil(() => readStatus() === 'Ön kontrol: 2 / 2 · Temiz: 1 · Uyarı: 0 · Riskli: 0',
+        'the visible completion updates the status line in place');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    assert.equal(root.querySelector('#staff-document-preview .staff-preview-pdf-page'), previewCanvas,
+        'the same drawn canvas stays in the preview panel');
+    assert.equal(previewCanvas.dataset.renderedPageNumber, '1');
+    assert.ok(previewCanvas.width > 0 && previewCanvas.height > 0, 'the preview page was not blanked');
+
+    // Closing the preview re-renders the queue, so the finished row shows its new badge.
+    root.querySelector('[data-action="close-document-preview"]').click();
+    assert.equal(root.querySelector('#staff-document-preview'), null);
+    assert.ok(root.querySelector('tr[data-application-id="app-002"] .pre-review-badge-clean'),
+        'closing the preview shows the badge the run finished');
+});
+
 test('a second tab does not start a duplicate batch run while another tab holds the pre-review Web Lock', async (context) => {
     const { document, root } = createStaffDom();
     installDocument(context, document);

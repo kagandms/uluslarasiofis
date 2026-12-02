@@ -1574,6 +1574,8 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             state.archiveError = null;
             render();
         };
+        // Re-rendering rebuilds the preview panel with an empty canvas; the page already drawn is put back below.
+        const renderedPreviewCanvas = findRenderedPreviewCanvas();
         if (state.view === 'detail') renderDetail(root, state, {
             onBack: returnToQueue,
             onPreview: openPreview,
@@ -1621,6 +1623,10 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
                 onPreviewDocument: previewFlaggedDocument
             }
         });
+        if (renderedPreviewCanvas) {
+            const freshCanvas = root.querySelector('#staff-document-preview .staff-preview-pdf-page');
+            if (freshCanvas && freshCanvas !== renderedPreviewCanvas) freshCanvas.replaceWith(renderedPreviewCanvas);
+        }
         root.dataset.staffView = state.view;
         try {
             const eventType = typeof CustomEvent === 'function' ? CustomEvent : document.defaultView?.CustomEvent;
@@ -2013,9 +2019,24 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             throw error;
         }
         if (state.preview?.requestId !== requestId) return;
+        // A render() that ran during the draw may have replaced this canvas; move the page just drawn back into the panel.
+        const livePanelCanvas = root.querySelector('#staff-document-preview .staff-preview-pdf-page');
+        if (livePanelCanvas && livePanelCanvas !== canvas) livePanelCanvas.replaceWith(canvas);
         canvas.style.width = `${Math.ceil(viewport.width)}px`;
+        canvas.dataset.renderedRequestId = String(requestId);
+        canvas.dataset.renderedPageNumber = String(pageNumber);
         preview.pageNumber = pageNumber;
         previewRenderTask = null;
+    }
+    /** The open preview's PDF canvas, when it already shows the page the preview state asks for; otherwise null. */
+    function findRenderedPreviewCanvas() {
+        const preview = state.preview;
+        if (preview?.status !== 'ready' || !preview.pdfDocument) return null;
+        const canvas = root.querySelector('#staff-document-preview .staff-preview-pdf-page');
+        if (!canvas || !(canvas.width > 0 && canvas.height > 0)) return null;
+        if (canvas.dataset.renderedRequestId !== String(preview.requestId)) return null;
+        if (canvas.dataset.renderedPageNumber !== String(preview.pageNumber)) return null;
+        return canvas;
     }
     function changePreviewPage(offset) {
         const preview = state.preview;
@@ -2430,6 +2451,12 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
     function renderBatchProgress({ rowUpdated = false, full = false } = {}) {
         if (state.view !== 'queue' || !state.result) return;
         const status = root.querySelector('.staff-batch-pre-review-status');
+        // An open preview must survive the run: a full render would replace its PDF canvas with a blank one.
+        // Only the status line moves; closing the preview re-renders the queue with the new badges.
+        if (state.preview) {
+            if (status) status.textContent = formatBatchPreReviewStatus(state);
+            return;
+        }
         if (!full && !rowUpdated && state.batchPreReview.running && status) {
             status.textContent = formatBatchPreReviewStatus(state);
             return;

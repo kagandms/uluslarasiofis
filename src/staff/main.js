@@ -30,17 +30,44 @@ import { initInquirySourceSwitch } from './inquirySourceSwitch.js';
 import { loadCropper, loadXlsx } from './vendorLoader.js';
 
 let pdfBootstrapPromise = null;
+const PDF_READER_LOAD_ERROR = 'PDF okuyucu yüklenemedi. PDF belgeleri için sayfayı yenileyip tekrar deneyin.';
+const PDF_READER_STALE_BUILD_ERROR = 'Yeni portal sürümü yayınlandı. PDF belgeleri için sayfayı yenileyin.';
+const PDF_READER_RETRY_DELAY_MS = 1500;
+const DYNAMIC_IMPORT_FAILURE_PATTERN = /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module/i;
+
+function showPdfReaderError(message) {
+    const status = document.getElementById('staff-global-error');
+    if (!status) return;
+    status.textContent = message;
+    status.hidden = false;
+}
+
+/** Hides the global error only when it shows one of this module's PDF reader messages; other errors stay visible. */
+function clearPdfReaderError() {
+    const status = document.getElementById('staff-global-error');
+    if (!status || ![PDF_READER_LOAD_ERROR, PDF_READER_STALE_BUILD_ERROR].includes(status.textContent)) return;
+    status.textContent = '';
+    status.hidden = true;
+}
+
 function warmUpPdfReader() {
-    if (window.pdfjsLib?.getDocument) return Promise.resolve(window.pdfjsLib);
+    if (window.pdfjsLib?.getDocument) {
+        clearPdfReaderError();
+        return Promise.resolve(window.pdfjsLib);
+    }
     if (!pdfBootstrapPromise) {
-        pdfBootstrapPromise = import('./pdfjs-bootstrap.js').catch((error) => {
+        // A laptop waking from sleep, or a chunk hash that changed in a fresh deploy, can fail one fetch: retry once silently.
+        pdfBootstrapPromise = import('./pdfjs-bootstrap.js')
+            .catch(() => new Promise((resolve) => window.setTimeout(resolve, PDF_READER_RETRY_DELAY_MS))
+                .then(() => import('./pdfjs-bootstrap.js')))
+            .then((module) => {
+            clearPdfReaderError();
+            return module;
+        }, (error) => {
             pdfBootstrapPromise = null;
             console.error('PDF reader failed to initialize.', { errorName: error?.name || 'UNKNOWN_ERROR' });
-            const status = document.getElementById('staff-global-error');
-            if (status) {
-                status.textContent = 'PDF okuyucu yüklenemedi. PDF belgeleri için sayfayı yenileyip tekrar deneyin.';
-                status.hidden = false;
-            }
+            const isStaleBuildFailure = DYNAMIC_IMPORT_FAILURE_PATTERN.test(String(error?.message || '')) && navigator.onLine !== false;
+            showPdfReaderError(isStaleBuildFailure ? PDF_READER_STALE_BUILD_ERROR : PDF_READER_LOAD_ERROR);
         });
     }
     return pdfBootstrapPromise;
