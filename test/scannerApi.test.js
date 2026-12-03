@@ -271,22 +271,6 @@ test('production scanner claims leave queue repair to the five-minute schedule',
     assert.equal(reconciliationQueries.length, 0);
 });
 
-test('staging scanner claims do not run recurring queue reconciliation', async () => {
-    const { environment, database } = fixture();
-    environment.APP_ENV = 'staging';
-    const originalPrepare = database.prepare.bind(database);
-    const reconciliationQueries = [];
-    database.prepare = (sql) => {
-        if (sql.includes('INSERT OR IGNORE INTO document_scan_jobs')) reconciliationQueries.push(sql);
-        return originalPrepare(sql);
-    };
-
-    const response = await request(environment, 'claim', { body: { runner_id: 'staging-runner' } });
-
-    assert.equal(response.status, 200);
-    assert.equal(reconciliationQueries.length, 0);
-});
-
 test('scanner status reads do not reconcile or write the queue', async () => {
     const { environment, database } = fixture();
     const originalPrepare = database.prepare.bind(database);

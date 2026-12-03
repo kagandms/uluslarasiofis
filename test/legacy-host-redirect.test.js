@@ -65,8 +65,8 @@ test('legacyHostRedirectTarget returns null for non-home paths on legacy host', 
     }
 });
 
-test('legacyHostRedirectTarget returns null for canonical, staging, and local hosts', () => {
-    for (const hostname of ['topkapiunigoc.com', 'goc-staging.topkapiuni.workers.dev', 'localhost']) {
+test('legacyHostRedirectTarget returns null for canonical, other workers.dev, and local hosts', () => {
+    for (const hostname of ['topkapiunigoc.com', 'other.topkapiuni.workers.dev', 'localhost']) {
         assert.equal(
             legacyHostRedirectTarget({
                 hostname,
@@ -99,7 +99,7 @@ test('redirectLegacyHome calls location.replace once on legacy home and never ot
     const otherCases = [
         { hostname: 'goc.topkapiuni.workers.dev', pathname: '/basvurum/', search: '', hash: '' },
         { hostname: 'topkapiunigoc.com', pathname: '/', search: '', hash: '' },
-        { hostname: 'goc-staging.topkapiuni.workers.dev', pathname: '/', search: '', hash: '' }
+        { hostname: 'other.topkapiuni.workers.dev', pathname: '/', search: '', hash: '' }
     ];
     for (const loc of otherCases) {
         const untouchedCalls = [];

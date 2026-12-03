@@ -13,7 +13,7 @@ function createEnvironment() {
         environment: {
             DB: database,
             DOCUMENTS: {},
-            APP_ENV: 'staging',
+            APP_ENV: 'production',
             PHYSICAL_INTAKE_MODE: 'on',
             STAFF_SHARED_USERNAME: 'reviewer-1'
         }

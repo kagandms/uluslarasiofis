@@ -7,14 +7,13 @@ import test from 'node:test';
 const testDirectory = dirname(fileURLToPath(import.meta.url));
 const extensionRoot = resolve(testDirectory, '../ykn_eklenti-main');
 
-test('distributed YKN package supports only staging, production, Apply, and YÖKSİS origins', async () => {
+test('distributed YKN package supports only production, Apply, and YÖKSİS origins', async () => {
     const manifest = JSON.parse(await readFile(resolve(extensionRoot, 'manifest.json'), 'utf8'));
     const content = await readFile(resolve(extensionRoot, 'content.js'), 'utf8');
     const fieldTargets = await readFile(resolve(extensionRoot, 'yoksis-field-targets.js'), 'utf8');
     const zkControls = await readFile(resolve(extensionRoot, 'zk-form-controls.js'), 'utf8');
     const bridgeSource = await readFile(resolve(extensionRoot, 'bridge.js'), 'utf8');
     const portalOrigins = [
-        'https://goc-staging.topkapiuni.workers.dev/*',
         'https://goc.topkapiuni.workers.dev/*',
         'https://topkapiikamet.vercel.app/*'
     ];
@@ -22,6 +21,8 @@ test('distributed YKN package supports only staging, production, Apply, and YÖK
 
     assert.ok(portalOrigins.every((origin) => manifest.host_permissions.includes(origin)));
     assert.ok(portalOrigins.every((origin) => bridge.matches.includes(origin)));
+    assert.equal(manifest.host_permissions.includes('https://goc-staging.topkapiuni.workers.dev/*'), false);
+    assert.equal(bridge.matches.includes('https://goc-staging.topkapiuni.workers.dev/*'), false);
     assert.ok(manifest.host_permissions.includes('https://apply.topkapi.edu.tr/*'));
     assert.ok(manifest.host_permissions.includes('https://yoksis.yok.gov.tr/*'));
     assert.doesNotMatch(JSON.stringify(manifest), /\*\.vercel\.app|\*\.topkapi\.edu\.tr|\*\.yok\.gov\.tr/);

@@ -543,7 +543,7 @@ function validateSyncApplyBody(body) {
 }
 
 async function canAccessPhysicalRecords(request, environment) {
-    if (!['staging', 'production'].includes(environment.APP_ENV)) return false;
+    if (environment.APP_ENV !== 'production') return false;
     const sessionToken = readCookie(request, 'staff_session');
     if (!sessionToken) return false;
     const sessionHash = await hashSessionToken(sessionToken);

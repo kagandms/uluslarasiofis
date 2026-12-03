@@ -59,29 +59,29 @@ test('backupD1ToR2 captures all user tables into dated and latest JSON files in 
     const result = await backupD1ToR2({
         database,
         storage: mockStorage,
-        environmentName: 'staging'
+        environmentName: 'production'
     });
 
     assert.equal(result.success, true);
-    assert.ok(result.backupKey.startsWith('backups/staging/'));
-    assert.equal(result.latestKey, 'backups/staging/latest.json');
+    assert.ok(result.backupKey.startsWith('backups/production/'));
+    assert.equal(result.latestKey, 'backups/production/latest.json');
     assert.ok(result.tableCount > 5);
     assert.equal(result.stats.students, 1);
     assert.equal(result.stats.applications, 1);
     assert.ok(result.sizeBytes > 100);
 
     // Verify written data in R2
-    const latestFile = await mockStorage.get('backups/staging/latest.json');
+    const latestFile = await mockStorage.get('backups/production/latest.json');
     assert.ok(latestFile);
     const parsed = JSON.parse(await latestFile.text());
-    assert.equal(parsed.metadata.environment, 'staging');
+    assert.equal(parsed.metadata.environment, 'production');
     assert.equal(parsed.tables.students[0].student_number, 'STD-100');
     assert.equal(parsed.tables.applications[0].id, 'app-test-01');
 
     // Verify metadata retrieval
-    const metadata = await getLatestBackupMetadata(mockStorage, 'staging');
+    const metadata = await getLatestBackupMetadata(mockStorage, 'production');
     assert.ok(metadata);
-    assert.equal(metadata.key, 'backups/staging/latest.json');
+    assert.equal(metadata.key, 'backups/production/latest.json');
     assert.ok(metadata.recordCount >= 2);
 });
 

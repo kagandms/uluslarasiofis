@@ -61,7 +61,7 @@ export function createSessionCookie(sessionType, token, maxAgeSeconds, { secure 
 
 /**
  * Local development only: plain-HTTP requests (for example a phone on the LAN) cannot store Secure cookies.
- * Returns true only for APP_ENV=local over http; staging and production always keep Secure.
+ * Returns true only for APP_ENV=local over http; production always keeps Secure.
  * @param {object} environment Worker bindings. @param {Request} request Current request.
  * @returns {boolean} Whether the Secure attribute may be omitted.
  */

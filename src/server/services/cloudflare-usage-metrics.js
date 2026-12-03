@@ -19,7 +19,7 @@ const D1_OPERATIONS_QUERY = `query D1Rows($accountTag: string!, $startDate: Date
     }
   } }
 }`;
-// Field names for the storage dataset are not shown on the D1 metrics page; unverified until checked on staging.
+// Field names for the storage dataset are not listed on the public D1 metrics overview page.
 const D1_STORAGE_QUERY = `query D1Storage($accountTag: string!, $date: Date) {
   viewer { accounts(filter: { accountTag: $accountTag }) {
     d1StorageAdaptiveGroups(limit: 10000, filter: { date_geq: $date, date_leq: $date }) {

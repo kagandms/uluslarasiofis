@@ -146,7 +146,7 @@ async function routeReceipt(request, context, pathname) {
  * @returns {Promise<object|Response>} Authorized receipt, query or PDF. @throws {ApiError} Invalid authority or state.
  */
 export async function handlePhysicalIntakes(request, environment, requestId) {
-    if (!['staging', 'production'].includes(environment.APP_ENV)) throw new ApiError(404, 'NOT_FOUND', 'İstenen kaynak bulunamadı.');
+    if (environment.APP_ENV !== 'production') throw new ApiError(404, 'NOT_FOUND', 'İstenen kaynak bulunamadı.');
     const staff = await requirePhysicalStaff(request, environment);
     if (!environment.DB || !environment.DOCUMENTS) throw new ApiError(503, 'SERVICE_UNAVAILABLE', 'Fiziksel teslim hizmeti kullanılamıyor.');
     if (request.method !== 'GET') requireSameOrigin(request);

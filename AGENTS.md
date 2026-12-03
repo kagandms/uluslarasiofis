@@ -65,6 +65,6 @@
   concurrency, active-version, settings, or migration-ledger checks, and never change the release
   baseline to bypass a blocked migration.
 - Never touch `~/.codex/secure-backups` or `~/Documents/uluslarasiofis-*`.
-- Staging configuration, historical worktrees, folders, unmerged branches, and Cloudflare resources
+- Historical worktrees, folders, unmerged branches, and remaining Cloudflare resources
   are retained until explicit user deletion approval. Only merged temporary task branches created for
   a verified live feature may be cleaned up by the orchestrator.

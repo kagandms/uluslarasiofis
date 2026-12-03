@@ -88,7 +88,7 @@ function loadScript({ sheets = [], now = new Date('2026-11-03T05:00:00Z'), trigg
         SpreadsheetApp: {
             ProtectionType: { RANGE: 'RANGE' },
             getActiveSpreadsheet: () => {
-                if (spreadsheetId) throw new Error('Standalone staging script must open its configured sheet.');
+                if (spreadsheetId) throw new Error('Standalone script must open its configured sheet.');
                 return workbook;
             },
             openById: id => { openedSpreadsheetIds.push(id); return workbook; }
@@ -163,7 +163,7 @@ test('daily residence sheet uses Istanbul date, exact headers, and remains idemp
     assert.equal(workbook.sheets.at(-1), sheet);
 });
 
-test('staging standalone script opens its configured existing spreadsheet by ID', async () => {
+test('standalone script opens its configured existing spreadsheet by ID', async () => {
     const { context, workbook, openedSpreadsheetIds } = await loadScript({ spreadsheetId: 'existing-sheet-id' });
     const result = JSON.parse(context.doPost({ postData: { contents: JSON.stringify({
         action: 'residenceAdd', key: 'test-api-key', applicationId: 'app-123', recordKey: 'app-123',

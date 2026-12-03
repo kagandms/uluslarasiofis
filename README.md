@@ -40,58 +40,20 @@ The authenticated staff page keeps the existing YKN, Kapak Hazırla, Tebliğ Bul
 4. Run `npm run dev:worker` to use the Vite Cloudflare runtime with local D1 and R2 bindings.
 5. Run `npm test` for the full regression suite or `npm run build` for the production build.
 
-`npm run dev` remains available for front-end-only work. It does not emulate Worker APIs. `pretest` and `prebuild` package the YKN extension before their main command. Local D1 and R2 emulation use the local bindings in `wrangler.jsonc` and are separate from staging.
+`npm run dev` remains available for front-end-only work. It does not emulate Worker APIs. `pretest` and `prebuild` package the YKN extension before their main command. Local D1 and R2 emulation use the local bindings in `wrangler.jsonc` and are separate from production.
 
-## Cloudflare staging
+## Cloudflare production
 
-The `staging` Wrangler environment is bound to D1 database `uluslarasiofis-staging` (`8f034e90-17fc-43d7-aa5d-125571019612`) and bucket `uluslarasiofis-documents-staging`. Wrangler config does not declare a public R2 domain, and the application creates no public object URLs. Before deployment, an owner must verify that public `r2.dev` and custom-domain access are disabled on the actual Cloudflare bucket; that dashboard state is not part of a local dry-run. The default Wrangler environment resolves the local Worker name, local D1 placeholder, and local bucket; staging commands explicitly select `--env staging`.
+The `production` Wrangler environment (`goc`) is bound to D1 database `uluslarasiofis-production` and private R2 buckets `uluslarasiofis-documents-production` and `uluslarasiofis-print-production`. Wrangler config does not declare a public R2 domain, and the application creates no public object URLs. Public `r2.dev` and custom-domain access must remain disabled on production R2 buckets.
 
-Inspect the staging deployment without publishing it with:
-
-```sh
-npm run deploy:dry-run:staging
-```
-
-Only an owner-authorized staging operation should apply the remote migration and deploy:
+Inspect the production build and dry-run locally without publishing with:
 
 ```sh
-npm run db:migrate:staging
-npm run deploy:staging
+npm run build:production
+npm run deploy:dry-run:production
 ```
 
-Both deploy scripts select the `staging` environment explicitly. A dry-run does not apply migrations, publish a Worker, create secrets, or bootstrap an administrator.
-
-### Manual staging setup
-
-Before a staging deployment, an owner must create a bucket-scoped R2 API token with object read/write permissions, then configure the Worker secrets. Presigning uses the S3 endpoint `https://<ACCOUNT_ID>.r2.cloudflarestorage.com`; Cloudflare's presigned URL includes signature and credential-identification query parameters, so treat the complete URL as a bearer capability. The Secret Access Key itself stays in Worker secrets and is never returned by the storage adapter. Never log or persist signed URLs.
-
-Configure only providers needed by the deployed Worker. `STAFF_SHARED_USERNAME` must match the one D1 account used by all staff; login, bootstrap, and existing sessions fail closed when it is missing or does not match:
-
-```sh
-npx wrangler secret put STAFF_SHARED_USERNAME --env staging
-npx wrangler secret put STAFF_BOOTSTRAP_TOKEN --env staging
-npx wrangler secret put R2_ACCOUNT_ID --env staging
-npx wrangler secret put R2_ACCESS_KEY_ID --env staging
-npx wrangler secret put R2_SECRET_ACCESS_KEY --env staging
-npx wrangler secret put APPS_SCRIPT_URL --env staging
-npx wrangler secret put APPS_SCRIPT_API_KEY --env staging
-npx wrangler secret put AZURE_VISION_ENDPOINT --env staging
-npx wrangler secret put AZURE_VISION_KEY --env staging
-npx wrangler secret put GOOGLE_VISION_API_KEY --env staging
-```
-
-After an owner-authorized deployment, create the shared staff account once over HTTPS using the exact Worker origin in the `Origin` header. The submitted username must match `STAFF_SHARED_USERNAME`. Use a generated one-time bootstrap token and a unique password of at least 12 characters:
-
-```sh
-curl -X POST 'https://<staging-worker-origin>/api/staff/auth/bootstrap' \
-  -H 'Origin: https://<staging-worker-origin>' \
-  -H 'X-Staff-Bootstrap-Token: <one-time-token>' \
-  -H 'Content-Type: application/json' \
-  --data '{"username":"<shared-username>","password":"<unique-password>","display_name":"Uluslararası Öğrenci Ofisi"}'
-npx wrangler secret delete STAFF_BOOTSTRAP_TOKEN --env staging
-```
-
-Bootstrap closes in D1 after the first admin is created, even if the secret is later restored. No default account or password is created.
+Production deployments happen only through the manual GitHub Actions workflow documented in [the manual release guide](docs/manual-production-release.md). Local `npm run deploy:production` intentionally exits without publishing.
 
 ## Worker bindings and secrets
 
@@ -103,7 +65,7 @@ Local `.dev.vars` can contain:
 - `APPS_SCRIPT_URL` and `APPS_SCRIPT_API_KEY` for the existing tebligat proxy.
 - `AZURE_VISION_ENDPOINT`, `AZURE_VISION_KEY`, and `GOOGLE_VISION_API_KEY` for the staff OCR endpoint.
 
-`R2_BUCKET_NAME` is selected by the local or staging Wrangler environment. It is a resource name, not a secret. The YKN extension manifest carries only the explicitly approved staging and production portal origins.
+`R2_BUCKET_NAME` is selected by the local or production Wrangler environment. It is a resource name, not a secret. The YKN extension manifest carries only the explicitly approved production portal origins.
 
 ## Backend foundation
 
@@ -113,7 +75,7 @@ Local `.dev.vars` can contain:
 - The configured `STAFF_SHARED_USERNAME` is the only account allowed to log in or reuse a staff session. There are no runtime endpoints for individual account creation, password reset, deactivation, or staff assignment; legacy rows outside the configured identity are inaccessible. The shared account uses the existing PBKDF2-HMAC-SHA-256 password hash and opaque D1-backed `staff_session` cookie. Cookies are `HttpOnly`, `Secure`, and `SameSite=Strict`, expire absolutely, and are rejected after 30 minutes idle. `last_seen_at` is touched at most every five minutes during active use. The idle limit and touch interval live in `src/server/config/sessionPolicy.js`.
 - R2 remains private. The storage provider adapter creates opaque UUID keys under `quarantine/`, performs Worker-mediated object operations, and creates method/object-bound S3 presigned PUT and GET capabilities with 30–300 second expiry. Student document upload intents are owner-session-bound; finalization checks the stored object metadata and advances a revision only after verification. New files remain `scan_status = 'pending'` until a scanner marks them clean. The adapter never creates public object URLs. Configure bucket CORS for the exact portal origins before enabling browser uploads. Presigned URLs must be treated as bearer tokens and never stored in D1 or logs.
 - API errors use `{ error: { code, message, retryable }, requestId }` and an `X-Request-Id` header. Provider and database details stay server-side.
-- Deployed Worker CPU use for the selected password KDF must be measured in staging before staff authentication is live-ready. Local tests do not certify deployed Cloudflare CPU budget.
+- Local tests do not certify deployed Cloudflare CPU budget for password KDF operations.
 
 ## Student residence application wizard
 
@@ -130,4 +92,4 @@ The server proxy accepts only `getAll`, `search`, `add`, `update`, `unmark`, and
 
 ## Extension packaging
 
-The extension package includes exact staging (`goc-staging.topkapiuni.workers.dev`), intended Worker production (`goc.topkapiuni.workers.dev`), current production (`topkapiikamet.vercel.app`), Apply, and YÖKSİS origins. Do not add preview-domain or university-subdomain wildcards.
+The extension package includes exact production (`topkapiunigoc.com`, `www.topkapiunigoc.com`, `goc.topkapiuni.workers.dev`, `topkapiikamet.vercel.app`), Apply, YÖKSİS, and localhost origins. Do not add preview-domain or university-subdomain wildcards.

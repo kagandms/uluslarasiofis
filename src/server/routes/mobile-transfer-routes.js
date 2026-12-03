@@ -151,7 +151,7 @@ async function routeStaffBatch(request, environment, pathname) {
  * @throws {ApiError} For invalid sessions, limits or methods.
  */
 export async function handleMobileTransfer(request, environment) {
-    if (!['staging', 'production'].includes(environment.APP_ENV)) throw new ApiError(404, 'NOT_FOUND', 'Aktarım bulunamadı.');
+    if (environment.APP_ENV !== 'production') throw new ApiError(404, 'NOT_FOUND', 'Aktarım bulunamadı.');
     if (!environment.DB || !environment.DOCUMENTS) throw new ApiError(503, 'SERVICE_UNAVAILABLE', 'Aktarım hizmeti kullanılamıyor.');
     if (readPhysicalGate(environment).mode === 'off') throw new ApiError(403, 'PHYSICAL_INTAKE_DISABLED', 'Fiziksel başvuru şu anda kapalı.');
     if (!await hasPhysicalTransferSchema(environment)) throw new ApiError(503, 'PHYSICAL_SCHEMA_NOT_READY', 'Fiziksel başvuru hazırlığı tamamlanmadı.');
@@ -186,7 +186,7 @@ export async function handleMobileTransfer(request, environment) {
  * @throws {Error} When storage/database cleanup fails.
  */
 export async function cleanupMobileTransfers(environment) {
-    if (!['staging', 'production'].includes(environment.APP_ENV) || !environment.DB || !environment.DOCUMENTS) return;
+    if (environment.APP_ENV !== 'production' || !environment.DB || !environment.DOCUMENTS) return;
     if (!await hasPhysicalTransferSchema(environment)) return;
     await environment.DB.prepare('DELETE FROM mobile_transfer_rate_limits WHERE window<?').bind(Math.floor(Date.now()/60000)-60).run();
     const expired = await environment.DB.prepare('SELECT id FROM mobile_document_transfers WHERE expires_at<=? LIMIT 20').bind(nowSeconds()).all();
