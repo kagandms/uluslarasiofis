@@ -199,10 +199,6 @@ export async function createCurrentStudentDocumentUploadIntent(request, environm
                 errorName: diagnostics?.errorName || error?.name || 'UnknownError',
                 errorCode: diagnostics?.errorCode || error?.code || 'STORAGE_SIGNING_ERROR'
             };
-            if (environment.APP_ENV === 'staging' && diagnostics) {
-                logFields.errorMessage = diagnostics.errorMessage;
-                logFields.errorStack = diagnostics.errorStack;
-            }
             console.error('Student document upload capability failed.', {
                 ...logFields
             });

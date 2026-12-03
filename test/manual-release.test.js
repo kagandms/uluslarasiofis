@@ -84,7 +84,7 @@ test('code-only scope rejects schema/storage/secret configuration edits against 
 test('cron release scope permits only the reviewed cron arrays and rejects all other config changes',()=>{
     const root=mkdtempSync(join(tmpdir(),'cron-release-scope-'));const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:'pipe'}).trim();
     const config={name:'uluslarasiofis-local',triggers:{crons:['*/5 * * * *','*/15 * * * *','0 1 1 * *','0 0 * * *']},vars:{APP_ENV:'local'},env:{
-        staging:{triggers:{crons:[]},vars:{APP_ENV:'staging'}},production:{name:'goc',triggers:{crons:['*/5 * * * *','*/15 * * * *','0 1 1 * *','0 0 * * *']},vars:{APP_ENV:'production'}}}};
+        production:{name:'goc',triggers:{crons:['*/5 * * * *','*/15 * * * *','0 1 1 * *','0 0 * * *']},vars:{APP_ENV:'production'}}}};
     const commit=message=>git('-c','user.name=Synthetic','-c','user.email=ci@example.invalid','commit','-m',message);
     try {
         git('init','--initial-branch=production');writeFileSync(join(root,'wrangler.jsonc'),JSON.stringify(config));git('add','.');commit('baseline');

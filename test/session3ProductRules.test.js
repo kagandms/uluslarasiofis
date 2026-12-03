@@ -537,10 +537,10 @@ test('document upload intents reject cross-origin mutations and expired student 
     assert.equal(expiredSession.status, 401);
 });
 
-test('staging signing diagnostics stay server-side while upload intent keeps its safe error contract', async (t) => {
+test('signing diagnostics stay server-side without message/stack while upload intent keeps its safe error contract', async (t) => {
     const { environment } = createEnvironment();
     const created = await createDraft(environment, '2026123916');
-    environment.APP_ENV = 'staging';
+    environment.APP_ENV = 'production';
     environment.R2_BUCKET_NAME = 'invalid/bucket-name';
     environment.R2_ACCESS_KEY_ID = 'TEST-ACCESS-KEY-PRIVATE';
     environment.R2_SECRET_ACCESS_KEY = 'TEST-SECRET-KEY-PRIVATE';
@@ -562,8 +562,8 @@ test('staging signing diagnostics stay server-side while upload intent keeps its
     assert.equal(diagnosticFields.storageSigningStage, 'AwsClient');
     assert.equal(diagnosticFields.errorName, 'DocumentStorageError');
     assert.equal(diagnosticFields.errorCode, 'STORAGE_SIGNING_CONFIGURATION_ERROR');
-    assert.match(diagnosticFields.errorMessage, /R2 signing configuration is unavailable/);
-    assert.match(diagnosticFields.errorStack, /createSigner/);
+    assert.equal(diagnosticFields.errorMessage, undefined);
+    assert.equal(diagnosticFields.errorStack, undefined);
     assert.doesNotMatch(JSON.stringify(diagnosticFields), /TEST-ACCESS-KEY-PRIVATE|TEST-SECRET-KEY-PRIVATE/);
 });
 

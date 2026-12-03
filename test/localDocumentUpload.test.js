@@ -170,23 +170,20 @@ test('production environment cannot opt into the local R2 upload route', async (
     assert.equal(config.vars.APP_ENV, 'local');
     assert.equal(config.vars.R2_BUCKET_NAME, 'uluslarasiofis-documents-local');
     assert.equal(Object.hasOwn(config.vars, 'LOCAL_DOCUMENT_UPLOADS'), false);
-    for (const environmentName of ['staging', 'production']) {
-        assert.notEqual(config.env[environmentName].vars.APP_ENV, 'local');
-        assert.notEqual(config.env[environmentName].vars.R2_BUCKET_NAME, 'uluslarasiofis-documents-local');
-    }
+    assert.equal(config.env.staging, undefined);
+    assert.notEqual(config.env.production.vars.APP_ENV, 'local');
+    assert.notEqual(config.env.production.vars.R2_BUCKET_NAME, 'uluslarasiofis-documents-local');
 
-    for (const environmentName of ['staging', 'production']) {
-        const environment = createEnvironment({
-            ...config.env[environmentName].vars,
-            LOCAL_DOCUMENT_UPLOADS: 'enabled',
-            R2_BUCKET_NAME: 'uluslarasiofis-documents-local'
-        });
-        const response = await worker.fetch(request(`${API_ROOT}/local-upload/00000000-0000-4000-8000-000000000000`, {
-            method: 'PUT', body: new Uint8Array([37, 80, 68, 70]),
-            headers: { 'Content-Type': 'application/pdf', 'If-None-Match': '*' }
-        }), environment, {});
+    const environment = createEnvironment({
+        ...config.env.production.vars,
+        LOCAL_DOCUMENT_UPLOADS: 'enabled',
+        R2_BUCKET_NAME: 'uluslarasiofis-documents-local'
+    });
+    const response = await worker.fetch(request(`${API_ROOT}/local-upload/00000000-0000-4000-8000-000000000000`, {
+        method: 'PUT', body: new Uint8Array([37, 80, 68, 70]),
+        headers: { 'Content-Type': 'application/pdf', 'If-None-Match': '*' }
+    }), environment, {});
 
-        assert.equal(response.status, 404);
-        assert.equal(environment.DOCUMENTS.objects.size, 0);
-    }
+    assert.equal(response.status, 404);
+    assert.equal(environment.DOCUMENTS.objects.size, 0);
 });

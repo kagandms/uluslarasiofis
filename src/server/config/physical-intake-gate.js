@@ -7,7 +7,7 @@ export const MAX_PHYSICAL_UAT_SECONDS = 3600;
  * @param {object} environment Worker bindings. @returns {object} Effective access window.
  */
 export function readPhysicalGate(environment) {
-    if (!['production', 'staging'].includes(environment.APP_ENV)) return { mode: 'off', expiresAt: 0 };
+    if (environment.APP_ENV !== 'production') return { mode: 'off', expiresAt: 0 };
     if (environment.PHYSICAL_INTAKE_MODE === 'on') return { mode: 'on', expiresAt: null };
     if (environment.PHYSICAL_INTAKE_MODE !== 'uat') return { mode: 'off', expiresAt: 0 };
     const startsAt = Date.parse(environment.PHYSICAL_INTAKE_UAT_STARTS_AT);

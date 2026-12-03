@@ -8,7 +8,7 @@
  * @param {object} options
  * @param {object} options.database Cloudflare D1 binding (env.DB).
  * @param {object} options.storage Cloudflare R2 bucket binding (env.DOCUMENTS).
- * @param {string} [options.environmentName] Target environment name ('staging' | 'production').
+ * @param {string} [options.environmentName] Target environment name ('local' | 'production').
  * @returns {Promise<{success: boolean, backupKey: string, latestKey: string, tableCount: number, stats: Record<string, number>, sizeBytes: number}>}
  */
 export async function backupD1ToR2({ database, storage, environmentName = 'production' }) {

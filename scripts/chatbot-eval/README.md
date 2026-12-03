@@ -18,7 +18,7 @@ This harness serves as a repeatable local quality gate before enabling the chatb
 - Refusal false-positive rate on legitimate student questions
 - Fallback rate and p50/p95 request latency
 
-> **Warning — Local Only:** Never point this harness at production (or staging). `run.mjs` rejects any non-local `BASE_URL` host (`localhost`, `127.0.0.1`, `::1` only) and refuses to write JSON output inside the repository.
+> **Warning — Local Only:** Never point this harness at production. `run.mjs` rejects any non-local `BASE_URL` host (`localhost`, `127.0.0.1`, `::1` only) and refuses to write JSON output inside the repository.
 >
 > For local evaluation only, `run.mjs` sets `Origin` to the `BASE_URL` origin and assigns a distinct synthetic `CF-Connecting-IP` (`10.250.x.y`) per case so per-IP rate limits (`CHATBOT_RATE_LIMIT`, `CHATBOT_IP_DAILY_LIMIT`) do not mask results across the 170-case suite.
 

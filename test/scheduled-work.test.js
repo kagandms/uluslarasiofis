@@ -7,7 +7,7 @@ test('local and production Workers use one five-minute Cron Trigger', () => {
     const config = JSON.parse(readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8'));
     assert.deepEqual(config.triggers.crons, ['*/5 * * * *']);
     assert.deepEqual(config.env.production.triggers.crons, ['*/5 * * * *']);
-    assert.deepEqual(config.env.staging.triggers.crons, []);
+    assert.equal(config.env.staging, undefined);
 });
 
 test('one five-minute cron preserves scanner, print, daily, and monthly schedules in UTC', () => {

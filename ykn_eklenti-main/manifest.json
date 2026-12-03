@@ -16,7 +16,6 @@
     "tabs"
   ],
   "host_permissions": [
-    "https://goc-staging.topkapiuni.workers.dev/*",
     "https://goc.topkapiuni.workers.dev/*",
     "https://topkapiunigoc.com/*",
     "https://www.topkapiunigoc.com/*",
@@ -67,7 +66,6 @@
     },
     {
       "matches": [
-        "https://goc-staging.topkapiuni.workers.dev/*",
         "https://goc.topkapiuni.workers.dev/*",
         "https://topkapiunigoc.com/*",
         "https://www.topkapiunigoc.com/*",

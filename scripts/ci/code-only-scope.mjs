@@ -33,7 +33,7 @@ export function verifyCronReleaseScope(baseline, sha, git = args => {
     const releaseConfig = readConfig(sha);
     assert.deepEqual(releaseConfig.triggers?.crons, ['*/5 * * * *'], 'Cron release must retain the reviewed five-minute trigger.');
     assert.deepEqual(releaseConfig.env?.production?.triggers?.crons, ['*/5 * * * *'], 'Production must use the reviewed five-minute trigger.');
-    assert.deepEqual(releaseConfig.env?.staging?.triggers?.crons, [], 'Staging must not gain Cron Triggers.');
+    assert.equal(releaseConfig.env?.staging, undefined, 'Removed staging environment must not be re-introduced.');
 
     const withoutReviewedCrons = config => {
         const copy = structuredClone(config);

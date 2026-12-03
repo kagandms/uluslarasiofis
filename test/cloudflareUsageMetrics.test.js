@@ -26,11 +26,11 @@ function fakeFetcher({ failing = [] } = {}) {
         if (query.includes('workersInvocationsAdaptive')) return wrap('workersInvocationsAdaptive', [{ sum: { requests: 1234 } }]);
         if (query.includes('d1AnalyticsAdaptiveGroups')) return wrap('d1AnalyticsAdaptiveGroups', [
             { dimensions: { databaseId: 'database-production' }, sum: { rowsRead: 2400, rowsWritten: 300 } },
-            { dimensions: { databaseId: 'database-staging' }, sum: { rowsRead: 3600, rowsWritten: 200 } }
+            { dimensions: { databaseId: 'database-secondary' }, sum: { rowsRead: 3600, rowsWritten: 200 } }
         ]);
         if (query.includes('d1StorageAdaptiveGroups')) return wrap('d1StorageAdaptiveGroups', [
             { dimensions: { databaseId: 'database-production' }, max: { databaseSizeBytes: 1000 } },
-            { dimensions: { databaseId: 'database-staging' }, max: { databaseSizeBytes: 500 } }
+            { dimensions: { databaseId: 'database-secondary' }, max: { databaseSizeBytes: 500 } }
         ]);
         if (query.includes('r2OperationsAdaptiveGroups')) return wrap('r2OperationsAdaptiveGroups', [
             { dimensions: { actionType: 'PutObject' }, sum: { requests: 4 } },
