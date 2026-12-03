@@ -306,6 +306,7 @@ test('student certificate without an academic-year string uses dates printed in 
     const inWindow = [
         'İstanbul Topkapı Üniversitesi. Belge tarihi: 15.10.2026',
         'İstanbul Topkapı Üniversitesi. Düzenleme: 27/11/2026',
+        'İstanbul Topkapı Üniversitesi. Doğum: 01.01.2000 Tarih: 22-10-2026',
         'İstanbul Topkapı Üniversitesi. Tarih 2026-10-03'
     ];
     for (const extractedText of inWindow) {
@@ -356,8 +357,17 @@ test('health insurance without residence circular wording is a warning', () => {
     assert.deepEqual(result.flags, [{ code: 'health_insurance_wording', level: 'warning', message: 'Poliçede ikamet izni genelge ibaresi doğrulanamadı.' }]);
 });
 
-test('health insurance wording is accepted via ikamet, 6/6/2014, 9 sayılı or genelge', () => {
-    for (const text of ['Yabancılar ikamet izni kapsamında', 'Genelge No: 2014/9', 'Karar 6/6/2014 tarihli', '9 sayılı Genelge kapsamında']) {
+test('health insurance wording is accepted via ikamet, 6/6/2014, 9 sayılı, genelge, or foreigners health policy title', () => {
+    for (const text of [
+        'Yabancılar ikamet izni kapsamında',
+        'Genelge No: 2014/9',
+        'Karar 6/6/2014 tarihli',
+        '9 sayılı Genelge kapsamında',
+        'GULF SİGORTA YABANCILAR SAĞLIK SİGORTASI (ÖZEL) POLİÇESİ',
+        'Yabancılar İçin Sağlık Sigortası Poliçesi',
+        'Yabancı Sağlık Sigortası',
+        'Foreigners Health Insurance Policy'
+    ]) {
         assert.equal(evaluateDocumentPreReview({ code: 'health_insurance', pageCount: 5, extractedText: text }, ctx).level, 'clean', text);
     }
 });
@@ -537,7 +547,7 @@ test('UETS document without UETS, PTT or electronic notification wording is a wa
 });
 
 test('UETS document with any accepted wording is clean', () => {
-    for (const extractedText of ['UETS adresi: 1234', 'PTT Kargo teslim', 'Elektronik tebligat kabul edildi', 'Ulusal Elektronik Tebligat Adresi']) {
+    for (const extractedText of ['UETS adresi: 1234', 'PTT Kargo teslim', 'Elektronik tebligat kabul edildi', 'E-tebligat Adresi: 15849-42117-84830', 'Ulusal Elektronik Tebligat Adresi']) {
         assert.deepEqual(evaluateDocumentPreReview({ code: 'uets', extractedText }, ctx), { level: 'clean', flags: [] }, extractedText);
     }
 });

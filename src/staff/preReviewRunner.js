@@ -217,11 +217,51 @@ function ocrRenderLimits(code) {
 }
 
 /**
+ * Reconstructs readable page text from PDF.js text items without breaking words when browser Print-to-PDF
+ * splits Turkish characters (such as İ, ş, ğ) into adjacent zero-gap glyph runs on the same baseline.
+ * Falls back to space joining when items omit PDF.js geometry (e.g. lightweight test stubs).
+ */
+function extractPageText(items) {
+    if (!Array.isArray(items) || items.length === 0) return '';
+    let out = '';
+    let prev = null;
+    for (const item of items) {
+        const str = typeof item?.str === 'string' ? item.str : '';
+        if (!str) {
+            if (item?.hasEOL && out && !out.endsWith('\n')) out += '\n';
+            continue;
+        }
+        if (prev) {
+            const hasGeom = Array.isArray(prev.transform) && prev.transform.length >= 6
+                && Array.isArray(item.transform) && item.transform.length >= 6
+                && typeof prev.width === 'number' && Number.isFinite(prev.width);
+            if (!hasGeom) {
+                out += ' ';
+            } else {
+                const fontSize = Math.hypot(prev.transform[0], prev.transform[1])
+                    || Math.hypot(prev.transform[2], prev.transform[3])
+                    || 10;
+                const dy = Math.abs(item.transform[5] - prev.transform[5]);
+                const gap = item.transform[4] - (prev.transform[4] + prev.width);
+                if (prev.hasEOL || dy > fontSize * 0.5) {
+                    if (!out.endsWith('\n')) out += '\n';
+                } else if (gap > fontSize * 0.18 || gap < -fontSize * 0.5) {
+                    if (!/\s$/.test(out) && !/^\s/.test(str)) out += ' ';
+                }
+            }
+        }
+        out += str;
+        prev = item;
+    }
+    return out;
+}
+
+/**
  * Reads one PDF once: page count, metadata, text layer of up to MAX_TEXT_PAGES pages and blank-page count.
  * It never calls OCR; the caller decides from the probe whether page 1 is an OCR candidate.
  * @returns {Promise<{ docInput: object, textLength: number, firstPageBlank: boolean }>}
  */
-async function inspectPdf({ doc, bytes, sha256, pdfjsLib, createCanvas }) {
+async function inspectPdf({ doc, bytes, sha256, pdfjsLib, createCanvas, applicationContext }) {
     let pdf = null;
     try {
         const worker = getSharedPdfWorker(pdfjsLib);
@@ -236,6 +276,7 @@ async function inspectPdf({ doc, bytes, sha256, pdfjsLib, createCanvas }) {
         const pageCount = pdf.numPages;
         const metadataText = await readMetadataText(pdf);
         let text = '';
+        let firstPageText = '';
         let blankPageCount = 0;
         let firstPageBlank = false;
         const sampledPages = Math.min(MAX_TEXT_PAGES, pageCount);
@@ -244,7 +285,9 @@ async function inspectPdf({ doc, bytes, sha256, pdfjsLib, createCanvas }) {
             let canvas = null;
             try {
                 const content = await page.getTextContent();
-                text += ` ${content.items.map((item) => (typeof item.str === 'string' ? item.str : '')).join(' ')}`;
+                const pageText = extractPageText(content.items);
+                if (pageNumber === 1) firstPageText = pageText;
+                if (pageText) text += ` ${pageText}`;
                 canvas = await renderPageToCanvas(page, BLANK_CHECK_SCALE, createCanvas);
                 if (isCanvasMostlyBlank(canvas)) {
                     blankPageCount += 1;
@@ -258,7 +301,13 @@ async function inspectPdf({ doc, bytes, sha256, pdfjsLib, createCanvas }) {
         }
 
         const textLength = text.trim().length;
-        const extractedText = textLength >= MIN_TEXT_LENGTH ? text : undefined;
+        let extractedText = textLength >= MIN_TEXT_LENGTH ? text : undefined;
+        // Multi-page student_certificate uploads often append a transcript (with prior academic years) after page 1.
+        // When page 1 alone is a clean, valid certificate, keep page 1's text so attached transcript pages do not poison it.
+        if (doc.code === 'student_certificate' && pageCount > 1 && firstPageText.trim().length >= MIN_TEXT_LENGTH) {
+            const page1Check = evaluateDocumentPreReview({ code: doc.code, extractedText: firstPageText }, applicationContext);
+            if (page1Check.flags.length === 0) extractedText = firstPageText;
+        }
         return {
             docInput: { code: doc.code, sha256, pageCount, blankPageCount, metadataText, extractedText },
             textLength,
@@ -309,7 +358,7 @@ async function collectApplicationDocuments({ application, documents, api, pdfjsL
         const bytes = await readFileBytes(api, application.id, file);
         const sha256 = await sha256Hex(bytes);
         if (file.media_type === 'application/pdf') {
-            const inspected = await inspectPdf({ doc, bytes, sha256, pdfjsLib, createCanvas });
+            const inspected = await inspectPdf({ doc, bytes, sha256, pdfjsLib, createCanvas, applicationContext });
             docInputs.push(inspected.docInput);
             const eligible = isOcrEligiblePage({
                 code: doc.code,

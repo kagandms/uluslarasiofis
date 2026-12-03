@@ -667,6 +667,85 @@ test('runTwoStageApplicationPreReview falls back to Stage 1 when OCR retry fails
     assert.deepEqual(result.by_code.residence_application_form.flags.map((flag) => flag.code), ['registration_number_missing']);
 });
 
+test('runTwoStageApplicationPreReview accepts a current page-1 student certificate even when pages 2-3 contain a prior-year transcript', async () => {
+    const ocrCalls = [];
+    const { input } = createRunnerInput({
+        codes: ['student_certificate'],
+        fixtures: {
+            student_certificate: {
+                pages: [
+                    { text: 'YÜKSEKÖĞRETİM KURULU BAŞKANLIĞI ÖĞRENCİ BELGESİ İstanbul Topkapı Üniversitesi Belge Tarihi: 12.10.2026 Kayıt Tarihi: 10.10.2025' },
+                    { text: 'NOT DÖKÜM BELGESİ 2025-2026 Güz Yarıyılı Dersleri 2025-2026 Bahar Yarıyılı 12.10.2026' },
+                    { text: 'NOT DÖKÜM BELGESİ Devam 12.10.2026' }
+                ]
+            }
+        },
+        ocrFetch: async () => { ocrCalls.push(true); return 'unused'; }
+    });
+
+    const result = await runTwoStageApplicationPreReview(input);
+
+    assert.equal(ocrCalls.length, 0);
+    assert.equal(result.ocr_pages_used, 0);
+    assert.equal(result.overall_level, 'clean');
+    assert.deepEqual(result.by_code.student_certificate, { level: 'clean', flags: [] });
+});
+
+test('runTwoStageApplicationPreReview reconstructs PDF.js text items split around Turkish İ on a UETS document without injecting spaces', async () => {
+    const bytes = encode('FIXTURE:uets-split-glyphs');
+    const splitItems = [
+        { str: 'ULUSAL ELEKTRON', hasEOL: false, transform: [10, 0, 0, 10, 164, 714], width: 134 },
+        { str: 'İ', hasEOL: false, transform: [10, 0, 0, 10, 297, 714], width: 4 },
+        { str: 'K TEBL', hasEOL: false, transform: [10, 0, 0, 10, 301, 714], width: 49 },
+        { str: 'İ', hasEOL: false, transform: [10, 0, 0, 10, 350, 714], width: 4 },
+        { str: 'GAT S', hasEOL: false, transform: [10, 0, 0, 10, 354, 714], width: 41 },
+        { str: 'İ', hasEOL: false, transform: [10, 0, 0, 10, 394, 714], width: 4 },
+        { str: 'STEM', hasEOL: false, transform: [10, 0, 0, 10, 398, 714], width: 38 },
+        { str: 'İ', hasEOL: false, transform: [10, 0, 0, 10, 436, 714], width: 4 },
+        { str: '', hasEOL: true, transform: [10, 0, 0, 10, 254, 695], width: 0 },
+        { str: 'HESAP B', hasEOL: false, transform: [10, 0, 0, 10, 254, 695], width: 48 },
+        { str: 'İ', hasEOL: false, transform: [10, 0, 0, 10, 303, 695], width: 3 },
+        { str: 'LG', hasEOL: false, transform: [10, 0, 0, 10, 306, 695], width: 15 },
+        { str: 'İ', hasEOL: false, transform: [10, 0, 0, 10, 321, 695], width: 3 },
+        { str: 'LER', hasEOL: false, transform: [10, 0, 0, 10, 324, 695], width: 22 },
+        { str: 'İ', hasEOL: false, transform: [10, 0, 0, 10, 346, 695], width: 3 }
+    ];
+    const pdfjsLib = {
+        getDocument() {
+            return {
+                promise: Promise.resolve({
+                    numPages: 1,
+                    getMetadata: async () => ({ info: {}, metadata: null }),
+                    getPage: async () => ({
+                        getViewport: ({ scale }) => ({ width: 595 * scale, height: 842 * scale }),
+                        getTextContent: async () => ({ items: splitItems }),
+                        render: () => ({ promise: Promise.resolve() }),
+                        cleanup() {}
+                    }),
+                    destroy: async () => {}
+                })
+            };
+        }
+    };
+    const api = {
+        async createArchiveManifest() {
+            return { files: [{ code: 'uets', entry_name: '07-uets.pdf', media_type: 'application/pdf', byte_size: bytes.byteLength }] };
+        },
+        async readArchiveFile() { return new Response(bytes); }
+    };
+
+    const result = await runTwoStageApplicationPreReview({
+        application: { id: 'app-uets-split' },
+        documents: [{ code: 'uets', revision_number: 1, scan_status: 'clean' }],
+        api,
+        pdfjsLib,
+        createCanvas: createFakeCanvas
+    });
+
+    assert.equal(result.overall_level, 'clean');
+    assert.deepEqual(result.by_code.uets, { level: 'clean', flags: [] });
+});
+
 test('queue auto-starts two-stage batch Ön Kontrol on unscanned rows without a click, saves results and shows green, yellow and red badges', async (context) => {
     const { document, root } = createStaffDom();
     installDocument(context, document);

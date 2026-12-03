@@ -23,8 +23,8 @@ const AI_METADATA_PATTERN = /\b(?:chatgpt|openai|c2pa|dall-?e|midjourney)\b/i;
 const ACADEMIC_YEAR_IN_TEXT_PATTERN = /\b(20\d{2})\s*-\s*(20\d{2})\b/g;
 const ACADEMIC_YEAR_PATTERN = /^(20\d{2})-(20\d{2})$/;
 const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
-// Issue dates printed in free text: DD.MM.YYYY or DD/MM/YYYY (same separator both times), and YYYY-MM-DD.
-const DMY_TEXT_DATE_PATTERN = /\b(\d{1,2})([./])(\d{1,2})\2(\d{4})\b/g;
+// Issue dates printed in free text: DD.MM.YYYY, DD/MM/YYYY or DD-MM-YYYY (same separator both times), and YYYY-MM-DD.
+const DMY_TEXT_DATE_PATTERN = /\b(\d{1,2})([./-])(\d{1,2})\2(\d{4})\b/g;
 const ISO_TEXT_DATE_PATTERN = /\b(\d{4})-(\d{2})-(\d{2})\b/g;
 const HEALTH_CIRCULAR_DATE_PATTERN = /\b0?6\s*\/\s*0?6\s*\/\s*2014\b/;
 
@@ -81,7 +81,17 @@ function foldTurkish(value) {
 }
 
 const INACTIVE_STUDENT_TERMS = Object.freeze(['pasif', 'kayıt dondur', 'mezun', 'ilişiği kesil'].map(foldTurkish));
-const CIRCULAR_WORDING_TERMS = Object.freeze(['ikamet', 'genelge', '9 sayılı'].map(foldTurkish));
+const CIRCULAR_WORDING_TERMS = Object.freeze([
+    'ikamet',
+    'genelge',
+    '9 sayılı',
+    'yabancılar sağlık',
+    'yabancı sağlık',
+    'yabancılar için sağlık',
+    'yabancılar için özel sağlık',
+    'foreigners health',
+    'foreign health'
+].map(foldTurkish));
 const RECEIPT_PAID_TERMS = Object.freeze(['odeme alindisi', 'payment receipt', 'toplam odenen', 'tahsilat', 'odendi'].map(foldTurkish));
 // Whole-word match: 'unpaid' (Ödenmemiş) must not count as a paid marker.
 const RECEIPT_PAID_WORD_PATTERN = /\bpaid\b/;
@@ -89,7 +99,7 @@ const RECEIPT_CONFIRMATION_TERMS = Object.freeze([
     'odeme alindisi', 'payment receipt', 'toplam odenen', 'tahsilat', 'odendi',
     '9207', 'harclar vergi dairesi', 'gib.gov.tr', 'dekont', 'makbuz'
 ].map(foldTurkish));
-const UETS_TERMS = Object.freeze(['uets', 'ptt', 'elektronik tebligat', 'ulusal elektronik'].map(foldTurkish));
+const UETS_TERMS = Object.freeze(['uets', 'ptt', 'elektronik tebligat', 'e-tebligat', 'ulusal elektronik'].map(foldTurkish));
 const MINOR_CONSENT_TERMS = Object.freeze(['muvafakat', 'dogum', 'birth', 'apostil', 'noter', 'veli', 'anne', 'baba'].map(foldTurkish));
 
 function isNonEmptyString(value) {
