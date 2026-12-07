@@ -81,7 +81,8 @@ async function retry(database, input) {
             SELECT ?,'scanner.retry_requested','staff',?,?,'{"result":"requeued"}',? WHERE changes()=1`)
             .bind(crypto.randomUUID(), input.staffId, input.requestId, input.now)
     ]);
-    return results[0].meta.changes === 1;
+    // D1 counts the status-count trigger writes in meta.changes, so a successful retry reports more than 1.
+    return results[0].meta.changes >= 1;
 }
 
 async function prioritizePendingDocument(database, input) {

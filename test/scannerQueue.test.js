@@ -131,3 +131,40 @@ test('unverified-files count drives its outer loop from files via idx_revision_f
     assert.match(plan[0], /^SEARCH \S+ USING (COVERING )?INDEX idx_revision_files_scan_pending\b/);
     assert.doesNotMatch(plan.join('\n'), /idx_upload_intents_expiry_status/);
 });
+
+// D1 reports trigger writes (the status-count triggers) in meta.changes; node:sqlite's `changes` does not.
+function withD1ChangeAccounting(database) {
+    const total = () => Number(database.prepare('SELECT total_changes() AS count').first().count);
+    return {
+        prepare: (sql) => database.prepare(sql),
+        async batch(statements) {
+            database.exec('BEGIN IMMEDIATE;');
+            try {
+                const results = statements.map((statement) => {
+                    const before = total();
+                    statement.run();
+                    return { success: true, meta: { changes: total() - before } };
+                });
+                database.exec('COMMIT;');
+                return results;
+            } catch (error) {
+                database.exec('ROLLBACK;');
+                throw error;
+            }
+        }
+    };
+}
+
+test('operator retry reports success when D1 counts trigger writes in meta.changes', async () => {
+    const database = await fixture();
+    await completeIntent(database);
+    database.exec("UPDATE document_scan_jobs SET status='failed', attempts=3, result_code='lease_expired'");
+    database.exec("UPDATE document_revision_files SET scan_status='failed' WHERE id='f'");
+    const queue = await repository(withD1ChangeAccounting(database));
+    const { id } = database.prepare('SELECT id FROM document_scan_jobs').first();
+    const input = { jobId: id, now: NOW, staffId: null, requestId: 'req' };
+
+    assert.equal(await queue.retry(input), true);
+    assert.equal(database.prepare("SELECT scan_status FROM document_revision_files WHERE id='f'").first().scan_status, 'pending');
+    assert.equal(await queue.retry(input), false);
+});
