@@ -3,7 +3,7 @@
 - **Tarih:** 2026-12-07
 - **Kapsam:** ClamAV tarayıcısını (`okul-pc-runner-1`) ve Print Agent v7'yi (`office-runner-01`, `office-printer-01`) daha güçlü bir Windows PC'ye sıfırdan kurmak. `SCANNER_SECRET` ve `PRINTER_SECRET` yeni değerlerle değiştirilir. Eski PC'ye dokunulmaz; anahtarlar değiştiği anda eski PC'nin istekleri 401 alır ve tarama/yazdırma yapamaz hale gelir. Worker kodu, D1 ve R2 değişmez.
 - **Kaynak:** `scripts/scanner/run-scanner.bat`, `scripts/scanner/scanner_config.py`, `src/server/routes/scanner-routes.js`, `src/server/routes/printerRoutes.js`, `scripts/print_agent/README.md`, `scripts/print_agent/run_production_agent.py`, `scripts/print_agent/windows/*`, `docs/manual-production-release.md` (anahtarların daha önce sahip tarafından elle `wrangler secret put --env production` ile ayarlandığı kayıt).
-- **Doğrulama durumu:** 2026-12-07'de uygulandı. Anahtarlar yenilendi, tarama ve yazdırma `ready`, dikey ×1 ve yatay ×2 test baskısı sahip tarafından doğru bulundu. **Yeniden başlatma testi (E3) henüz yapılmadı.** Kayıt dönemi bittiği için kısa kesinti sahip tarafından kabul edildi (2026-12-07).
+- **Doğrulama durumu:** 2026-12-07'de uygulandı. Anahtarlar yenilendi, tarama ve yazdırma `ready`, dikey ×1 ve yatay ×2 test baskısı sahip tarafından doğru bulundu. Yeniden başlatma testi (E3) 2026-12-07 13:13 TSİ'de geçti: iki servis oturum açılınca penceresiz başladı, heartbeat'ler `ready`. Kayıt dönemi bittiği için kısa kesinti sahip tarafından kabul edildi (2026-12-07).
 
 ## Roller
 
