@@ -1,4 +1,5 @@
 import { evaluateApplicationPreReview, evaluateDocumentPreReview } from '../shared/documentPreReviewRules.js';
+import { DETECTION_CONFIDENCE_THRESHOLD, detectDocumentKind } from '../shared/documentKindDetector.js';
 import { buildPdfJsDocumentOptions } from '../shared/pdfjs-options.js';
 import { isCanvasMostlyBlank } from '../services/pdfMergerService.js';
 
@@ -179,6 +180,30 @@ async function readFileBytes(api, applicationId, file) {
 }
 
 /**
+ * Computes `detectedKind` from already-extracted text when confidence reaches the threshold.
+ * Host and student Yerleşim Yeri certificates share the same e-Devlet template, so an
+ * `address_residence_certificate` match on `host_residence_certificate` is not treated as a mismatch.
+ */
+function applyDetectedKind(docInput, fileName = '') {
+    if (typeof docInput.extractedText !== 'string' || !docInput.extractedText.trim()) {
+        delete docInput.detectedKind;
+        return;
+    }
+    const detection = detectDocumentKind({
+        text: docInput.extractedText,
+        fileName,
+        pageCount: docInput.pageCount
+    });
+    const isSharedResidenceCertificateTemplate = docInput.code === 'host_residence_certificate'
+        && detection.kind === 'address_residence_certificate';
+    if (detection.kind && detection.confidence >= DETECTION_CONFIDENCE_THRESHOLD && !isSharedResidenceCertificateTemplate) {
+        docInput.detectedKind = detection.kind;
+    } else {
+        delete docInput.detectedKind;
+    }
+}
+
+/**
  * Builds the pure rule-engine application context from a staff application record.
  */
 function buildApplicationContext(application) {
@@ -308,8 +333,10 @@ async function inspectPdf({ doc, bytes, sha256, pdfjsLib, createCanvas, applicat
             const page1Check = evaluateDocumentPreReview({ code: doc.code, extractedText: firstPageText }, applicationContext);
             if (page1Check.flags.length === 0) extractedText = firstPageText;
         }
+        const docInput = { code: doc.code, sha256, pageCount, blankPageCount, metadataText, extractedText };
+        applyDetectedKind(docInput, doc.filename || '');
         return {
-            docInput: { code: doc.code, sha256, pageCount, blankPageCount, metadataText, extractedText },
+            docInput,
             textLength,
             firstPageBlank
         };
@@ -434,7 +461,10 @@ async function runOcrPass({ candidates, total, pdfjsLib, ocrFetch, onProgress, c
         onProgress({ stage: 'ocr', code: candidate.doc.code, index: candidate.index, total });
         const ocrText = await ocrFirstPage({ candidate, pdfjsLib, ocrFetch, createCanvas });
         used += 1;
-        if (typeof ocrText === 'string' && ocrText.trim()) candidate.docInput.extractedText = ocrText;
+        if (typeof ocrText === 'string' && ocrText.trim()) {
+            candidate.docInput.extractedText = ocrText;
+            applyDetectedKind(candidate.docInput, candidate.doc.filename || '');
+        }
         await yieldToMainThread();
     }
     return used;
