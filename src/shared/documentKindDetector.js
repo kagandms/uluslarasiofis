@@ -7,6 +7,15 @@
 
 export const DETECTION_CONFIDENCE_THRESHOLD = 0.8;
 
+/** e-İkamet application form titles; the form embeds insurance and required-document sections of other kinds. */
+const E_IKAMET_FORM_TITLES = Object.freeze([
+    'ikamet izni basvuru formu',
+    'ikamet izni ogrenci kayit formu',
+    'ikamet izni kayit formu',
+    'e-ikamet basvuru formu',
+    'residence permit application form'
+]);
+
 /**
  * Requirement codes from the repository's document policies that this detector can recognise.
  */
@@ -145,7 +154,10 @@ const HEALTH_CIRCULAR_DATE_PATTERN = /\b0?6\s*\/\s*0?6\s*\/\s*2014\b/;
 function detectMrzSignals(ctx) {
     const compactAll = ctx.rawText.toUpperCase().replace(/[ \t]+/g, '');
     const passportLine1 = ctx.mrzLines.some((line) => line.length >= 28 && /^P[A-Z<][A-Z<]{3}[A-Z<]*<<[A-Z<]+/.test(line))
-        || PASSPORT_MRZ_LINE1_PATTERN.test(compactAll);
+        || PASSPORT_MRZ_LINE1_PATTERN.test(compactAll)
+        // A text layer can run the MRZ line into the preceding label ("Adı P<TURKAYA<<MEHMET"); "P<" + a
+        // three-letter country + "<<" is specific enough without the line-start anchor.
+        || /\bP<[A-Z]{3}[A-Z<]{2,}<<[A-Z<]{2,}/.test(ctx.rawText.toUpperCase());
     const passportLine2 = ctx.mrzLines.some((line) => line.length >= 28 && PASSPORT_MRZ_LINE2_PATTERN.test(line))
         || PASSPORT_MRZ_LINE2_PATTERN.test(compactAll);
     const visaLine1 = ctx.mrzLines.some((line) => line.length >= 26 && /^V[A-Z<][A-Z<]{3}[A-Z<]*<<[A-Z<]+/.test(line))
@@ -247,14 +259,17 @@ function scorePassport(ctx, mrz) {
         return { kind: 'passport', score: 0, signals: [] };
     }
 
-    if (score === 0 && !mrz.visaLine1 && hasPassportWord && (mrz.hasMrzTokens || mrz.passportLine2)) {
+    // Measured on real uploads (2026-12-08): dormitory letters, notarised undertakings and insurance policies print the
+    // word "pasaport" next to name/birth-date fields, so the word plus bio fields alone named 5 of them "passport".
+    // A text-only passport answer therefore needs a real TD3 line 2; word + fields stay below the threshold.
+    if (score === 0 && !mrz.visaLine1 && hasPassportWord && mrz.passportLine2) {
         score = 0.9;
-        signals.push('title:passport', 'mrz:tokens');
-    } else if (score === 0 && hasPassportWord && bioFieldCount >= 3) {
-        score = 0.86;
+        signals.push('title:passport', 'mrz:line2');
+    } else if (score === 0 && hasPassportWord && (bioFieldCount >= 3 || mrz.hasMrzTokens)) {
+        score = 0.7;
         signals.push('title:passport', 'fields:bio');
     } else if (score === 0 && hasPassportWord && bioFieldCount >= 2 && !hasAnyPhrase(ctx, ['e-visa', 'e-vize', 'electronic visa', 'number of entries'])) {
-        score = 0.82;
+        score = 0.66;
         signals.push('title:passport', 'fields:bio_pair');
     }
 
@@ -350,6 +365,10 @@ function scoreStudentCertificate(ctx) {
     if (!hasCertTitle && hasAnyPhrase(ctx, ['not dokum belgesi', 'transkript', 'transcript'])) {
         return { kind: 'student_certificate', score: 0, signals: [] };
     }
+    // The e-İkamet form lists "öğrenci belgesi" among its required documents (measured 2026-12-08).
+    if (hasAnyPhrase(ctx, E_IKAMET_FORM_TITLES)) {
+        return { kind: 'student_certificate', score: 0, signals: [] };
+    }
     const signals = [];
     let score = 0;
     if (hasCertTitle) {
@@ -390,8 +409,7 @@ function scoreHealthInsurance(ctx) {
     }
     // The e-İkamet application form has its own health-insurance section; measured on real forms (2026-12-08)
     // this made every text-layer form ambiguous between the two kinds. A form title wins over that section.
-    if (hasAnyPhrase(ctx, ['ikamet izni basvuru formu', 'ikamet izni ogrenci kayit formu', 'ikamet izni kayit formu',
-        'e-ikamet basvuru formu', 'residence permit application form'])) {
+    if (hasAnyPhrase(ctx, E_IKAMET_FORM_TITLES)) {
         return { kind: 'health_insurance', score: 0, signals: [] };
     }
     const signals = [];
@@ -518,6 +536,10 @@ function scoreResidencePermitFee(ctx) {
 }
 
 function scoreUets(ctx) {
+    // GİB residence-fee receipts mention electronic notification too; one real receipt was ambiguous with UETS.
+    if (/\b9207\b/.test(ctx.folded) || hasAnyPhrase(ctx, ['harclar vergi dairesi'])) {
+        return { kind: 'uets', score: 0, signals: [] };
+    }
     const signals = [];
     let score = 0;
 

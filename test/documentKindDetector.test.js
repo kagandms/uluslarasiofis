@@ -94,10 +94,16 @@ test('detects passports via TD3 MRZ, dedicated mrzText, or PASSPORT + MRZ tokens
     });
     assert.equal(pasaportWithMrzTokens.kind, 'passport');
 
+    // Real uploads (measured 2026-12-08) showed dorm letters, undertakings and insurance policies with the word
+    // "pasaport" and bio fields; without a machine-readable line the detector must not answer "passport".
     const bioFieldsWithoutMrz = detectDocumentKind({
         text: 'PASSPORT PASAPORT Surname Soyadı: YILMAZ Given Name Adı: AYSE Nationality Uyruğu: SYR Date of Expiry Geçerlilik Tarihi: 2030'
     });
-    assert.equal(bioFieldsWithoutMrz.kind, 'passport');
+    assert.equal(bioFieldsWithoutMrz.kind, null);
+    const dormLetterWithPassportNo = detectDocumentKind({
+        text: 'YURT KONAKLAMA YAZISI Öğrencimiz Adı Soyadı: AYŞE YILMAZ Pasaport No: U1234567 Uyruğu: Türkmenistan Doğum Tarihi: 01.01.2004'
+    });
+    assert.notEqual(dormLetterWithPassportNo.kind, 'passport');
 
     // Multi-page PDF containing both passport bio page and visa page must stay 'passport'
     const passportPlusVisa = detectDocumentKind({
