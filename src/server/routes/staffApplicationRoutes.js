@@ -1,6 +1,7 @@
 import { DOCUMENT_ANSWER_FIELDS } from '../../shared/document-conditions.js';
 import { searchTokens } from '../../shared/searchFold.js';
 import { RISK_LEVELS } from '../../shared/documentPreReviewRules.js';
+import { computeMissingDocumentReminder } from '../../shared/missingDocumentReminders.js';
 import { ApiError, ApplicationConflictError } from '../domain/errors.js';
 import { listApplicationDocumentPolicies } from '../domain/documentPolicy.js';
 import { evaluateApplicationTransition, listApplicationStatusTransitions } from '../domain/applicationStateMachine.js';
@@ -91,7 +92,7 @@ function nextCalendarDate(date) {
 }
 
 function readApplicationQuery(body) {
-    const allowedKeys = new Set(['q', 'status', 'page', 'page_size', 'from_date', 'to_date', 'has_note', 'pre_review']);
+    const allowedKeys = new Set(['q', 'status', 'page', 'page_size', 'from_date', 'to_date', 'has_note', 'pre_review', 'reminder']);
     if (Object.keys(body).some((key) => !allowedKeys.has(key))) {
         throw new ApiError(400, 'VALIDATION_ERROR', 'Arama ve filtre bilgilerini kontrol edip tekrar deneyin.');
     }
@@ -107,6 +108,10 @@ function readApplicationQuery(body) {
     if (typeof preReviewFilter !== 'string' || !PRE_REVIEW_FILTER_VALUES.includes(preReviewFilter)) {
         throw new ApiError(400, 'VALIDATION_ERROR', 'Ön inceleme filtresini kontrol edip tekrar deneyin.');
     }
+    const reminderFilter = body.reminder === undefined ? 'all' : body.reminder;
+    if (typeof reminderFilter !== 'string' || !['all', 'due'].includes(reminderFilter)) {
+        throw new ApiError(400, 'VALIDATION_ERROR', 'Hatırlatma filtresini kontrol edip tekrar deneyin.');
+    }
     const pageSize = readPageNumber(body.page_size, 25, MAX_PAGE_SIZE);
     const maximumPage = Math.floor(Number.MAX_SAFE_INTEGER / pageSize);
     const fromDate = readQueueDate(body.from_date);
@@ -114,6 +119,7 @@ function readApplicationQuery(body) {
     if (fromDate && toDate && fromDate > toDate) {
         throw new ApiError(400, 'VALIDATION_ERROR', 'Başlangıç tarihi bitiş tarihinden sonra olamaz.');
     }
+    const nowMs = Date.now();
     return {
         searchTerm: readSearchTerm(body.q),
         statuses: APPLICATION_STATUS_FILTERS[statusFilter],
@@ -123,6 +129,8 @@ function readApplicationQuery(body) {
         submittedAtUntil: toDate ? istanbulMidnightUtc(nextCalendarDate(toDate)) : null,
         hasNote: noteFilter === 'all' ? null : noteFilter,
         preReview: preReviewFilter,
+        reminder: reminderFilter,
+        nowMs,
         page: readPageNumber(body.page, 1, maximumPage),
         pageSize
     };
@@ -222,7 +230,23 @@ function readStoredPreReviewSummary(summaryJson) {
     }
 }
 
-function createQueueItemDto(application) {
+function createQueueItemDto(application, nowMs = Date.now()) {
+    const missingDocumentOpen = Boolean(application.missing_document_case_id);
+    const reminderInfo = missingDocumentOpen
+        ? computeMissingDocumentReminder({
+            isOpen: true,
+            openedAt: application.missing_document_opened_at,
+            lastMessageAt: application.missing_document_last_message_at,
+            now: nowMs
+        })
+        : null;
+    const missingDocumentReminder = reminderInfo && reminderInfo.dueMark !== null
+        ? {
+            dueMark: reminderInfo.dueMark,
+            daysSince: reminderInfo.daysSince,
+            lastMessageAt: application.missing_document_last_message_at
+        }
+        : null;
     return {
         kind: 'online',
         id: application.id,
@@ -239,6 +263,8 @@ function createQueueItemDto(application) {
         pre_review_level: application.pre_review_level ?? null,
         pre_review_summary: readStoredPreReviewSummary(application.pre_review_summary_json),
         pre_review_updated_at: application.pre_review_updated_at ?? null,
+        missingDocumentOpen,
+        missingDocumentReminder,
         migration_office: application.status === 'sent_to_migration'
             && application.migration_office_state === 'missing_documents'
             ? {
@@ -356,7 +382,7 @@ function createDocumentDetailDtos(application, storedRequirements) {
     });
 }
 
-function readAllowedStatusTransitions(application, requirements) {
+function readAllowedStatusTransitions(application, requirements, hasOpenMissingDocuments = false) {
     const requirementsByCode = new Map(requirements.map((requirement) => [requirement.code, requirement]));
     const applicableRequirements = listApplicationDocumentPolicies(application)
         .map((policy) => ({ ...requirementsByCode.get(policy.code), is_required: policy.required ? 1 : 0 }));
@@ -371,7 +397,7 @@ function readAllowedStatusTransitions(application, requirements) {
             && requirement.upload_intent_status === 'completed');
     return listApplicationStatusTransitions(application.status).filter((targetStatus) =>
         evaluateApplicationTransition(application.status, targetStatus, {
-            hasResubmissionRequiredDocuments, allRequiredDocumentsApproved
+            hasResubmissionRequiredDocuments, allRequiredDocumentsApproved, hasOpenMissingDocuments
         }).allowed);
 }
 
@@ -413,11 +439,13 @@ export async function queryStaffApplications(request, environment) {
         searchNameTokens: query.searchTerm ? searchTokens(query.searchTerm) : [],
         hasNote: query.hasNote,
         preReview: query.preReview,
+        reminder: query.reminder,
+        nowMs: query.nowMs,
         pageSize: query.pageSize,
         offset
     });
     return {
-        items: result.items.map(createQueueItemDto),
+        items: result.items.map((application) => createQueueItemDto(application, query.nowMs)),
         pagination: {
             page: query.page,
             page_size: query.pageSize,
@@ -449,9 +477,10 @@ export async function readStaffApplicationDetail(request, environment, applicati
     if (deletion?.state === 'purge_pending') {
         throw new ApiError(404, 'APPLICATION_NOT_FOUND', 'Başvuru bulunamadı.');
     }
-    const [storedRequirements, studentMessages] = await Promise.all([
+    const [storedRequirements, studentMessages, hasOpenMissingDocuments] = await Promise.all([
         repositories.documents.listStudentRequirements(application.id),
-        repositories.applicationNotes.listLatestStudentDocumentMessages(application.id)
+        repositories.applicationNotes.listLatestStudentDocumentMessages(application.id),
+        repositories.missingDocuments.hasOpenCase('online', application.id)
     ]);
     const requirementsWithMessages = storedRequirements.map((requirement) => ({
         ...requirement,
@@ -459,7 +488,7 @@ export async function readStaffApplicationDetail(request, environment, applicati
     }));
     return {
         application: createApplicationDetailDto(application),
-        allowed_status_transitions: readAllowedStatusTransitions(application, storedRequirements),
+        allowed_status_transitions: readAllowedStatusTransitions(application, storedRequirements, hasOpenMissingDocuments),
         documents: createDocumentDetailDtos(application, requirementsWithMessages)
     };
 }

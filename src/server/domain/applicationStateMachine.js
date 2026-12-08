@@ -12,12 +12,15 @@ const STATUS_TRANSITIONS = Object.freeze({
  * Evaluates one staff application status transition against the allowed workflow and its guards.
  * @param {string} currentStatus Persisted application status.
  * @param {string} targetStatus Requested next status.
- * @param {{hasResubmissionRequiredDocuments?: boolean, allRequiredDocumentsApproved?: boolean}} [guards] Server-derived readiness facts.
+ * @param {{hasResubmissionRequiredDocuments?: boolean, allRequiredDocumentsApproved?: boolean, hasOpenMissingDocuments?: boolean}} [guards] Server-derived readiness facts.
  * @returns {{allowed: boolean, code: string|null}} Safe transition result.
  */
 export function evaluateApplicationTransition(currentStatus, targetStatus, guards = {}) {
     if (!STATUS_TRANSITIONS[currentStatus]?.includes(targetStatus)) {
         return { allowed: false, code: 'INVALID_APPLICATION_TRANSITION' };
+    }
+    if (targetStatus === 'sent_to_migration' && guards.hasOpenMissingDocuments) {
+        return { allowed: false, code: 'MISSING_DOCUMENTS_OPEN' };
     }
     if (currentStatus === 'resubmission_required' && guards.hasResubmissionRequiredDocuments) {
         return { allowed: false, code: 'RESUBMISSION_DOCUMENTS_REMAIN' };

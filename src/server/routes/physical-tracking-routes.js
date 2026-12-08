@@ -8,6 +8,7 @@ import {
 import { readJsonBody } from '../http/requestBody.js';
 import { requireMethod, enforceRateLimit } from './shared.js';
 import { readPublicMigrationMissingDocuments } from '../repositories/d1/migrationOfficeStateReader.js';
+import { readPublicMissingDocuments } from '../repositories/d1/missingDocumentsReader.js';
 import { createRateLimitRepository } from '../repositories/d1/rateLimitRepository.js';
 import { consumePublicRateLimit } from '../security/requestRateLimit.js';
 
@@ -30,13 +31,21 @@ export async function lookupPhysicalTracking(request, environment) {
         processing_closed_at,legacy_status,updated_at FROM physical_intakes WHERE tracking_reference=? AND deleted_at IS NULL`).bind(reference).first();
     if (!intake) return { found: false };
     const officeStatus = readPhysicalTrackingStatus(intake);
-    const migrationMissing = await readPublicMigrationMissingDocuments(environment.DB, {
-        recordKind: 'physical',
-        recordId: intake.id,
-        status: officeStatus
-    });
+    const [migrationMissing, missingDocuments] = await Promise.all([
+        readPublicMigrationMissingDocuments(environment.DB, {
+            recordKind: 'physical',
+            recordId: intake.id,
+            status: officeStatus
+        }),
+        readPublicMissingDocuments(environment.DB, {
+            recordKind: 'physical',
+            recordId: intake.id,
+            status: officeStatus
+        })
+    ]);
     return { found: true, tracking_reference: intake.tracking_reference, application_date: intake.application_date,
         office_status: officeStatus, updated_at: intake.updated_at,
         ...(intake.status === 'rejected' ? { rejection_reason: intake.rejection_reason } : {}),
-        ...pickPhysicalMigrationMissingFields(officeStatus, migrationMissing) };
+        ...pickPhysicalMigrationMissingFields(officeStatus, migrationMissing),
+        ...(missingDocuments ? { missingDocuments } : {}) };
 }

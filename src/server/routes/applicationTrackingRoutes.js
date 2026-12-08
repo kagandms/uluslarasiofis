@@ -3,6 +3,7 @@ import { listApplicationDocumentPolicies } from '../domain/documentPolicy.js';
 import { requireApplicationSession } from '../auth/applicationAuth.js';
 import { createD1Repositories } from '../repositories/d1/index.js';
 import { readPublicMigrationMissingDocuments } from '../repositories/d1/migrationOfficeStateReader.js';
+import { readPublicMissingDocuments } from '../repositories/d1/missingDocumentsReader.js';
 import { isValidApplicationReference, normalizeApplicationReference } from '../auth/applicationAccessCode.js';
 import { enforceRateLimit, requireMethod, requireSameOrigin } from './shared.js';
 import { readJsonBody } from '../http/requestBody.js';
@@ -54,7 +55,7 @@ function createPublicTrackingDocumentDto(policy, requirement) {
     };
 }
 
-function createTrackingApplicationDto(application, rejectionReason = null, migrationMissing = null) {
+function createTrackingApplicationDto(application, rejectionReason = null, migrationMissing = null, missingDocuments = null) {
     return {
         status: application.status,
         application_type: application.application_route === 'transition' ? 'transition' : application.application_type,
@@ -64,7 +65,8 @@ function createTrackingApplicationDto(application, rejectionReason = null, migra
         ...(application.status === 'rejected' && typeof rejectionReason === 'string'
             ? { rejection_reason: rejectionReason } : {}),
         ...(application.status === 'sent_to_migration' && migrationMissing?.migration_missing_documents === true
-            ? migrationMissing : {})
+            ? migrationMissing : {}),
+        ...(missingDocuments ? { missingDocuments } : {})
     };
 }
 
@@ -88,10 +90,15 @@ export async function readCurrentApplicationTracking(request, environment) {
     const application = await repositories.applications.findById(session.application_id);
     if (!application) throw new ApiError(404, 'APPLICATION_NOT_FOUND', 'Başvuru bulunamadı.');
 
-    const [storedRequirements, studentMessages, migrationMissing] = await Promise.all([
+    const [storedRequirements, studentMessages, migrationMissing, missingDocuments] = await Promise.all([
         repositories.documents.listStudentRequirements(application.id),
         repositories.applicationNotes.listLatestStudentDocumentMessages(application.id),
         readPublicMigrationMissingDocuments(environment.DB, {
+            recordKind: 'online',
+            recordId: application.id,
+            status: application.status
+        }),
+        readPublicMissingDocuments(environment.DB, {
             recordKind: 'online',
             recordId: application.id,
             status: application.status
@@ -102,7 +109,7 @@ export async function readCurrentApplicationTracking(request, environment) {
     }));
 
     return {
-        application: { ...createTrackingApplicationDto(application, null, migrationMissing),
+        application: { ...createTrackingApplicationDto(application, null, migrationMissing, missingDocuments),
             student_number: application.student_number,
             reference_number: application.reference_number ?? null },
         documents: createDocumentTrackingView(application, requirementsWithMessages, createTrackingDocumentDto)
@@ -123,13 +130,18 @@ export async function readPublicTrackingByReference(repositories, referenceNumbe
     const application = await repositories.applications.findTrackableByReferenceNumber(normalizedReference);
     if (!application) return { found: false, application: null, documents: [] };
 
-    const [storedRequirements, studentMessages, rejectionReason, migrationMissing] = await Promise.all([
+    const [storedRequirements, studentMessages, rejectionReason, migrationMissing, missingDocuments] = await Promise.all([
         repositories.documents.listStudentRequirements(application.id),
         repositories.applicationNotes.listLatestStudentDocumentMessages(application.id),
         application.status === 'rejected'
             ? repositories.applicationNotes.readLatestStudentApplicationRejection(application.id)
             : null,
         readPublicMigrationMissingDocuments(database, {
+            recordKind: 'online',
+            recordId: application.id,
+            status: application.status
+        }),
+        readPublicMissingDocuments(database, {
             recordKind: 'online',
             recordId: application.id,
             status: application.status
@@ -140,7 +152,7 @@ export async function readPublicTrackingByReference(repositories, referenceNumbe
     }));
     return {
         found: true,
-        application: createTrackingApplicationDto(application, rejectionReason, migrationMissing),
+        application: createTrackingApplicationDto(application, rejectionReason, migrationMissing, missingDocuments),
         documents: createDocumentTrackingView(application, requirementsWithMessages, createPublicTrackingDocumentDto)
     };
 }

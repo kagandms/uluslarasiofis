@@ -17,6 +17,17 @@ const STALE_QUERY_THRESHOLD_DAYS = 7;
 const PROTECTED_RECORD_STATUSES = new Set(['cancelled', 'rejected', 'completed', 'migration_approved']);
 
 /**
+ * Returns true when an Excel "Göç Durumu" string reports that missing documents were delivered.
+ * @param {unknown} applicationStatus Raw Göç Durumu text.
+ * @returns {boolean}
+ */
+export function isMissingDocumentsDeliveredStatus(applicationStatus) {
+    const normalized = normalizeSearch(applicationStatus);
+    return normalized === 'eksik belgeler iletildi'
+        || normalized.startsWith('eksik belgeler iletildi ');
+}
+
+/**
  * Maps a raw Excel "Göç Durumu" string to a portal sync target state.
  * @param {unknown} applicationStatus Raw Göç Durumu text from `yoksis_document_audit_records.application_status`.
  * @returns {'approved'|'missing_documents'|'reviewing'|null} Sync target state, or null for no change.
@@ -273,7 +284,8 @@ function classifyMatchedOpenRecord(record, bestRow, nameLevel) {
                 )
             };
         }
-        if (currentOverlayState === 'missing_documents') {
+        if (currentOverlayState === 'missing_documents'
+            || (Boolean(record.has_open_missing_case) && isMissingDocumentsDeliveredStatus(bestRow.application_status))) {
             return {
                 bucket: needsNameCheck ? 'nameCheck' : 'changes',
                 item: buildPlanItem(

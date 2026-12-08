@@ -7,6 +7,7 @@ import { APPLICATION_OWNER_GUARD } from './application-owner-guard.js';
 import { generateApplicationReference } from '../../auth/applicationAccessCode.js';
 import { searchTokens } from '../../../shared/searchFold.js';
 import { RISK_LEVELS } from '../../../shared/documentPreReviewRules.js';
+import { buildReminderDueSqlPredicate, hasMissingDocumentCasesTable } from './missingDocumentsReader.js';
 import { buildNameSearchClause } from './search-fold-sql.js';
 
 const PRE_REVIEW_LEVEL_VALUES = Object.freeze(Object.values(RISK_LEVELS));
@@ -247,7 +248,32 @@ export function createApplicationRepository(database) {
             if (!selected) return null;
             return this.findById(selected.id);
         },
-        async queryStaffApplications({ statuses, isDraft = false, migrationMissingDocuments = false, searchPattern, searchNameTokens, submittedAtFrom = null, submittedAtUntil = null, hasNote = null, preReview = 'all', pageSize, offset }) {
+        async queryStaffApplications({ statuses, isDraft = false, migrationMissingDocuments = false, searchPattern, searchNameTokens, submittedAtFrom = null, submittedAtUntil = null, hasNote = null, preReview = 'all', reminder = 'all', nowMs = null, pageSize, offset }) {
+            const hasMissingDocsTable = await hasMissingDocumentCasesTable(database);
+            // Global pre-review progress ignores the queue filters but matches the non-draft online queue base:
+            // drafts and soft-deleted applications are excluded. It is one small aggregate and is not cached,
+            // so a pre-review saved a moment ago is reflected in the very next queue response.
+            // The per-level counts come from the same single scan, so clean + warning + high_risk always equals scanned.
+            const progressRow = await database.prepare(`
+                SELECT COUNT(*) AS total,
+                       COUNT(pre_review_level) AS scanned,
+                       SUM(CASE WHEN pre_review_level = 'clean' THEN 1 ELSE 0 END) AS clean,
+                       SUM(CASE WHEN pre_review_level = 'warning' THEN 1 ELSE 0 END) AS warning,
+                       SUM(CASE WHEN pre_review_level = 'high_risk' THEN 1 ELSE 0 END) AS high_risk
+                FROM applications
+                WHERE applications.status <> 'draft'
+                  AND NOT EXISTS (SELECT 1 FROM application_deletions WHERE application_id = applications.id)
+            `).first();
+            const preReviewProgress = {
+                scanned: Number(progressRow?.scanned ?? 0),
+                total: Number(progressRow?.total ?? 0),
+                clean: Number(progressRow?.clean ?? 0),
+                warning: Number(progressRow?.warning ?? 0),
+                highRisk: Number(progressRow?.high_risk ?? 0)
+            };
+            if (reminder === 'due' && !hasMissingDocsTable) {
+                return { totalItems: 0, items: [], preReviewProgress };
+            }
             const conditions = [
                 isDraft ? "applications.status = 'draft'" : "applications.status <> 'draft'",
                 'NOT EXISTS (SELECT 1 FROM application_deletions WHERE application_id=applications.id)'
@@ -310,28 +336,31 @@ export function createApplicationRepository(database) {
                 conditions.push('applications.pre_review_level = ?');
                 queryValues.push(preReview);
             }
+            if (reminder === 'due') {
+                const reminderPredicate = buildReminderDueSqlPredicate('mdc', nowMs ?? Date.now());
+                conditions.push(`EXISTS (
+                    SELECT 1 FROM missing_document_cases AS mdc
+                    WHERE mdc.record_kind = 'online'
+                      AND mdc.record_id = applications.id
+                      AND mdc.closed_at IS NULL
+                      AND ${reminderPredicate.sql}
+                )`);
+                queryValues.push(...reminderPredicate.bindings);
+            }
             const whereClause = conditions.join(' AND ');
-            // Global pre-review progress ignores the queue filters but matches the non-draft online queue base:
-            // drafts and soft-deleted applications are excluded. It is one small aggregate and is not cached,
-            // so a pre-review saved a moment ago is reflected in the very next queue response.
-            // The per-level counts come from the same single scan, so clean + warning + high_risk always equals scanned.
-            const progressRow = await database.prepare(`
-                SELECT COUNT(*) AS total,
-                       COUNT(pre_review_level) AS scanned,
-                       SUM(CASE WHEN pre_review_level = 'clean' THEN 1 ELSE 0 END) AS clean,
-                       SUM(CASE WHEN pre_review_level = 'warning' THEN 1 ELSE 0 END) AS warning,
-                       SUM(CASE WHEN pre_review_level = 'high_risk' THEN 1 ELSE 0 END) AS high_risk
-                FROM applications
-                WHERE applications.status <> 'draft'
-                  AND NOT EXISTS (SELECT 1 FROM application_deletions WHERE application_id = applications.id)
-            `).first();
-            const preReviewProgress = {
-                scanned: Number(progressRow?.scanned ?? 0),
-                total: Number(progressRow?.total ?? 0),
-                clean: Number(progressRow?.clean ?? 0),
-                warning: Number(progressRow?.warning ?? 0),
-                highRisk: Number(progressRow?.high_risk ?? 0)
-            };
+            const missingDocSelect = hasMissingDocsTable
+                ? `mdc.id AS missing_document_case_id,
+                       mdc.opened_at AS missing_document_opened_at,
+                       mdc.last_message_at AS missing_document_last_message_at`
+                : `NULL AS missing_document_case_id,
+                       NULL AS missing_document_opened_at,
+                       NULL AS missing_document_last_message_at`;
+            const missingDocJoin = hasMissingDocsTable
+                ? `LEFT JOIN missing_document_cases AS mdc
+                  ON mdc.record_kind = 'online'
+                 AND mdc.record_id = applications.id
+                 AND mdc.closed_at IS NULL`
+                : '';
             const pageResult = await database.prepare(`
                 SELECT applications.id, students.student_number, applications.passport_number AS passport_number, applications.first_name,
                        applications.last_name, applications.application_type, applications.application_route, applications.status,
@@ -341,11 +370,13 @@ export function createApplicationRepository(database) {
                        application_spreadsheet_records.sheet_name AS spreadsheet_sheet_name,
                        mos.state AS migration_office_state,
                        mos.note AS migration_office_note,
-                       mos.deadline AS migration_office_deadline
+                       mos.deadline AS migration_office_deadline,
+                       ${missingDocSelect}
                 FROM applications
                 JOIN students ON students.id = applications.student_id
                 LEFT JOIN application_spreadsheet_records ON application_spreadsheet_records.application_id=applications.id
                 LEFT JOIN migration_office_states AS mos ON mos.record_kind = 'online' AND mos.record_id = applications.id
+                ${missingDocJoin}
                 WHERE ${whereClause}
                 ORDER BY applications.updated_at DESC, applications.created_at DESC, applications.id DESC
                 LIMIT ? OFFSET ?

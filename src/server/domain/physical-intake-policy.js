@@ -47,10 +47,16 @@ export function validatePhysicalIntake(body) {
     };
 }
 
-/** @param {object} intake Current receipt. @returns {string[]} Available transitions independent of digital copies. */
-export function listPhysicalTransitions(intake) {
+/**
+ * @param {object} intake Current receipt.
+ * @param {{ hasOpenMissingDocuments?: boolean }} [options] Optional workflow guards.
+ * @returns {string[]} Available transitions independent of digital copies.
+ */
+export function listPhysicalTransitions(intake, { hasOpenMissingDocuments = false } = {}) {
     if (intake.deleted_at || intake.processing_closed_at || intake.legacy_status === 'completed') return [];
-    return REVIEW_STATUSES.filter(status => status !== intake.status);
+    return REVIEW_STATUSES.filter(status =>
+        status !== intake.status && !(hasOpenMissingDocuments && status === 'sent_to_migration')
+    );
 }
 
 /** Validates a rejection reason. @param {unknown} value Reason. @returns {string} Bounded reason. @throws {ApiError} Missing or short reason. */

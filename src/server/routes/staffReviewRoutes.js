@@ -216,12 +216,18 @@ export async function transitionStaffApplicationStatus({ request, environment, a
     if (application.updated_at !== body.expected_updated_at) {
         throw new ApiError(409, 'APPLICATION_STATE_CONFLICT', 'Başvuru başka bir işlem nedeniyle değişti. Güncel durumu yeniden yükleyin.');
     }
-    const storedRequirements = await repositories.documents.listStudentRequirements(applicationId);
+    const [storedRequirements, hasOpenMissingDocuments] = await Promise.all([
+        repositories.documents.listStudentRequirements(applicationId),
+        body.target_status === 'sent_to_migration'
+            ? repositories.missingDocuments.hasOpenCase('online', applicationId)
+            : Promise.resolve(false)
+    ]);
     const requirementsByCode = new Map(storedRequirements.map((requirement) => [requirement.code, requirement]));
     const requirements = listApplicationDocumentPolicies(application).map((policy) => ({
         ...requirementsByCode.get(policy.code), is_required: policy.required ? 1 : 0
     }));
     const transition = evaluateApplicationTransition(application.status, body.target_status, {
+        hasOpenMissingDocuments,
         hasResubmissionRequiredDocuments: requirements.some((requirement) =>
             requirement.review_status === 'resubmission_required' || requirement.revision_status === 'resubmission_required'),
         allRequiredDocumentsApproved: requirements.filter((requirement) => requirement.is_required === 1)
@@ -234,6 +240,13 @@ export async function transitionStaffApplicationStatus({ request, environment, a
         && ['submitted', 'under_review', 'resubmission_required', 'approved_for_processing'].includes(application.status);
     if (body.direct_transfer !== undefined && !directTransfer) {
         throw new ApiError(400, 'VALIDATION_ERROR', 'Doğrudan aktarım isteğini kontrol edin.');
+    }
+    if (body.target_status === 'sent_to_migration' && hasOpenMissingDocuments) {
+        throw new ApiError(
+            409,
+            'MISSING_DOCUMENTS_OPEN',
+            'Açık eksik evrak kaydı varken başvuru Göç İdaresine gönderilemez. Önce evrakların teslim alındığını işaretleyin.'
+        );
     }
     if (!transition.allowed && !directTransfer) {
         const code = transition.code === 'APPLICATION_NOT_READY_FOR_APPROVAL'
@@ -252,6 +265,14 @@ export async function transitionStaffApplicationStatus({ request, environment, a
         staffId: staff.id, now, requestId, auditId: crypto.randomUUID()
     });
     if (!updated) {
+        if (body.target_status === 'sent_to_migration'
+            && await repositories.missingDocuments.hasOpenCase('online', applicationId)) {
+            throw new ApiError(
+                409,
+                'MISSING_DOCUMENTS_OPEN',
+                'Açık eksik evrak kaydı varken başvuru Göç İdaresine gönderilemez. Önce evrakların teslim alındığını işaretleyin.'
+            );
+        }
         throw new ApiError(409, 'APPLICATION_STATE_CONFLICT', 'Başvuru başka bir işlem nedeniyle değişti. Güncel durumu yeniden yükleyin.');
     }
     return { application_status: body.target_status, updated_at: now };

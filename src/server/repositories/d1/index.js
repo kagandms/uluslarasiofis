@@ -7,6 +7,7 @@ import { createApplicationReviewRepository } from './applicationReviewRepository
 import { createAuditRepository } from './auditRepository.js';
 import { createDocumentRepository } from './documentRepository.js';
 import { createMigrationSyncRepository } from './migrationSyncRepository.js';
+import { createMissingDocumentRepository } from './missingDocumentRepository.js';
 import { createResubmissionUploadRepository } from './resubmissionUploadRepository.js';
 import { createNotificationRepository } from './notificationRepository.js';
 import { createOfficeInquiryRepository } from './officeInquiryRepository.js';
@@ -34,6 +35,7 @@ export function createD1Repositories(database) {
         audit: createAuditRepository(database),
         documents: createDocumentRepository(database),
         migrationSync: createMigrationSyncRepository(database),
+        missingDocuments: createMissingDocumentRepository(database),
         resubmissionUploads: createResubmissionUploadRepository(database),
         notifications: createNotificationRepository(database),
         officeInquiries: createOfficeInquiryRepository(database),
