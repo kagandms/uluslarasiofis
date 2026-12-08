@@ -1763,3 +1763,50 @@ test('a tab that is granted the pre-review Web Lock runs the batch and holds the
     assert.equal(heldDuringRun, true, 'the lock is held while the run reads applications');
     assert.deepEqual(saved, [['app-001', 'clean']]);
 });
+
+test('runApplicationPreReview sets detectedKind only when confident (text layer and OCR) and skips uncertain guesses', async () => {
+    const { input: mismatchTextInput } = createRunnerInput({
+        codes: ['passport'],
+        fixtures: {
+            passport: {
+                pages: [{ text: 'YÜKSEKÖĞRETİM KURULU BAŞKANLIĞI ÖĞRENCİ BELGESİ İstanbul Topkapı Üniversitesi 2026-2027 Aktif' }]
+            }
+        }
+    });
+    const textMismatch = await runApplicationPreReview({ ...mismatchTextInput, maxOcrPages: 0 });
+    assert.equal(textMismatch.overall_level, 'high_risk');
+    assert.deepEqual(textMismatch.by_code.passport.flags.map((flag) => flag.code), ['wrong_document_slot']);
+
+    const { input: uncertainInput } = createRunnerInput({
+        codes: ['passport'],
+        fixtures: {
+            passport: {
+                pages: [{ text: 'Bu sayfada yeterli uzunlukta fakat belirsiz bir metin yer almaktadır.' }]
+            }
+        }
+    });
+    const uncertain = await runApplicationPreReview({ ...uncertainInput, maxOcrPages: 0 });
+    assert.equal(uncertain.overall_level, 'clean');
+    assert.deepEqual(uncertain.by_code.passport, { level: 'clean', flags: [] });
+
+    const { input: ocrMismatchInput } = createRunnerInput({
+        codes: ['student_certificate'],
+        fixtures: { student_certificate: { pages: [{ text: '' }] } },
+        ocrFetch: async () => 'İNTERNET VERGİ DAİRESİ ÖDEME ALINDISI 9207-İKM.TEZDEF.B dijital.gib.gov.tr'
+    });
+    const ocrMismatch = await runApplicationPreReview(ocrMismatchInput);
+    assert.equal(ocrMismatch.overall_level, 'high_risk');
+    assert.ok(ocrMismatch.by_code.student_certificate.flags.some((flag) => flag.code === 'wrong_document_slot'));
+
+    const { input: hostResidenceInput } = createRunnerInput({
+        codes: ['host_residence_certificate'],
+        fixtures: {
+            host_residence_certificate: {
+                pages: [{ text: 'NÜFUS VE VATANDAŞLIK İŞLERİ GENEL MÜDÜRLÜĞÜ YERLEŞİM YERİ VE DİĞER ADRES BELGESİ e-Devlet Kapısı turkiye.gov.tr' }]
+            }
+        }
+    });
+    const hostResidence = await runApplicationPreReview({ ...hostResidenceInput, maxOcrPages: 0 });
+    assert.equal(hostResidence.overall_level, 'clean');
+    assert.deepEqual(hostResidence.by_code.host_residence_certificate, { level: 'clean', flags: [] });
+});
