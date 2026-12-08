@@ -480,6 +480,32 @@ function evaluateCollected(application, docInputs, ocrPagesUsed) {
 }
 
 /**
+ * Reads an application's current documents exactly like Stage 1 of Ön Kontrol (browser-side text only, no OCR, no save)
+ * and reports, per document, only its slot code, whether readable text was found and the confident detected kind.
+ * Used by the document-kind measurement; no document text leaves this function.
+ *
+ * @param {object} input Same application/documents/api/pdfjsLib inputs as runApplicationPreReview.
+ * @returns {Promise<Array<{ code: string, hasText: boolean, detectedKind: string|null }>>}
+ */
+export async function collectDocumentKindObservations({
+    application,
+    documents,
+    api,
+    pdfjsLib,
+    createCanvas = createDocumentCanvas
+} = {}) {
+    assertPreReviewInput({ application, documents, maxOcrPages: 0 });
+    const { docInputs } = await collectApplicationDocuments({
+        application, documents, api, pdfjsLib, onProgress: () => {}, createCanvas, maxOcrPages: 0
+    });
+    return docInputs.map((docInput) => ({
+        code: docInput.code,
+        hasText: typeof docInput.extractedText === 'string' && docInput.extractedText.trim().length > 0,
+        detectedKind: typeof docInput.detectedKind === 'string' ? docInput.detectedKind : null
+    }));
+}
+
+/**
  * Runs the pure pre-review rules over an application's current documents.
  * Documents are read through the archive manifest, so only current revisions the manifest exposes are checked.
  *

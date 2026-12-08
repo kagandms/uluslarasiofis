@@ -60,6 +60,6 @@
 
 - Kaydedilmiş bir taslağa dönen öğrenci, cevapları tamam olsa da "Durumun" adımında açılıyor. İlk eksik adımda (ör. Belgeler) açılması daha iyi olur. Denendi ancak mevcut 37 form testinin dayandığı davranışı değiştirdiği için geri alındı; ayrı ve küçük bir iş olarak yapılabilir.
 
-- **Ölçüm:** Evrak tanıma, 1600+ öğrencinin gerçek belgeleri üzerinde Cloudflare içinde ölçülmedi. Personel ön kontrolündeki "yanlış kutu" uyarısı yüksek risk seviyesinde çıkıyor. Canlıya almadan önce bu ölçüm yapılmalı ya da uyarının seviyesi düşürülmeli.
+- **Ölçüm:** Yetkili panelinde "Evrak tanıma ölçümü" aracı eklendi (İkamet Başvuruları → Online, liste üstünde). Ofis bilgisayarında yetkili oturumuyla çalışır, belgeleri ön kontrol gibi tarayıcıda okur, yalnızca sayıları gösterir/CSV verir, sunucuya bir şey kaydetmez. Yerelde sahte verilerle çalıştığı doğrulandı; gerçek ölçüm araç canlıya çıktıktan sonra ofiste yapılacak. Sonuç gelene kadar "yanlış kutu" uyarısı canlıda güvenilir sayılmamalı.
 - **Yayın sırası:** Yayında migration `0051` koddan önce uygulanmalı. Tam yol kullanılacak: preflight → kanıt incelemesi → publish.
 - **Ana sayfa:** Ana sayfadaki süreç anlatımı ve öğrenci rehberi hâlâ eski 5 adımı anlatıyor. Bu, form adımlarıyla mı ilgili, yoksa başvuru aşamalarıyla mı, kontrol edilmeli.
