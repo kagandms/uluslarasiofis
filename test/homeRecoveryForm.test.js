@@ -462,6 +462,11 @@ test('wizard sends UI language on contact acknowledgement, omits language on dra
 
         await initializeApplicationWizard(root, api);
         root.querySelector('[name="student_number"]').value = 'SYN-WIZ-1';
+        root.querySelector('[name="first_name"]').value = 'Test';
+        root.querySelector('[name="last_name"]').value = 'Student';
+        root.querySelector('[name="passport_number"]').value = 'P123456';
+        root.querySelector('[name="nationality"]').value = 'Turkish';
+        root.querySelector('[name="date_of_birth"]').value = '01.01.2000';
         root.querySelector('[name="application_type"]').value = 'initial';
         root.querySelector('[name="student_email"]').value = 'synthetic@example.edu';
         root.querySelector('[data-phone-visible]').value = '+905551112233';

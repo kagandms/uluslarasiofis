@@ -42,7 +42,13 @@ export function createPhoneField(document, { value, locale, messages, country = 
     const initialCountry = country || initialPhone?.country || (initialPhone?.needsCountryReview ? '' : 'TR');
     wrapper.className = 'phone-field application-form-field';
     label.htmlFor = 'field-student_phone_local';
-    label.textContent = messages.phone;
+    const labelText = document.createElement('span');
+    labelText.textContent = messages.phone;
+    const requiredMark = document.createElement('span');
+    requiredMark.className = 'field-required-mark';
+    requiredMark.setAttribute('aria-hidden', 'true');
+    requiredMark.textContent = ' *';
+    label.append(labelText, requiredMark);
     countryLabel.className = 'phone-country-label';
     countryLabel.htmlFor = 'field-phone-country';
     countryLabel.textContent = messages.phoneCountryLabel;

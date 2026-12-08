@@ -26,7 +26,8 @@ async function createWizard(overrides = {}) {
 }
 
 async function changeValue(root, name, value) {
-    const field = root.querySelector(`[name="${name}"]${name === 'address_evidence_type' ? `[value="${value}"]` : ''}`);
+    const field = root.querySelector(`[name="${name}"][type="radio"][value="${value}"]`)
+        || root.querySelector(`[name="${name}"]`);
     if (field.type === 'radio') field.checked = true;
     else field.value = value;
     field.dispatchEvent(new root.ownerDocument.defaultView.Event('change', { bubbles: true }));
@@ -60,10 +61,11 @@ test('host question appears only for host accommodation and other answers surviv
 
     await changeValue(root, 'address_evidence_type', 'undertaking');
     assert.ok(root.querySelector('[name="host_is_married"]'));
-    assert.ok(root.querySelector('[name="host_is_turkish"]'));
+    assert.equal(root.querySelector('[name="host_is_turkish"]'), null);
     assert.equal(root.querySelector('button[type="submit"]').disabled, true);
     await changeValue(root, 'host_is_married', 'yes');
     assert.equal(application.host_is_married, 'yes');
+    assert.ok(root.querySelector('[name="host_is_turkish"]'));
     assert.equal(root.querySelector('button[type="submit"]').disabled, true);
     await changeValue(root, 'host_is_turkish', 'yes');
     assert.equal(application.host_is_turkish, 'yes');
@@ -78,7 +80,12 @@ test('host question appears only for host accommodation and other answers surviv
 test('minors need a separate notarized consent without obsolete family or insurance questions', async (context) => {
     const { root, document, application, state } = await createWizard();
     context.after(() => document.defaultView.close());
+    root.querySelector('[data-action="previous"]').click();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(state.step, 0);
     await changeValue(root, 'date_of_birth', '2012-01-01');
+    await submitStep(root);
+    assert.equal(state.step, 1);
     assert.equal(root.querySelector('[name="minor_family_status"]'), null);
     assert.equal(root.querySelector('[name="insurance_basis"]'), null);
     assert.equal(application.is_under_18, true);

@@ -14,10 +14,23 @@ import { createApplicationRatingSection } from './applicationRating.js';
 
 export { createDocumentPreviewLink };
 
-const STEP_KEYS = Object.freeze(['stepContact', 'stepResidence', 'stepDocuments', 'stepDeclaration', 'stepReview']);
+const STEP_KEYS = Object.freeze(['stepContact', 'stepResidence', 'stepDocuments', 'stepReview']);
 const RESIDENCE_FIELDS = Object.freeze(['first_name', 'last_name', 'passport_number', 'nationality', 'date_of_birth']);
 const CONTACT_DRAFT_KEY = 'portal_draft_contact_fields';
 const PRIVACY_NOTICE_LOCALES = Object.freeze(['tr', 'en', 'ru', 'tk', 'ar']);
+
+/**
+ * Maps a persisted step index from the legacy 5-step wizard onto the 4-step layout.
+ * @param {number|string|null|undefined} step Persisted step index.
+ * @returns {number|null} Validated 4-step index or null when absent/invalid.
+ */
+export function mapLegacyStepIndex(step) {
+    if (step === null || step === undefined || step === '') return null;
+    const parsed = Number(step);
+    if (!Number.isInteger(parsed) || parsed < 0) return null;
+    if (parsed >= 4) return STEP_KEYS.length - 1;
+    return parsed;
+}
 
 function getDraftStorage(view) {
     try {
@@ -35,6 +48,12 @@ function saveContactDraftFields(view, fields) {
     try {
         const payload = {
             student_number: fields.student_number || '',
+            first_name: fields.first_name || '',
+            last_name: fields.last_name || '',
+            passport_number: fields.passport_number || '',
+            nationality: fields.nationality || '',
+            date_of_birth: fields.date_of_birth || '',
+            date_of_birth_input: fields.date_of_birth_input || '',
             student_email: fields.student_email || '',
             student_phone: fields.student_phone || '',
             phone_country: fields.phone_country || '',
@@ -222,6 +241,7 @@ function createDateOfBirthField(document, value, rawValue, messages) {
     input.name = 'date_of_birth';
     input.id = 'field-date_of_birth';
     input.required = true;
+    input.setAttribute('aria-required', 'true');
     input.maxLength = 10;
     input.inputMode = 'numeric';
     input.autocomplete = 'bday';
@@ -235,11 +255,62 @@ function createDateOfBirthField(document, value, rawValue, messages) {
 }
 
 function updateDateOfBirthValidity(input, messages) {
+    if (!input) return null;
     const birthDate = parseDateOfBirthInput(input.value);
     const isFutureOrInvalid = input.value.trim() !== ''
         && (!birthDate || calculateUnder18(birthDate, readIstanbulDate()) === null);
     input.setCustomValidity(isFutureOrInvalid ? messages.dateOfBirthInvalid : '');
     return birthDate;
+}
+
+function deriveUnder18(dateOfBirth, residenceApplicationDate) {
+    const normalizedBirthDate = parseDateOfBirthInput(dateOfBirth);
+    if (!normalizedBirthDate) return null;
+    const normalizedResidenceDate = parseDateOfBirthInput(residenceApplicationDate);
+    if (requiresResidenceApplicationDate(normalizedBirthDate)) {
+        if (!normalizedResidenceDate || normalizedResidenceDate > readIstanbulDate()) return null;
+        return calculateUnder18(normalizedBirthDate, normalizedResidenceDate);
+    }
+    return calculateUnder18(normalizedBirthDate, normalizedResidenceDate || readIstanbulDate());
+}
+
+function createChoiceCardGroup(document, { key, name, value, options, required = true, disabled = false, extraClass = '', idPrefix = `field-${name}` }) {
+    const messages = readMessages(document);
+    const fieldset = document.createElement('fieldset');
+    fieldset.className = ['application-fieldset', 'application-choice-cards', extraClass].filter(Boolean).join(' ');
+    fieldset.dataset.questionName = name;
+    const legend = document.createElement('legend');
+    legend.append(createTranslatedElement(document, 'span', key, messages[key]));
+    if (required) {
+        const mark = document.createElement('span');
+        mark.className = 'field-required-mark';
+        mark.setAttribute('aria-hidden', 'true');
+        mark.textContent = ' *';
+        legend.append(mark);
+    }
+    fieldset.append(legend);
+    const grid = document.createElement('div');
+    grid.className = 'choice-card-grid';
+    options.forEach(({ value: optionValue, key: optionKey }) => {
+        const label = document.createElement('label');
+        const input = document.createElement('input');
+        const text = createTranslatedElement(document, 'span', optionKey, messages[optionKey]);
+        label.className = 'choice-card';
+        text.className = 'choice-card-label';
+        input.type = 'radio';
+        input.name = name;
+        input.id = `${idPrefix}-${optionValue}`;
+        label.htmlFor = input.id;
+        input.value = optionValue;
+        input.required = required;
+        if (required) input.setAttribute('aria-required', 'true');
+        input.disabled = disabled;
+        input.checked = value === optionValue;
+        label.append(input, text);
+        grid.append(label);
+    });
+    fieldset.append(grid);
+    return fieldset;
 }
 
 function createPolicyDateField(document, { name, key, helpKey, value, messages, required = true }) {
@@ -265,6 +336,12 @@ function createPolicyDateField(document, { name, key, helpKey, value, messages, 
     return label;
 }
 
+function isTransitionCardInfoAnswered(fields) {
+    return isReviewFieldValid('transition_foreign_id', fields)
+        && isReviewFieldValid('transition_card_serial', fields)
+        && isReviewFieldValid('transition_card_number', fields);
+}
+
 function createTransitionFields(document, fields, messages) {
     const section = document.createElement('section');
     section.className = 'application-transition-fields';
@@ -288,24 +365,26 @@ function createTransitionFields(document, fields, messages) {
         key: 'transitionCardNumber', name: 'transition_card_number', value: fields.transition_card_number,
         required: true, maxLength: 20
     }));
-    section.append(createSelectField(document, {
-        key: 'transitionChangeProvince', name: 'transition_change_province',
-        value: fields.transition_change_province, required: true,
-        options: [
-            { value: '', key: 'under18SelectPlaceholder', disabled: true },
-            { value: 'yes', key: 'yes' },
-            { value: 'no', key: 'no' }
-        ]
-    }));
-    section.append(createSelectField(document, {
-        key: 'transitionContactPreference', name: 'transition_contact_preference',
-        value: fields.transition_contact_preference, required: true,
-        options: [
-            { value: '', key: 'under18SelectPlaceholder', disabled: true },
-            { value: 'email', key: 'email' },
-            { value: 'phone', key: 'phone' }
-        ]
-    }));
+    if (isTransitionCardInfoAnswered(fields)) {
+        section.append(createChoiceCardGroup(document, {
+            key: 'transitionChangeProvince', name: 'transition_change_province',
+            value: fields.transition_change_province, required: true,
+            options: [
+                { value: 'yes', key: 'yes' },
+                { value: 'no', key: 'no' }
+            ]
+        }));
+        if (['yes', 'no'].includes(fields.transition_change_province)) {
+            section.append(createChoiceCardGroup(document, {
+                key: 'transitionContactPreference', name: 'transition_contact_preference',
+                value: fields.transition_contact_preference, required: true,
+                options: [
+                    { value: 'email', key: 'email' },
+                    { value: 'phone', key: 'phone' }
+                ]
+            }));
+        }
+    }
     return section;
 }
 
@@ -381,6 +460,8 @@ function createContactAcknowledgement(document, messages, isAccepted) {
 
 function canContinueContactStep(form) {
     setContactPhoneValidity(form);
+    const dateInput = form?.querySelector('[name="date_of_birth"]');
+    if (dateInput) updateDateOfBirthValidity(dateInput, readMessages(form.ownerDocument));
     return Boolean(form?.checkValidity()
         && form.querySelector('[name="contact_acknowledgement_accepted"]')?.checked === true);
 }
@@ -406,7 +487,15 @@ function createContactStep(document, application, formValues) {
     const messages = readMessages(document);
     const fields = { ...application, ...formValues };
     const form = createWizardForm(document);
+    const isLocked = Boolean(application && application.status !== 'draft');
     form.append(createTextField(document, { key: 'studentNumber', name: 'student_number', value: fields.student_number, required: true, maxLength: 64 }));
+    form.append(createTextField(document, { key: 'firstName', name: 'first_name', value: fields.first_name, required: true }));
+    form.append(createTextField(document, { key: 'lastName', name: 'last_name', value: fields.last_name, required: true }));
+    form.append(createTextField(document, { key: 'passportNumber', name: 'passport_number', value: fields.passport_number, required: true }));
+    form.append(createNationalityField(document, {
+        value: fields.nationality, locale: document.documentElement.lang, messages
+    }));
+    form.append(createDateOfBirthField(document, fields.date_of_birth, fields.date_of_birth_input, messages));
     form.append(createTextField(document, { key: 'email', name: 'student_email', type: 'email', value: fields.student_email, required: true, maxLength: 254 }));
     const phoneField = createPhoneField(document, {
         value: fields.student_phone || '', locale: document.documentElement.lang, messages, country: fields.phone_country || ''
@@ -417,8 +506,8 @@ function createContactStep(document, application, formValues) {
         options: [{ value: '', key: 'applicationType' }, { value: 'initial', key: 'initialApplication' },
             { value: 'renewal', key: 'renewalApplication' }, { value: 'transition', key: 'transitionApplication' }]
     }));
-    form.querySelector('[name="student_number"]').disabled = Boolean(application && application.status !== 'draft');
-    form.querySelector('[name="application_type"]').disabled = Boolean(application && application.status !== 'draft');
+    form.querySelector('[name="student_number"]').disabled = isLocked;
+    form.querySelector('[name="application_type"]').disabled = isLocked;
     const isContactAcknowledgementAccepted = application?.contact_acknowledgement?.accepted_current === true
         || fields.contact_acknowledgement_accepted === true;
     form.append(createContactAcknowledgement(document, messages, isContactAcknowledgementAccepted));
@@ -427,20 +516,6 @@ function createContactStep(document, application, formValues) {
     setContactPhoneValidity(form);
     continueButton.disabled = !canContinueContactStep(form);
     return form;
-}
-
-function createFingerprintChoice(document, value, key, selected, messages) {
-    const label = document.createElement('label');
-    const input = document.createElement('input');
-    input.type = 'radio';
-    input.name = 'fingerprint_status';
-    input.id = `fingerprint-status-${value}`;
-    label.htmlFor = input.id;
-    input.value = value;
-    input.checked = selected === value;
-    input.required = true;
-    label.append(input, createTranslatedElement(document, 'span', key, messages[key]));
-    return label;
 }
 
 /**
@@ -452,13 +527,18 @@ function createFingerprintChoice(document, value, key, selected, messages) {
 export function renderFingerprintSection(root, application) {
     const document = root.ownerDocument;
     const messages = readMessages(document);
-    const fieldset = document.createElement('fieldset');
-    fieldset.className = 'application-fieldset fingerprint-fields';
-    fieldset.append(createTranslatedElement(document, 'legend', 'fingerprintQuestion', messages.fingerprintQuestion));
-    fieldset.append(
-        createFingerprintChoice(document, 'registered', 'yes', application.fingerprint_status, messages),
-        createFingerprintChoice(document, 'not_registered', 'no', application.fingerprint_status, messages)
-    );
+    const fieldset = createChoiceCardGroup(document, {
+        key: 'fingerprintQuestion',
+        name: 'fingerprint_status',
+        value: application.fingerprint_status,
+        required: true,
+        extraClass: 'fingerprint-fields',
+        idPrefix: 'fingerprint-status',
+        options: [
+            { value: 'registered', key: 'yes' },
+            { value: 'not_registered', key: 'no' }
+        ]
+    });
     if (application.fingerprint_status === 'registered') appendFingerprintCode(document, fieldset, application, messages);
     if (application.fingerprint_status === 'not_registered') {
         fieldset.append(createTranslatedElement(document, 'p', 'fingerprintNotRegisteredNotice', messages.fingerprintNotRegisteredNotice));
@@ -494,23 +574,15 @@ function createResidenceStep(document, application, formValues) {
     const messages = readMessages(document);
     const fields = { ...application, ...formValues };
     const form = createWizardForm(document);
-    RESIDENCE_FIELDS.forEach((field) => {
-        if (field === 'date_of_birth') {
-            form.append(createDateOfBirthField(document, fields[field], fields.date_of_birth_input, messages));
-            return;
-        }
-        if (field === 'nationality') {
-            form.append(createNationalityField(document, {
-                value: fields[field], locale: document.documentElement.lang, messages
-            }));
-            return;
-        }
-        const key = ({ first_name: 'firstName', last_name: 'lastName', passport_number: 'passportNumber', nationality: 'nationality', date_of_birth: 'dateOfBirth' })[field];
-        form.append(createTextField(document, { key, name: field, value: fields[field], type: field === 'date_of_birth' ? 'date' : 'text', required: true }));
-    });
-    if (fields.application_type === 'transition') form.append(createTransitionFields(document, fields, messages));
+    const isLocked = Boolean(application && application.status !== 'draft');
+    const normalizedBirthDate = parseDateOfBirthInput(fields.date_of_birth);
+    const ageDateIsRequired = Boolean(normalizedBirthDate && requiresResidenceApplicationDate(normalizedBirthDate));
+    const parsedResidenceDate = parseDateOfBirthInput(fields.residence_application_date);
+    const isResidenceDateValid = !ageDateIsRequired
+        || Boolean(parsedResidenceDate && parsedResidenceDate <= readIstanbulDate());
+
     // Only shown when the birth date is near the 18 boundary; otherwise no empty box is rendered.
-    if (fields.date_of_birth && requiresResidenceApplicationDate(fields.date_of_birth)) {
+    if (ageDateIsRequired) {
         const policyDateFields = document.createElement('div');
         policyDateFields.className = 'application-policy-date-fields';
         policyDateFields.append(createPolicyDateField(document, {
@@ -519,11 +591,13 @@ function createResidenceStep(document, application, formValues) {
         }));
         form.append(policyDateFields);
     }
-    const ageDateIsRequired = requiresResidenceApplicationDate(fields.date_of_birth);
-    const under18 = ageDateIsRequired && !fields.residence_application_date
-        ? null : calculateUnder18(fields.date_of_birth, fields.residence_application_date || readIstanbulDate());
+
+    const derivedUnder18 = deriveUnder18(fields.date_of_birth, fields.residence_application_date);
+    const under18Value = derivedUnder18 !== null ? derivedUnder18
+        : (fields.is_under_18 === true || fields.is_under_18 === 1 ? true
+            : (fields.is_under_18 === false || fields.is_under_18 === 0 ? false : null));
     const under18Field = createSelectField(document, {
-        key: 'under18Question', name: 'is_under_18', value: under18 === null ? '' : String(under18), required: false,
+        key: 'under18Question', name: 'is_under_18', value: under18Value === null ? '' : String(under18Value), required: false,
         options: [
             { value: '', key: 'under18AutoPlaceholder', disabled: true },
             { value: 'true', key: 'yes' },
@@ -532,12 +606,32 @@ function createResidenceStep(document, application, formValues) {
     });
     under18Field.querySelector('select').disabled = true;
     form.append(under18Field);
-    form.append(createAddressEvidenceChoices(document, fields, messages, Boolean(application && application.status !== 'draft')));
-    appendDocumentQuestions(form, fields);
-    renderFingerprintSection(form, fields);
+
+    let canRevealNext = isResidenceDateValid;
+    if (canRevealNext && fields.application_type === 'transition') {
+        form.append(createTransitionFields(document, fields, messages));
+        canRevealNext = isTransitionCardInfoAnswered(fields)
+            && ['yes', 'no'].includes(fields.transition_change_province)
+            && ['email', 'phone'].includes(fields.transition_contact_preference);
+    }
+
+    if (canRevealNext) {
+        form.append(createAddressEvidenceChoices(document, fields, messages, isLocked));
+        canRevealNext = ACCOMMODATION_TYPES.includes(fields.address_evidence_type);
+    }
+
+    if (canRevealNext) {
+        const effectiveFields = { ...fields, is_under_18: under18Value };
+        canRevealNext = appendDocumentQuestions(form, effectiveFields);
+    }
+
+    if (canRevealNext) {
+        renderFingerprintSection(form, fields);
+    }
+
     const continueButton = createContinueButton(document, messages);
     form.append(continueButton);
-    continueButton.disabled = !canContinueResidenceStep(form, fields);
+    continueButton.disabled = !canContinueResidenceStep(form, { ...fields, is_under_18: under18Value });
     return form;
 }
 
@@ -558,11 +652,13 @@ const DOCUMENT_ANSWER_KEYS = Object.freeze({
 function appendDocumentQuestions(form, fields) {
     const document = form.ownerDocument;
     const messages = readMessages(document);
-    listRequiredDocumentAnswers(fields).forEach((name) => {
-        form.append(createSelectField(document, {
-            key: DOCUMENT_QUESTION_KEYS[name], name, value: fields[name] || '', required: true,
-            options: [{ value: '', key: 'under18SelectPlaceholder', disabled: true },
-                ...DOCUMENT_ANSWER_OPTIONS[name].map((value) => ({ value, key: DOCUMENT_ANSWER_KEYS[value] }))]
+    for (const name of listRequiredDocumentAnswers(fields)) {
+        form.append(createChoiceCardGroup(document, {
+            key: DOCUMENT_QUESTION_KEYS[name],
+            name,
+            value: fields[name] || '',
+            required: true,
+            options: DOCUMENT_ANSWER_OPTIONS[name].map((value) => ({ value, key: DOCUMENT_ANSWER_KEYS[value] }))
         }));
         if (name === 'insurance_basis' && fields.insurance_basis === 'gss_pending') {
             const deadline = calculateGssRegistrationDeadline(CURRENT_ACADEMIC_YEAR_START_DATE);
@@ -573,35 +669,31 @@ function appendDocumentQuestions(form, fields) {
                 form.append(notice);
             }
         }
-    });
+        if (!DOCUMENT_ANSWER_OPTIONS[name].includes(fields[name])) {
+            return false;
+        }
+    }
+    return true;
 }
 
 function createAddressEvidenceChoices(document, fields, messages, isDisabled) {
-    const fieldset = document.createElement('fieldset');
-    fieldset.className = 'application-fieldset address-evidence-fields';
-    fieldset.append(createTranslatedElement(document, 'legend', 'addressEvidenceQuestion', messages.addressEvidenceQuestion));
-    [
-        ['rental_contract', 'addressEvidenceRentalContract'],
-        ['own_home', 'addressEvidenceOwnHome'],
-        ['dormitory', 'addressEvidenceDormitory'],
-        ['hotel', 'addressEvidenceHotel'],
-        ['undertaking', 'addressEvidenceUndertaking'],
-        ['residence_certificate', 'addressEvidenceResidenceCertificate']
-    ].forEach(([value, key]) => {
-        const label = document.createElement('label');
-        const input = document.createElement('input');
-        input.type = 'radio';
-        input.name = 'address_evidence_type';
-        input.id = `address-evidence-${value}`;
-        label.htmlFor = input.id;
-        input.value = value;
-        input.required = true;
-        input.disabled = isDisabled;
-        input.checked = fields.address_evidence_type === value;
-        label.append(input, createTranslatedElement(document, 'span', key, messages[key]));
-        fieldset.append(label);
+    return createChoiceCardGroup(document, {
+        key: 'addressEvidenceQuestion',
+        name: 'address_evidence_type',
+        value: fields.address_evidence_type,
+        required: true,
+        disabled: isDisabled,
+        extraClass: 'address-evidence-fields',
+        idPrefix: 'address-evidence',
+        options: [
+            { value: 'rental_contract', key: 'addressEvidenceRentalContract' },
+            { value: 'own_home', key: 'addressEvidenceOwnHome' },
+            { value: 'dormitory', key: 'addressEvidenceDormitory' },
+            { value: 'hotel', key: 'addressEvidenceHotel' },
+            { value: 'undertaking', key: 'addressEvidenceUndertaking' },
+            { value: 'residence_certificate', key: 'addressEvidenceResidenceCertificate' }
+        ]
     });
-    return fieldset;
 }
 
 function isFingerprintUploadEligible(application) {
@@ -611,13 +703,18 @@ function isFingerprintUploadEligible(application) {
 }
 
 function canContinueResidenceStep(form, fields) {
-    const birthDate = parseDateOfBirthInput(form?.querySelector('[name="date_of_birth"]')?.value);
-    const residenceDate = parseDateOfBirthInput(form?.querySelector('[name="residence_application_date"]')?.value);
+    const birthDate = parseDateOfBirthInput(fields?.date_of_birth);
+    const residenceDateInput = form?.querySelector('[name="residence_application_date"]');
+    const residenceDate = parseDateOfBirthInput(residenceDateInput ? residenceDateInput.value : fields?.residence_application_date);
     const ageDateIsRequired = requiresResidenceApplicationDate(birthDate);
+    const derivedUnder18 = deriveUnder18(birthDate, residenceDate);
+    const effectiveFields = { ...fields, is_under_18: derivedUnder18 ?? fields?.is_under_18 };
     return Boolean(form?.checkValidity()
         && (!ageDateIsRequired || (residenceDate && residenceDate <= readIstanbulDate()))
-        && calculateUnder18(birthDate, residenceDate || readIstanbulDate()) !== null
-        && isFingerprintUploadEligible(fields) && listMissingDocumentAnswers(fields).length === 0);
+        && derivedUnder18 !== null
+        && ACCOMMODATION_TYPES.includes(effectiveFields.address_evidence_type)
+        && isFingerprintUploadEligible(effectiveFields)
+        && listMissingDocumentAnswers(effectiveFields).length === 0);
 }
 
 function getAddressEvidenceMessageKey(value) {
@@ -734,9 +831,7 @@ function createFingerprintReview(document, application) {
     return section;
 }
 
-function createDeclarationStep(document, application, state) {
-    const messages = readMessages(document);
-    const form = createWizardForm(document);
+function createDeclarationField(document, application, formValues, messages) {
     const declaration = application.declaration || {};
     const label = document.createElement('label');
     const checkbox = document.createElement('input');
@@ -748,15 +843,9 @@ function createDeclarationStep(document, application, state) {
     label.htmlFor = checkbox.id;
     checkbox.required = true;
     checkbox.setAttribute('aria-required', 'true');
-    checkbox.checked = declaration.accepted_current === true;
+    checkbox.checked = Boolean(declaration.accepted_current === true || formValues?.declaration_accepted === true);
     label.append(checkbox, createTranslatedElement(document, 'span', declaration.content_key || 'studentInformationAcknowledgement', messages[declaration.content_key] || messages.studentInformationAcknowledgement));
-    const continueButton = createContinueButton(document, messages);
-    continueButton.disabled = state.isAdvancing || !checkbox.checked;
-    form.append(label, continueButton);
-    if (declaration.accepted_current && declaration.accepted_at) {
-        form.append(createTranslatedElement(document, 'p', 'declarationAccepted', messages.declarationAccepted));
-    }
-    return form;
+    return label;
 }
 
 function createApplicantReview(document, application) {
@@ -922,26 +1011,39 @@ function createReviewStep(document, state) {
     const messages = readMessages(document);
     const review = document.createElement('div');
     const application = state.application;
+    const accepted = application.declaration?.accepted_current === true;
+    const isSubmitted = ['submitted', 'under_review'].includes(application.status);
     review.className = 'application-review';
     review.append(createTranslatedElement(document, 'p', 'reviewHeading', messages.reviewHeading));
     review.append(createApplicantReview(document, application));
     review.append(createFingerprintReview(document, application));
     review.append(createDocumentList(document, state.requirements, state, { allowUpload: false }));
-    const accepted = application.declaration?.accepted_current === true;
-    review.append(createTranslatedElement(document, 'p', accepted ? 'declarationAccepted' : 'declarationRequired', messages[accepted ? 'declarationAccepted' : 'declarationRequired']));
-    if (accepted && application.declaration.accepted_at) {
-        const time = document.createElement('p');
-        time.append(createTranslatedElement(document, 'span', 'declarationAcceptedAt', messages.declarationAcceptedAt),
-            document.createTextNode(` ${formatSubmissionTime(application.declaration.accepted_at, document.documentElement.lang || 'tr')}`));
-        review.append(time);
-    }
-    if (['submitted', 'under_review'].includes(application.status)) {
+    if (isSubmitted) {
+        review.append(createTranslatedElement(document, 'p', accepted ? 'declarationAccepted' : 'declarationRequired', messages[accepted ? 'declarationAccepted' : 'declarationRequired']));
+        if (accepted && application.declaration.accepted_at) {
+            const time = document.createElement('p');
+            time.append(createTranslatedElement(document, 'span', 'declarationAcceptedAt', messages.declarationAcceptedAt),
+                document.createTextNode(` ${formatSubmissionTime(application.declaration.accepted_at, document.documentElement.lang || 'tr')}`));
+            review.append(time);
+        }
         review.append(createSubmissionConfirmation(document, application, messages, {
             ratingSection: createApplicationRatingSection(document, state.api)
         }));
         return review;
     }
-    const readiness = renderReviewReadiness(document, state);
+    const declarationField = createDeclarationField(document, application, state.formValues, messages);
+    const declarationChecked = declarationField.querySelector('input')?.checked === true;
+    review.append(declarationField);
+    if (accepted) {
+        review.append(createTranslatedElement(document, 'p', 'declarationAccepted', messages.declarationAccepted));
+        if (application.declaration.accepted_at) {
+            const time = document.createElement('p');
+            time.append(createTranslatedElement(document, 'span', 'declarationAcceptedAt', messages.declarationAcceptedAt),
+                document.createTextNode(` ${formatSubmissionTime(application.declaration.accepted_at, document.documentElement.lang || 'tr')}`));
+            review.append(time);
+        }
+    }
+    const readiness = renderReviewReadiness(document, state, { declarationChecked });
     if (readiness.section) {
         review.append(readiness.section);
     }
@@ -983,11 +1085,13 @@ function isReviewFieldValid(field, application) {
 /** @param {object} application Current owner application. @param {Array<object>} requirements Current server document requirements. @param {object} uploads Local upload tasks. @param {object} deleting Local delete operations. @returns {{canSubmit: boolean, issues: Array<{kind: string, step: number, code: string|null, messageKey: string|null}>}} */
 export function getReviewReadiness(application, requirements, uploads = {}, deleting = {}) {
     const fields = [
-        ['student_number', 'studentNumber', 0], ['student_email', 'email', 0], ['student_phone', 'phone', 0],
-        ['application_type', 'applicationType', 0], ['address_evidence_type', 'addressEvidenceQuestion', 1],
-        ['first_name', 'firstName', 1], ['last_name', 'lastName', 1], ['passport_number', 'passportNumber', 1],
-        ['nationality', 'nationality', 1], ['date_of_birth', 'dateOfBirth', 1],
+        ['student_number', 'studentNumber', 0],
+        ['first_name', 'firstName', 0], ['last_name', 'lastName', 0], ['passport_number', 'passportNumber', 0],
+        ['nationality', 'nationality', 0], ['date_of_birth', 'dateOfBirth', 0],
+        ['student_email', 'email', 0], ['student_phone', 'phone', 0],
+        ['application_type', 'applicationType', 0],
         ['residence_application_date', 'residenceApplicationDate', 1],
+        ['address_evidence_type', 'addressEvidenceQuestion', 1]
     ];
     const issues = fields.filter(([field]) => !isReviewFieldValid(field, application))
         .map(([, messageKey, step]) => ({ kind: 'field', step, code: null, messageKey }));
@@ -1013,7 +1117,8 @@ export function getReviewReadiness(application, requirements, uploads = {}, dele
         issues.push({ kind: 'field', step: 1, code: null, messageKey: 'fingerprintQuestion' });
     }
     if (![0, 1, true, false].includes(application.is_under_18)) {
-        issues.push({ kind: 'field', step: 1, code: null, messageKey: 'under18Question' });
+        const under18Step = isReviewFieldValid('date_of_birth', application) ? 1 : 0;
+        issues.push({ kind: 'field', step: under18Step, code: null, messageKey: 'under18Question' });
     }
     if (application.contact_acknowledgement?.accepted_current !== true) {
         issues.push({ kind: 'field', step: 0, code: null, messageKey: 'contactResponsibilityAcknowledgement' });
@@ -1024,23 +1129,27 @@ export function getReviewReadiness(application, requirements, uploads = {}, dele
     return { canSubmit: issues.length === 0, issues };
 }
 
-function renderReviewReadiness(document, state) {
+function renderReviewReadiness(document, state, { declarationChecked = false } = {}) {
     const messages = readMessages(document);
     const readiness = getReviewReadiness(state.application, state.requirements, state.uploads, state.deleting);
-    if (!readiness.issues.length) {
+    const visibleIssues = declarationChecked
+        ? readiness.issues.filter((issue) => issue.kind !== 'declaration')
+        : readiness.issues;
+    if (!visibleIssues.length) {
         return { section: null, canSubmit: true };
     }
     const section = document.createElement('section');
     section.className = 'review-readiness-summary';
     section.append(createTranslatedElement(document, 'h3', 'reviewReadinessHeading', messages.reviewReadinessHeading));
     const list = document.createElement('ul');
-    readiness.issues.forEach((issue) => {
+    visibleIssues.forEach((issue) => {
         const item = document.createElement('li');
         const link = document.createElement('button');
         link.type = 'button';
         link.className = 'review-readiness-link';
         link.dataset.action = 'go-step';
         link.dataset.step = String(issue.step);
+        link.dataset.issueKind = issue.kind;
         link.textContent = issue.kind === 'declaration' ? messages.reviewMissingDeclaration
             : issue.kind === 'document' ? `${messages[issue.messageKey] || issue.code} — ${messages.reviewDocumentsPending}`
                 : messages.reviewMissingField.replace('{field}', messages[issue.messageKey] || issue.messageKey);
@@ -1049,6 +1158,22 @@ function renderReviewReadiness(document, state) {
     });
     section.append(list);
     return { section, canSubmit: false };
+}
+
+function updateReviewReadinessUi(root, state) {
+    const review = root.querySelector('.application-review');
+    const submitButton = review?.querySelector('[data-action="submit-application"]');
+    if (!review || !submitButton) return;
+    const declarationChecked = review.querySelector('[name="declaration_accepted"]')?.checked === true;
+    const readiness = renderReviewReadiness(root.ownerDocument, state, { declarationChecked });
+    const existing = review.querySelector('.review-readiness-summary');
+    if (readiness.section) {
+        if (existing) existing.replaceWith(readiness.section);
+        else submitButton.before(readiness.section);
+    } else {
+        existing?.remove();
+    }
+    submitButton.disabled = state.isSubmitting || !readiness.canSubmit;
 }
 
 function createSaveStatus(document, state) {
@@ -1083,6 +1208,8 @@ function updateSaveStatus(root, state) {
 }
 
 function createProgress(document, step) {
+    const container = document.createElement('div');
+    container.className = 'application-step-bar';
     const list = document.createElement('ol');
     list.className = 'application-progress';
     const messages = readMessages(document);
@@ -1096,7 +1223,10 @@ function createProgress(document, step) {
         item.append(createTranslatedElement(document, 'span', key, messages[key]));
         list.append(item);
     });
-    return list;
+    const estimate = createTranslatedElement(document, 'p', 'wizardEstimatedTime', messages.wizardEstimatedTime);
+    estimate.className = 'application-progress-estimate';
+    container.append(list, estimate);
+    return container;
 }
 
 function renderPrivacyNoticeUnavailable(root) {
@@ -1151,6 +1281,44 @@ function bindCompleteFieldMarking(root) {
     ['focusout', 'focusin', 'input', 'change'].forEach((type) => root.addEventListener(type, () => setTimeout(() => markCompleteFields(root), 0)));
 }
 
+function captureActiveControl(root) {
+    const active = root.ownerDocument?.activeElement;
+    if (!active || !root.contains(active)) return null;
+    const tag = active.tagName?.toLowerCase();
+    if (!['input', 'select', 'textarea', 'button'].includes(tag)) return null;
+    return {
+        name: active.name || null,
+        type: active.type || null,
+        value: active.value ?? null,
+        id: active.id || null,
+        selectionStart: Number.isInteger(active.selectionStart) ? active.selectionStart : null,
+        selectionEnd: Number.isInteger(active.selectionEnd) ? active.selectionEnd : null
+    };
+}
+
+function restoreActiveControl(root, captured) {
+    if (!captured) return;
+    let target = null;
+    if (captured.id) {
+        target = [...root.querySelectorAll('[id]')].find((el) => el.id === captured.id) || null;
+    }
+    if (!target && captured.name) {
+        const matches = [...root.querySelectorAll('[name]')].filter((el) => el.name === captured.name);
+        target = captured.type === 'radio'
+            ? matches.find((el) => el.value === captured.value) || matches[0]
+            : matches[0];
+    }
+    if (!target || target.disabled) return;
+    target.focus({ preventScroll: true });
+    if (captured.selectionStart !== null && typeof target.setSelectionRange === 'function') {
+        try {
+            target.setSelectionRange(captured.selectionStart, captured.selectionEnd);
+        } catch {
+            // Some input types do not support setSelectionRange.
+        }
+    }
+}
+
 function renderWizard(root, state) {
     const document = root.ownerDocument;
     const messages = readMessages(document);
@@ -1158,6 +1326,8 @@ function renderWizard(root, state) {
         renderPrivacyNoticeUnavailable(root);
         return;
     }
+    const shouldPreserveFocus = !state._focusError && !state._focusSubmissionConfirmation && !state._focusStepHeading;
+    const capturedActiveControl = shouldPreserveFocus ? captureActiveControl(root) : null;
     const panel = document.createElement('div');
     const stage = document.createElement('section');
     panel.className = 'application-wizard';
@@ -1212,8 +1382,7 @@ function renderWizard(root, state) {
     }
     if (state.step === 1) stage.append(createResidenceStep(document, state.application, state.formValues));
     if (state.step === 2) stage.append(createDocumentsStep(document, state));
-    if (state.step === 3) stage.append(createDeclarationStep(document, state.application, state));
-    if (state.step === 4) stage.append(createReviewStep(document, state));
+    if (state.step === 3) stage.append(createReviewStep(document, state));
     panel.append(stage);
     // Back sits below the Continue button inside the step.
     if (state.step > 0 && !['submitted', 'under_review'].includes(state.application?.status)) panel.append(createButton(document, messages, 'previous', 'previous'));
@@ -1236,6 +1405,8 @@ function renderWizard(root, state) {
         if (typeof panel.scrollIntoView === 'function') panel.scrollIntoView({ block: 'start', behavior: 'smooth' });
         else { document.documentElement.scrollTop = 0; document.body.scrollTop = 0; }
         state._focusStepHeading = false;
+    } else if (capturedActiveControl) {
+        restoreActiveControl(root, capturedActiveControl);
     }
 }
 
@@ -1296,10 +1467,12 @@ function updateProgress(root, code, task, state) {
 function createDocumentsStep(document, state) {
     const messages = readMessages(document);
     const form = createWizardForm(document);
+    const bulkDropMount = document.createElement('div');
+    bulkDropMount.dataset.bulkDocumentDrop = '';
     const { section: readiness, readiness: status } = renderDocumentReadiness(document, state);
     const continueButton = createContinueButton(document, messages);
     continueButton.disabled = !status.canContinue;
-    form.append(readiness);
+    form.append(bulkDropMount, readiness);
     form.append(createDocumentList(document, state.requirements, state, {
         allowUpload: state.application?.status === 'draft'
     }));
@@ -1329,18 +1502,25 @@ function readVisibleFields(root, application = {}) {
                 fields.is_under_18 = application.is_under_18 ?? null;
                 return;
             }
-            fields.is_under_18 = input.value === '' ? null : input.value === 'true';
+            const derived = deriveUnder18(fields.date_of_birth, fields.residence_application_date);
+            fields.is_under_18 = derived !== null ? derived : (input.value === '' ? null : input.value === 'true');
             return;
         }
         if (input.name === 'date_of_birth') {
             const normalizedDate = parseDateOfBirthInput(input.value);
             fields.date_of_birth_input = input.value;
             fields.date_of_birth = normalizedDate || (input.value.trim() ? application.date_of_birth || '' : '');
+            if (normalizedDate) {
+                fields.is_under_18 = deriveUnder18(normalizedDate, fields.residence_application_date);
+            } else if (!input.value.trim()) {
+                fields.is_under_18 = null;
+            }
             return;
         }
         if (input.name === 'residence_application_date') {
             const normalizedDate = parseDateOfBirthInput(input.value);
             fields[input.name] = normalizedDate || (input.value.trim() ? application[input.name] || '' : '');
+            fields.is_under_18 = deriveUnder18(fields.date_of_birth, fields[input.name]);
             return;
         }
         fields[input.name] = input.type === 'checkbox' ? input.checked : input.value;
@@ -1448,7 +1628,7 @@ function createContactDraft(fields, privacyNoticeVersion) {
 
 function scheduleCurrentFields(root, state) {
     if (!state.autosave) return;
-    state.formValues = readVisibleFields(root, state.application);
+    state.formValues = readVisibleFields(root, { ...(state.application || {}), ...(state.formValues || {}) });
     state.autosave.schedule(buildAutosaveValues(state.formValues));
 }
 
@@ -1643,14 +1823,31 @@ async function handleDelete(root, state, api, code) {
     }
 }
 
+function hasCompleteIdentityFields(application) {
+    return RESIDENCE_FIELDS.every((field) => isReviewFieldValid(field, application || {}));
+}
+
+function resolveResumeStep(application) {
+    if (!application) return 0;
+    if (['submitted', 'under_review'].includes(application.status)) return STEP_KEYS.length - 1;
+    const explicitStep = mapLegacyStepIndex(application.wizard_step ?? application.current_step ?? application.step);
+    if (explicitStep !== null) {
+        if (explicitStep === 1 && !hasCompleteIdentityFields(application)) return 0;
+        return explicitStep;
+    }
+    if (application.contact_acknowledgement?.accepted_current !== true) return 0;
+    if (!hasCompleteIdentityFields(application)) return 0;
+    if (application.declaration?.accepted_current === true) return STEP_KEYS.length - 1;
+    return 1;
+}
+
 async function saveStep(root, state, api) {
     if (state.isAdvancing) return;
     const form = root.querySelector('#application-step-form');
     if (state.step === 0) setContactPhoneValidity(form);
     if (form && !form.reportValidity()) return;
-    const fields = readVisibleFields(root, state.application || {});
+    const fields = readVisibleFields(root, { ...(state.application || {}), ...(state.formValues || {}) });
     if (state.step === 0 && !canContinueContactStep(form)) return;
-    if (state.step === 3 && fields.declaration_accepted !== true) return;
     if (state.step === 2 && !calculateDocumentReadiness(state.requirements, state.uploads, state.deleting).canContinue) {
         state.errorKey = 'documentContinueBlocked';
         state._focusError = true;
@@ -1663,11 +1860,13 @@ async function saveStep(root, state, api) {
     state.isAdvancing = true;
     let failureStage = 'application_save';
     try {
+        let justCreatedDraft = false;
         if (state.step === 0 && !state.application) {
             failureStage = 'draft_creation';
             state.application = await api.createApplicationDraft(
                 createContactDraft(fields, state.privacyNotice?.version)
             );
+            justCreatedDraft = true;
             clearContactDraftFields(root.ownerDocument.defaultView);
             state.saveStatus = 'saved';
             state.autosave = createAutosave(state, api, root);
@@ -1687,23 +1886,26 @@ async function saveStep(root, state, api) {
             if (!state.application.contact_acknowledgement?.accepted_current) {
                 throw Object.assign(new Error('Contact acknowledgement was not confirmed.'), { code: 'CONTACT_ACKNOWLEDGEMENT_REQUIRED' });
             }
+            if (justCreatedDraft) {
+                state.autosave?.dispose?.();
+                state.autosave = createAutosave(state, api, root);
+            }
         }
-        if (state.step === 1 && !canContinueResidenceStep(form, state.application)) {
+        if (state.step === 0 && justCreatedDraft && typeof (api.autosaveCurrentApplication || api.updateCurrentApplication) === 'function') {
+            failureStage = 'autosave';
+            state.autosaveError = null;
+            state.autosave.schedule(buildAutosaveValues(fields));
+            if (!await state.autosave.flush()) {
+                throw state.autosaveError || Object.assign(new Error('Autosave failed.'), { code: 'AUTOSAVE_FAILED' });
+            }
+        }
+        if (state.step === 1 && !canContinueResidenceStep(form, { ...state.application, ...fields })) {
             state.errorKey = null;
             return;
         }
         if (state.step === 0 || state.step === 1 || state.step === 2) {
             failureStage = 'requirements_refresh';
             await refreshRequirements(state, api);
-        }
-        if (state.step === 3) {
-            failureStage = 'declaration_acceptance';
-            const declaration = state.application.declaration;
-            const accepted = fields.declaration_accepted === true;
-            if (!declaration?.accepted_current) {
-                if (!accepted) throw Object.assign(new Error('Declaration acceptance is required.'), { code: 'DECLARATION_ACCEPTANCE_REQUIRED' });
-                state.application = await api.acceptCurrentApplicationDeclaration(declaration.current_version);
-            }
         }
         state.step = Math.min(state.step + 1, STEP_KEYS.length - 1);
         state._animateNextRender = true;
@@ -1738,8 +1940,8 @@ async function saveStep(root, state, api) {
 async function handlePrevious(root, state) {
     if (state.isAdvancing) return;
     if (state.step <= 0) return;
-    state.formValues = readVisibleFields(root, state.application || {});
-    if (state.step === 1 && state.autosave) state.autosave.schedule(buildAutosaveValues(state.formValues));
+    state.formValues = readVisibleFields(root, { ...(state.application || {}), ...(state.formValues || {}) });
+    if (state.step <= 1 && state.autosave) state.autosave.schedule(buildAutosaveValues(state.formValues));
     state.step -= 1;
     state._animateNextRender = true;
     state.errorKey = null;
@@ -1759,9 +1961,14 @@ async function handleWizardClick(root, state, api, event) {
         card?.querySelector('h3')?.focus({ preventScroll: true });
     }
     if (button.dataset.action === 'go-step') {
-        state.formValues = readVisibleFields(root, state.application || {});
-        state.step = Number(button.dataset.step);
+        state.formValues = readVisibleFields(root, { ...(state.application || {}), ...(state.formValues || {}) });
+        const targetStep = mapLegacyStepIndex(button.dataset.step);
+        state.step = targetStep === null ? 0 : targetStep;
         state.errorKey = null;
+        if (state.step === 3 && button.dataset.issueKind === 'declaration') {
+            root.querySelector('[name="declaration_accepted"]')?.focus();
+            return;
+        }
         state._animateNextRender = true;
         state._focusStepHeading = true;
         renderWizard(root, state);
@@ -1800,18 +2007,43 @@ async function openDocumentComposer(root, state, api, code) {
 
 async function submitApplication(root, state, api) {
     if (state.isSubmitting || state.application?.status !== 'draft') return;
-    if (!getReviewReadiness(state.application, state.requirements, state.uploads, state.deleting).canSubmit) return;
+    const checkbox = root.querySelector('[name="declaration_accepted"]');
+    const isDeclarationChecked = state.application.declaration?.accepted_current === true || checkbox?.checked === true;
+    const readiness = getReviewReadiness(state.application, state.requirements, state.uploads, state.deleting);
+    const blockingIssues = readiness.issues.filter((issue) => issue.kind !== 'declaration');
+    if (blockingIssues.length > 0 || !isDeclarationChecked) return;
+    state.formValues = readVisibleFields(root, { ...(state.application || {}), ...(state.formValues || {}) });
     state.isSubmitting = true;
     state.errorKey = null;
+    state.errorRequestId = null;
     renderWizard(root, state);
     try {
+        if (!state.application.declaration?.accepted_current) {
+            const version = state.application.declaration?.current_version;
+            if (!version) {
+                throw Object.assign(new Error('Declaration acceptance is required.'), { code: 'DECLARATION_ACCEPTANCE_REQUIRED' });
+            }
+            state.application = await api.acceptCurrentApplicationDeclaration(version);
+        }
         state.application = await api.submitCurrentApplication();
         clearContactDraftFields(root.ownerDocument.defaultView);
+        state.formValues = null;
         state.errorKey = null;
         state._focusSubmissionConfirmation = true;
     } catch (error) {
-        state.errorKey = createErrorKey(error, 'applicationSubmitFailed');
+        const fallbackKey = error.code === 'DECLARATION_ACCEPTANCE_REQUIRED'
+            ? 'declarationAcceptanceFailed' : 'applicationSubmitFailed';
+        state.errorKey = createErrorKey(error, fallbackKey);
+        state.errorRequestId = readSafeRequestId(error.requestId);
         state._focusError = true;
+        if (error.code === 'DECLARATION_VERSION_CONFLICT') {
+            try {
+                state.application = await api.readCurrentApplication();
+                state.formValues = null;
+            } catch {
+                state.errorKey = 'applicationLoadFailed';
+            }
+        }
         if (error.code === 'APPLICATION_SESSION_REQUIRED') state.saveStatus = 'session_expired';
     } finally {
         state.isSubmitting = false;
@@ -1831,7 +2063,9 @@ function handleWizardInput(root, state, api, event) {
     }
     state.hasUnsubmittedFieldChanges = true;
     if (state.step === 0) {
-        state.formValues = readVisibleFields(root, state.application || {});
+        const messages = readMessages(root.ownerDocument);
+        updateDateOfBirthValidity(root.querySelector('[name="date_of_birth"]'), messages);
+        state.formValues = readVisibleFields(root, { ...(state.application || {}), ...(state.formValues || {}) });
         if (state.application && state.autosave) scheduleCurrentFields(root, state);
         if (!state.application) {
             // Sunucu taslağı yalnızca Devam et düğmesine basıldığında oluşturulur; öncesinde alanlar tarayıcıda tutulur.
@@ -1845,24 +2079,36 @@ function handleWizardInput(root, state, api, event) {
         return;
     }
     if (state.step === 1) {
-        const dateInput = root.querySelector('[name="date_of_birth"]');
         const messages = readMessages(root.ownerDocument);
-        const birthDate = updateDateOfBirthValidity(dateInput, messages);
         const residenceDateInput = root.querySelector('[name="residence_application_date"]');
-        const residenceDate = parseDateOfBirthInput(residenceDateInput?.value || '');
-        const ageAnswer = calculateUnder18(birthDate, residenceDate || readIstanbulDate());
+        if (residenceDateInput) updatePolicyDateValidity(residenceDateInput, messages);
+        const currentFields = readVisibleFields(root, { ...(state.application || {}), ...(state.formValues || {}) });
+        const ageAnswer = deriveUnder18(currentFields.date_of_birth, currentFields.residence_application_date);
+        currentFields.is_under_18 = ageAnswer;
         const ageField = root.querySelector('[name="is_under_18"]');
         if (ageField) ageField.value = ageAnswer === null ? '' : String(ageAnswer);
-        [residenceDateInput].filter(Boolean).forEach((dateInput) => {
-            updatePolicyDateValidity(dateInput, messages);
-        });
+        state.formValues = currentFields;
+        if (state.application && state.autosave) scheduleCurrentFields(root, state);
+        const isResidenceDateNowValid = !requiresResidenceApplicationDate(parseDateOfBirthInput(currentFields.date_of_birth))
+            || Boolean(parseDateOfBirthInput(currentFields.residence_application_date)
+                && parseDateOfBirthInput(currentFields.residence_application_date) <= readIstanbulDate());
+        const firstNextFieldSelector = currentFields.application_type === 'transition'
+            ? '[name="transition_foreign_id"]' : '[name="address_evidence_type"]';
+        const shouldRevealOnInput = (target?.name === 'residence_application_date'
+                && Boolean(root.querySelector(firstNextFieldSelector)) !== isResidenceDateNowValid)
+            || (['transition_foreign_id', 'transition_card_serial', 'transition_card_number'].includes(target?.name)
+                && Boolean(root.querySelector('[name="transition_change_province"]')) !== isTransitionCardInfoAnswered(currentFields));
+        if (shouldRevealOnInput) {
+            renderWizard(root, state);
+            return;
+        }
+        updateResidenceContinueButton(root, currentFields);
+        return;
     }
-    if (state.application && state.step <= 1 && state.autosave) scheduleCurrentFields(root, state);
-    if (state.step === 1) updateResidenceContinueButton(root, readVisibleFields(root, state.application || {}));
     if (state.step === 3) {
         const checkbox = root.querySelector('[name="declaration_accepted"]');
-        const button = root.querySelector('#application-step-form button[type="submit"]');
-        if (button) button.disabled = state.isAdvancing || checkbox?.checked !== true;
+        state.formValues = { ...(state.formValues || {}), declaration_accepted: checkbox?.checked === true };
+        updateReviewReadinessUi(root, state);
     }
 }
 
@@ -1875,7 +2121,7 @@ function handleWizardChange(root, state, api, event) {
     if (input.name === 'fingerprint_status') {
         state.hasUnsubmittedFieldChanges = true;
         scheduleCurrentFields(root, state);
-        const fields = readVisibleFields(root, state.application || {});
+        const fields = readVisibleFields(root, { ...(state.application || {}), ...(state.formValues || {}) });
         fields.fingerprint_code = fields.fingerprint_status === 'registered' ? fields.fingerprint_code || null : null;
         state.formValues = fields;
         state.errorKey = null;
@@ -1892,10 +2138,16 @@ function handleWizardChange(root, state, api, event) {
     }
     handleWizardInput(root, state, api, event);
     if (['application_type', 'address_evidence_type', 'date_of_birth', 'residence_application_date',
+        'transition_change_province', 'transition_contact_preference',
         ...DOCUMENT_ANSWER_FIELDS].includes(input.name)) {
         state.errorKey = null;
-        renderWizard(root, state);
-        void persistRequirementSelection(root, state, api);
+        if (state.step === 1 || input.name === 'application_type') {
+            renderWizard(root, state);
+        }
+        if (['application_type', 'address_evidence_type', 'date_of_birth', 'residence_application_date',
+            ...DOCUMENT_ANSWER_FIELDS].includes(input.name)) {
+            void persistRequirementSelection(root, state, api);
+        }
     }
 }
 
@@ -1952,8 +2204,8 @@ export async function initializeApplicationWizard(root, api, options = {}) {
         const activeName = root.contains(active) ? active.name : null;
         const selection = activeName && Number.isInteger(active.selectionStart)
             ? { start: active.selectionStart, end: active.selectionEnd } : null;
-        if (state.hasUnsubmittedFieldChanges && (state.step === 0 || state.step === 1)) {
-            state.formValues = readVisibleFields(root, state.application || {});
+        if (state.hasUnsubmittedFieldChanges && (state.step === 0 || state.step === 1 || state.step === 3)) {
+            state.formValues = readVisibleFields(root, { ...(state.application || {}), ...(state.formValues || {}) });
         }
         renderWizard(root, state);
         if (activeName) {
@@ -1989,8 +2241,7 @@ export async function initializeApplicationWizard(root, api, options = {}) {
             return state;
         }
         clearContactDraftFields(root.ownerDocument.defaultView);
-        state.step = state.application.status === 'submitted' ? 4
-            : (state.application.contact_acknowledgement?.accepted_current === true ? 1 : 0);
+        state.step = resolveResumeStep(state.application);
         state.autosave = createAutosave(state, api, root);
         await refreshRequirements(state, api);
     } catch (error) {
