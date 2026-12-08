@@ -143,7 +143,8 @@ export async function runDocumentKindMeasurement({
     while (!shouldStop()) {
         const result = await api.queryApplications({ status: 'all', page, page_size: MEASUREMENT_PAGE_SIZE });
         const items = Array.isArray(result?.items) ? result.items : [];
-        if (typeof result?.total_items === 'number') total = result.total_items;
+        const reportedTotal = result?.pagination?.total_items;
+        if (typeof reportedTotal === 'number') total = reportedTotal;
         else total = Math.max(total, done + items.length);
         if (items.length === 0) break;
         let cursor = 0;

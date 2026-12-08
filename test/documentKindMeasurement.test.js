@@ -62,7 +62,7 @@ test('measurement walks every page, counts unreadable applications as skipped an
     const api = {
         async queryApplications(query) {
             queried.push(query);
-            return { items: pages[query.page] || [], total_items: 52 };
+            return { items: pages[query.page] || [], pagination: { total_items: 52 } };
         },
         async getApplication(id) {
             if (id === 'bad') throw new Error('unreadable');

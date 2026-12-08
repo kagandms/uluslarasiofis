@@ -388,6 +388,12 @@ function scoreHealthInsurance(ctx) {
         || /\bdask\b/.test(ctx.folded)) {
         return { kind: 'health_insurance', score: 0, signals: [] };
     }
+    // The e-İkamet application form has its own health-insurance section; measured on real forms (2026-12-08)
+    // this made every text-layer form ambiguous between the two kinds. A form title wins over that section.
+    if (hasAnyPhrase(ctx, ['ikamet izni basvuru formu', 'ikamet izni ogrenci kayit formu', 'ikamet izni kayit formu',
+        'e-ikamet basvuru formu', 'residence permit application form'])) {
+        return { kind: 'health_insurance', score: 0, signals: [] };
+    }
     const signals = [];
     let score = 0;
 

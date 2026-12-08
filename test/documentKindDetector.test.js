@@ -222,3 +222,14 @@ test('evaluateDetector computes per-code total, correct, wrong, and unknown coun
         passport: { total: 1, correct: 1, wrong: 0, unknown: 0 }
     });
 });
+
+test('an e-İkamet form with its health-insurance section is the form, not health insurance (measured on real forms)', () => {
+    const form = detectDocumentKind({
+        text: 'T.C. İÇİŞLERİ BAKANLIĞI GÖÇ İDARESİ BAŞKANLIĞI İKAMET İZNİ BAŞVURU FORMU Kayıt Numarası 2026-04-0644400 '
+            + 'GCGM03-92026041234567 Talep Edilen İkamet İzni Öğrenci İkamet İzni Uzatma Başvurusu '
+            + 'Sağlık Sigortası Bilgileri Yabancılar Sağlık Sigortası Poliçe No 123456 Sigorta Şirketi Örnek Sigorta '
+            + '9 sayılı genelge kapsamında'
+    });
+    assert.equal(form.kind, 'residence_application_form');
+    assert.ok(form.confidence >= DETECTION_CONFIDENCE_THRESHOLD);
+});
