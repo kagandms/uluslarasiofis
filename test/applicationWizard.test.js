@@ -3,7 +3,9 @@ import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
 import {
     createSubmissionConfirmation,
+    getReviewReadiness,
     initializeApplicationWizard as initializeApplicationWizardRaw,
+    mapLegacyStepIndex,
     renderFingerprintSection,
     renderStudentDocumentRequirements
 } from '../src/public/applicationWizard.js';
@@ -99,9 +101,12 @@ function formatDmyDate(isoDate) {
     return `${isoDate.slice(8, 10)}.${isoDate.slice(5, 7)}.${isoDate.slice(0, 4)}`;
 }
 
-function fillRequiredResidenceFields(root) {
-    const fields = { first_name: 'Ayşe', last_name: 'Yılmaz', passport_number: 'P123456', nationality: 'Turkish', date_of_birth: '2000-01-01' };
-    Object.entries(fields).forEach(([name, value]) => { root.querySelector(`[name="${name}"]`).value = value; });
+function fillRequiredIdentityFields(root) {
+    const fields = { first_name: 'Ayşe', last_name: 'Yılmaz', passport_number: 'P123456', nationality: 'Turkish', date_of_birth: '01.01.2000' };
+    Object.entries(fields).forEach(([name, value]) => {
+        const input = root.querySelector(`[name="${name}"]`);
+        if (input) input.value = value;
+    });
 }
 
 function createFingerprintRequirements() {
@@ -154,12 +159,13 @@ async function submitWizard(root) {
 async function advanceWizardToReview(root, state) {
     await submitWizard(root);
     await submitWizard(root);
-    root.querySelector('[name="declaration_accepted"]').checked = true;
-    await submitWizard(root);
-    assert.equal(state.step, 4);
+    assert.equal(state.step, 3);
+    const checkbox = root.querySelector('[name="declaration_accepted"]');
+    checkbox.checked = true;
+    checkbox.dispatchEvent(new root.ownerDocument.defaultView.Event('change', { bubbles: true }));
 }
 
-test('contact step keeps Continue disabled until valid contact fields and the separate acknowledgement are present', async () => {
+test('contact step keeps Continue disabled until valid identity, contact fields, and the separate acknowledgement are present', async () => {
     const { document, root } = createRoot();
     const application = {
         status: 'draft', application_type: 'initial', host_is_married: 'no', host_is_turkish: 'no', final_document_policy: 1, insurance_basis: 'system_verified', minor_family_status: 'both_parents', minor_parents_identified: 'no', student_number: 'S3-CONTACT-1',
@@ -170,6 +176,7 @@ test('contact step keeps Continue disabled until valid contact fields and the se
     const api = {
         async readCurrentApplication() { throw Object.assign(new Error('No current session.'), { code: 'APPLICATION_SESSION_REQUIRED' }); },
         async createApplicationDraft() { return { ...application }; },
+        async updateCurrentApplication(fields) { Object.assign(application, fields); return { ...application }; },
         async acceptCurrentContactAcknowledgement(version) {
             acceptedVersion = version;
             application.contact_acknowledgement.accepted_current = true;
@@ -180,12 +187,13 @@ test('contact step keeps Continue disabled until valid contact fields and the se
     const state = await initializeApplicationWizard(root, api);
     const continueButton = root.querySelector('#application-step-form button[type="submit"]');
     root.querySelector('[name="student_number"]').value = 'S3-CONTACT-1';
+    fillRequiredIdentityFields(root);
     root.querySelector('[name="application_type"]').value = 'initial';
     const email = root.querySelector('[name="student_email"]');
     const phone = root.querySelector('[data-phone-visible]');
     const acknowledgement = root.querySelector('[name="contact_acknowledgement_accepted"]');
 
-    assert.equal(root.querySelector('h2[data-i18n="stepContact"]')?.textContent, 'İletişim Bilgileri');
+    assert.equal(root.querySelector('h2[data-i18n="stepContact"]')?.textContent, 'Kimlik ve iletişim');
     assert.equal(phone.maxLength, 25);
     assert.equal(root.querySelector('.notification-preference-group'), null);
     assert.equal(continueButton.disabled, true);
@@ -222,6 +230,7 @@ test('contact step keeps Continue disabled until valid contact fields and the se
     assert.equal(acceptedVersion, 'contact-reachability-v1');
     assert.equal(state.step, 1);
     assert.equal(state.application.contact_acknowledgement.accepted_current, true);
+    assert.equal(state.application.first_name, 'Ayşe');
     const navigation = new document.defaultView.Event('beforeunload', { cancelable: true });
     document.defaultView.dispatchEvent(navigation);
     assert.equal(navigation.defaultPrevented, false);
@@ -238,6 +247,7 @@ test('new application is never marked saved before a server draft exists and war
 
     assert.equal(root.querySelector('[data-save-status]').hidden, true);
     root.querySelector('[name="student_number"]').value = 'SYN-NEW-1';
+    fillRequiredIdentityFields(root);
     root.querySelector('[name="application_type"]').value = 'initial';
     root.querySelector('[name="student_email"]').value = 'synthetic@example.edu';
     const phone = root.querySelector('[data-phone-visible]');
@@ -276,6 +286,7 @@ test('save failure alert includes the safe server support request ID', async () 
     };
     const state = await initializeApplicationWizard(root, api);
     root.querySelector('[name="student_number"]').value = 'SYN-SUPPORT-1';
+    fillRequiredIdentityFields(root);
     root.querySelector('[name="application_type"]').value = 'initial';
     root.querySelector('[name="student_email"]').value = 'synthetic@example.edu';
     root.querySelector('[data-phone-visible]').value = '+905551112233';
@@ -297,23 +308,21 @@ test('Continue preserves the request ID and specific error from a failed autosav
             code: 'INTERNAL_ERROR', requestId: 'req_22222222-2222-4222-8222-222222222222'
         });
     };
-    const firstName = root.querySelector('[name="first_name"]');
-    firstName.value = 'ChangedName';
-    firstName.dispatchEvent(new document.defaultView.Event('input', { bubbles: true }));
+    const codeInput = root.querySelector('[name="fingerprint_code"]');
+    codeInput.value = 'FP-CHANGED';
+    codeInput.dispatchEvent(new document.defaultView.Event('input', { bubbles: true }));
 
     await submitWizard(root);
 
     assert.equal(state.errorRequestId, 'req_22222222-2222-4222-8222-222222222222');
     assert.match(root.querySelector('[role="alert"]').textContent, /req_22222222-2222-4222-8222-222222222222/u);
     assert.equal(state.errorKey, 'applicationSaveFailed');
-    assert.equal(root.querySelector('[name="first_name"]').value, 'ChangedName');
+    assert.equal(root.querySelector('[name="fingerprint_code"]').value, 'FP-CHANGED');
     document.defaultView.close();
 });
 
 test('requirements refresh failure reports a load error after preserving the saved application', async () => {
     const { document, root, state, api } = await createFingerprintWizard('registered', 'FP-A/42');
-    fillRequiredResidenceFields(root);
-    root.querySelector('[name="is_under_18"]').value = 'false';
     root.querySelector('[name="fingerprint_status"][value="registered"]').checked = true;
     root.querySelector('[name="fingerprint_code"]').value = 'FP-A/42';
     api.readCurrentStudentDocumentRequirements = async () => {
@@ -353,6 +362,10 @@ test('valid contact details do not create a server draft before Continue and cre
             };
             return { ...application };
         },
+        async updateCurrentApplication(fields) {
+            Object.assign(application, fields);
+            return { ...application };
+        },
         async acceptCurrentContactAcknowledgement() {
             ackCalls += 1;
             application.contact_acknowledgement.accepted_current = true;
@@ -362,6 +375,7 @@ test('valid contact details do not create a server draft before Continue and cre
     };
     const state = await initializeApplicationWizard(root, api);
     root.querySelector('[name="student_number"]').value = 'SYN-CONTACT-KEEP';
+    fillRequiredIdentityFields(root);
     root.querySelector('[name="application_type"]').value = 'initial';
     root.querySelector('[name="student_email"]').value = 'synthetic@example.edu';
     root.querySelector('[data-phone-visible]').value = '+905551112233';
@@ -387,6 +401,7 @@ test('valid contact details do not create a server draft before Continue and cre
     assert.equal(state.application.id, 'draft-autosave-1');
     assert.equal(state.step, 1);
     assert.equal(savedPhone, '+905551112233');
+    assert.equal(state.application.first_name, 'Ayşe');
     assert.equal(root.querySelectorAll('.application-credentials-banner').length, 1);
     assert.match(root.textContent, /IT-TEST-1/);
     document.defaultView.close();
@@ -402,6 +417,7 @@ test('contact submit handler rejects a programmatic submission after a required 
     };
     const state = await initializeApplicationWizard(root, api);
     root.querySelector('[name="student_number"]').value = 'S3-CONTACT-2';
+    fillRequiredIdentityFields(root);
     root.querySelector('[name="application_type"]').value = 'initial';
     root.querySelector('[name="student_email"]').value = '';
     root.querySelector('[name="student_phone"]').value = '+905551112233';
@@ -468,8 +484,11 @@ test('not-registered fingerprint state saves but blocks Continue with the Migrat
     document.defaultView.close();
 });
 
-test('residence Continue is disabled when an ordinary required field is missing', async () => {
-    const { document, root } = await createFingerprintWizard('registered', 'FP-A/42');
+test('identity/contact Continue is disabled when an ordinary required field is missing', async () => {
+    const { document, root, state } = await createFingerprintWizard('registered', 'FP-A/42');
+    root.querySelector('[data-action="previous"]').click();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(state.step, 0);
     const passportNumber = root.querySelector('[name="passport_number"]');
     passportNumber.value = '';
     passportNumber.dispatchEvent(new document.defaultView.Event('input', { bubbles: true }));
@@ -547,7 +566,7 @@ test('selecting not-registered immediately shows the blocking alert and disables
 });
 
 test('registered fingerprint with a valid code enables Continue until a required field is cleared', async () => {
-    const { document, root } = await createFingerprintWizard('registered', 'FP-A/42');
+    const { document, root, state } = await createFingerprintWizard('registered', 'FP-A/42');
     const continueButton = root.querySelector('#application-step-form button[type="submit"]');
     assert.equal(continueButton.disabled, false);
 
@@ -560,6 +579,9 @@ test('registered fingerprint with a valid code enables Continue until a required
     codeInput.dispatchEvent(new document.defaultView.Event('input', { bubbles: true }));
     assert.equal(root.querySelector('#application-step-form button[type="submit"]').disabled, false);
 
+    root.querySelector('[data-action="previous"]').click();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(state.step, 0);
     const firstName = root.querySelector('[name="first_name"]');
     firstName.value = '';
     firstName.dispatchEvent(new document.defaultView.Event('input', { bubbles: true }));
@@ -577,6 +599,9 @@ test('resumed valid fingerprint and residence fields initialize Continue enabled
 
 test('birth date uses a keyboard-friendly day-month-year text field and saves a canonical ISO date', async () => {
     const { document, root, state } = await createFingerprintWizard('registered', 'FP-A/42');
+    root.querySelector('[data-action="previous"]').click();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(state.step, 0);
     const birthDate = root.querySelector('[name="date_of_birth"]');
 
     assert.equal(birthDate.type, 'text');
@@ -599,6 +624,8 @@ test('date fields insert day-month-year separators while the user types or paste
     const boundaryBirthDate = subtractYearsClamped(shiftIsoDays(today, -10), 18);
     const recentResidenceDate = shiftIsoDays(today, -5);
     const { document, root } = await createFingerprintWizard('registered', 'FP-A/42');
+    root.querySelector('[data-action="previous"]').click();
+    await new Promise((resolve) => setImmediate(resolve));
     const birthDate = root.querySelector('[name="date_of_birth"]');
     birthDate.value = '31102005';
     birthDate.dispatchEvent(new document.defaultView.Event('input', { bubbles: true }));
@@ -606,7 +633,9 @@ test('date fields insert day-month-year separators while the user types or paste
     assert.equal(birthDate.value, '31.10.2005');
     birthDate.value = formatDmyDate(boundaryBirthDate);
     birthDate.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+    await submitWizard(root);
     const residenceDate = root.querySelector('[name="residence_application_date"]');
+    assert.ok(residenceDate);
     residenceDate.value = recentResidenceDate;
     residenceDate.dispatchEvent(new document.defaultView.Event('input', { bubbles: true }));
     assert.equal(residenceDate.value, formatDmyDate(recentResidenceDate));
@@ -615,6 +644,8 @@ test('date fields insert day-month-year separators while the user types or paste
 
 test('invalid or incomplete birth dates stay visible and block Continue with a clear message', async () => {
     const { document, root } = await createFingerprintWizard('registered', 'FP-A/42');
+    root.querySelector('[data-action="previous"]').click();
+    await new Promise((resolve) => setImmediate(resolve));
     const birthDate = root.querySelector('[name="date_of_birth"]');
     birthDate.value = '31.02.2005';
     birthDate.dispatchEvent(new document.defaultView.Event('input', { bubbles: true }));
@@ -740,39 +771,43 @@ test('multiple files selected in one document slot upload as one ordered PDF', a
     document.defaultView.close();
 });
 
-test('declaration Continue uses native disabled state and rejects programmatic unchecked submit', async () => {
+test('declaration Submit on Review step uses native disabled state and rejects programmatic unchecked submit', async () => {
     const { document, root, state, api } = await createFingerprintWizard('registered', 'FP-A/42');
     let acceptedVersion = null;
+    let submitCalls = 0;
     api.acceptCurrentApplicationDeclaration = async (version) => { acceptedVersion = version; return state.application; };
+    api.submitCurrentApplication = async () => { submitCalls += 1; return state.application; };
     await submitWizard(root);
     await submitWizard(root);
 
     const checkbox = root.querySelector('[name="declaration_accepted"]');
-    const continueButton = root.querySelector('#application-step-form button[type="submit"]');
+    const submitButton = root.querySelector('[data-action="submit-application"]');
     assert.equal(state.step, 3);
-    assert.equal(continueButton.disabled, true);
+    assert.equal(submitButton.disabled, true);
     checkbox.checked = true;
     checkbox.dispatchEvent(new document.defaultView.Event('input', { bubbles: true }));
-    assert.equal(continueButton.disabled, false);
+    assert.equal(submitButton.disabled, false);
     checkbox.checked = false;
     checkbox.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
-    assert.equal(continueButton.disabled, true);
-    await submitWizard(root);
+    assert.equal(submitButton.disabled, true);
+    submitButton.click();
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(acceptedVersion, null);
+    assert.equal(submitCalls, 0);
     assert.equal(state.step, 3);
 
     state.application.declaration = { ...state.application.declaration, accepted_current: true, accepted_at: '2026-10-03T00:00:00Z' };
     document.dispatchEvent(new document.defaultView.CustomEvent('public:locale-changed'));
     assert.equal(root.querySelector('[name="declaration_accepted"]').checked, true);
-    assert.equal(root.querySelector('#application-step-form button[type="submit"]').disabled, false);
+    assert.equal(root.querySelector('[data-action="submit-application"]').disabled, false);
     document.defaultView.close();
 });
 
 test('public home navigation flushes autosave and retains fields when the save fails', async () => {
-    const { document, root, state, api, savedPatches } = await createFingerprintWizard('registered', 'FP-A/42');
-    const firstName = root.querySelector('[name="first_name"]');
-    firstName.value = 'Unsaved name';
-    firstName.dispatchEvent(new document.defaultView.Event('input', { bubbles: true }));
+    const { document, root, state, savedPatches } = await createFingerprintWizard('registered', 'FP-A/42');
+    const codeInput = root.querySelector('[name="fingerprint_code"]');
+    codeInput.value = 'FP-UNSAVED';
+    codeInput.dispatchEvent(new document.defaultView.Event('input', { bubbles: true }));
     const link = document.createElement('a');
     link.href = '/';
     link.dataset.action = 'return-home';
@@ -783,17 +818,17 @@ test('public home navigation flushes autosave and retains fields when the save f
     await new Promise((resolve) => setImmediate(resolve));
 
     assert.equal(destination, '/');
-    assert.equal(savedPatches.at(-1).first_name, 'Unsaved name');
+    assert.equal(savedPatches.at(-1).fingerprint_code, 'FP-UNSAVED');
 
     state.homeNavigationPending = false;
     state.navigateHome = () => { destination = '/unexpected'; };
     state.autosave = { schedule() {}, async flush() { return false; } };
-    root.querySelector('[name="first_name"]').value = 'Keep this value';
+    root.querySelector('[name="fingerprint_code"]').value = 'FP-KEEP';
     link.dispatchEvent(new document.defaultView.MouseEvent('click', { bubbles: true, cancelable: true }));
     await new Promise((resolve) => setImmediate(resolve));
 
     assert.equal(destination, '/');
-    assert.equal(root.querySelector('[name="first_name"]').value, 'Keep this value');
+    assert.equal(root.querySelector('[name="fingerprint_code"]').value, 'FP-KEEP');
     assert.equal(root.querySelector('[role="alert"]').textContent, 'Kaydedilemedi. Bilgileriniz bu ekranda korunuyor; yeniden deneyin.');
     document.defaultView.close();
 });
@@ -801,7 +836,7 @@ test('public home navigation flushes autosave and retains fields when the save f
 test('previous step remains available and keeps residence fields when autosave fails', async () => {
     const { document, root, state } = await createFingerprintWizard('registered', 'FP-A/42');
     state.autosave = { schedule() {}, async flush() { return false; } };
-    root.querySelector('[name="first_name"]').value = 'Unsaved name';
+    root.querySelector('[name="fingerprint_code"]').value = 'FP-UNSAVED';
 
     root.querySelector('[data-action="previous"]').dispatchEvent(
         new document.defaultView.MouseEvent('click', { bubbles: true, cancelable: true })
@@ -809,7 +844,7 @@ test('previous step remains available and keeps residence fields when autosave f
     await new Promise((resolve) => setImmediate(resolve));
 
     assert.equal(state.step, 0);
-    assert.equal(state.formValues.first_name, 'Unsaved name');
+    assert.equal(state.formValues.fingerprint_code, 'FP-UNSAVED');
     assert.equal(state.errorKey, null);
     document.defaultView.close();
 });
@@ -867,7 +902,7 @@ test('under-18 answer is derived from the birth date and cannot be manually chan
     state.application.is_under_18 = null;
     document.dispatchEvent(new document.defaultView.CustomEvent('public:locale-changed'));
 
-    const select = root.querySelector('select[name="is_under_18"]');
+    let select = root.querySelector('select[name="is_under_18"]');
     const question = select.closest('label').querySelector('span');
     const options = [...select.options];
     const continueButton = root.querySelector('#application-step-form button[type="submit"]');
@@ -884,9 +919,13 @@ test('under-18 answer is derived from the birth date and cannot be manually chan
         { value: 'true', textContent: 'Evet' }, { value: 'false', textContent: 'Hayır' }
     ]);
 
-    root.querySelector('[name="date_of_birth"]').value = '2010-10-04';
-    root.querySelector('[name="date_of_birth"]').dispatchEvent(new document.defaultView.Event('input', { bubbles: true }));
-    await state.autosave.flush();
+    root.querySelector('[data-action="previous"]').click();
+    await new Promise((resolve) => setImmediate(resolve));
+    const birthDate = root.querySelector('[name="date_of_birth"]');
+    birthDate.value = '04.10.2010';
+    birthDate.dispatchEvent(new document.defaultView.Event('input', { bubbles: true }));
+    await submitWizard(root);
+    select = root.querySelector('select[name="is_under_18"]');
     assert.equal(select.value, 'true');
     assert.equal(state.application.is_under_18, true);
     document.defaultView.close();
@@ -898,9 +937,12 @@ test('age boundary requires the e-İkamet date and calculates minor status from 
     const boundaryBirthDate = subtractYearsClamped(turned18Date, 18);
     const beforeTurned18Date = shiftIsoDays(today, -15);
     const { document, root } = await createFingerprintWizard('registered', 'FP-A/42');
+    root.querySelector('[data-action="previous"]').click();
+    await new Promise((resolve) => setImmediate(resolve));
     const birthDate = root.querySelector('[name="date_of_birth"]');
     birthDate.value = formatDmyDate(boundaryBirthDate);
     birthDate.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+    await submitWizard(root);
     const residenceDate = root.querySelector('[name="residence_application_date"]');
     assert.ok(residenceDate);
     residenceDate.value = formatDmyDate(beforeTurned18Date);
@@ -949,6 +991,7 @@ test('wizard saves under-18 and fingerprint state before loading the server requ
     const window = document.defaultView;
     const application = {
         status: 'draft', application_type: 'initial', host_is_married: 'no', host_is_turkish: 'no', final_document_policy: 1, insurance_basis: 'system_verified', minor_family_status: 'both_parents', minor_parents_identified: 'no', address_evidence_type: 'rental_contract', student_number: '2026123999',
+        first_name: 'Ayşe', last_name: 'Yılmaz', passport_number: 'P123456', nationality: 'Turkish', date_of_birth: '2010-10-04',
         student_email: 'student@example.edu', student_phone: '+905551112233',
         contact_acknowledgement: { current_version: 'contact-reachability-v1', accepted_current: true },
         is_under_18: null, fingerprint_status: null, fingerprint_code: null,
@@ -975,10 +1018,7 @@ test('wizard saves under-18 and fingerprint state before loading the server requ
     };
 
     const state = await initializeApplicationWizard(root, api);
-    fillRequiredResidenceFields(root);
-    const birthDate = root.querySelector('[name="date_of_birth"]');
-    birthDate.value = '2010-10-04';
-    birthDate.dispatchEvent(new window.Event('input', { bubbles: true }));
+    assert.equal(state.step, 1);
     const ageChoice = root.querySelector('select[name="is_under_18"]');
     assert.equal(ageChoice.disabled, true);
     assert.equal(ageChoice.value, 'true');
@@ -988,6 +1028,7 @@ test('wizard saves under-18 and fingerprint state before loading the server requ
     const codeInput = root.querySelector('input[name="fingerprint_code"]');
     codeInput.value = 'AB/FP-7';
     root.querySelector('#application-step-form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((resolve) => setImmediate(resolve));
     await new Promise((resolve) => setImmediate(resolve));
 
     assert.equal(state.step, 2);
@@ -999,7 +1040,7 @@ test('wizard saves under-18 and fingerprint state before loading the server requ
     window.close();
 });
 
-test('wizard autosaves editable fields, requires the current acknowledgement, and resumes at the saved draft', async () => {
+test('wizard autosaves editable fields, accepts declaration on Review, and resumes at the saved draft', async () => {
     const { document, root } = createRoot();
     const window = document.defaultView;
     const saved = {
@@ -1025,10 +1066,16 @@ test('wizard autosaves editable fields, requires the current acknowledgement, an
             acceptedVersion = version;
             saved.declaration = { ...saved.declaration, accepted_version: version, accepted_at: '2026-09-29T00:00:00.000Z', accepted_current: true };
             return { ...saved };
+        },
+        async submitCurrentApplication() {
+            saved.status = 'submitted';
+            saved.submitted_at = '2026-09-29T00:01:00.000Z';
+            return { ...saved };
         }
     };
 
     const state = await initializeApplicationWizard(root, api);
+    assert.equal(state.step, 0);
     const firstName = root.querySelector('[name="first_name"]');
     firstName.value = 'Ayşe';
     firstName.dispatchEvent(new window.Event('input', { bubbles: true }));
@@ -1039,32 +1086,39 @@ test('wizard autosaves editable fields, requires the current acknowledgement, an
     assert.equal(saved.first_name, 'Ayşe');
     assert.equal(state.saveStatus, 'saved');
 
-    fillRequiredResidenceFields(root);
-    root.querySelector('[name="is_under_18"]').value = 'false';
+    fillRequiredIdentityFields(root);
+    root.querySelector('#application-step-form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(state.step, 1);
+    assert.equal(saved.first_name, 'Ayşe');
+
     root.querySelector('[name="fingerprint_status"][value="registered"]').checked = true;
     root.querySelector('[name="fingerprint_status"][value="registered"]').dispatchEvent(new window.Event('change', { bubbles: true }));
     root.querySelector('[name="fingerprint_code"]').value = 'FP-A/42';
     root.querySelector('#application-step-form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(state.step, 2);
-    assert.equal(saved.first_name, 'Ayşe');
+
+    const reloadedBeforeSubmit = createRoot();
+    const resumedDraft = await initializeApplicationWizard(reloadedBeforeSubmit.root, api);
+    assert.equal(resumedDraft.step, 1);
+    assert.equal(reloadedBeforeSubmit.root.querySelector('[name="fingerprint_code"]').value, 'FP-A/42');
+    reloadedBeforeSubmit.document.defaultView.close();
 
     root.querySelector('#application-step-form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(state.step, 3);
     const checkbox = root.querySelector('[name="declaration_accepted"]');
     checkbox.checked = true;
-    root.querySelector('#application-step-form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    checkbox.dispatchEvent(new window.Event('change', { bubbles: true }));
+    root.querySelector('[data-action="submit-application"]').click();
+    await new Promise((resolve) => setImmediate(resolve));
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(acceptedVersion, 'ack-v1');
-    assert.equal(state.step, 4);
+    assert.equal(state.step, 3);
     assert.match(root.textContent, /Başvuru bilgilendirmesi mevcut sürüm için onaylandı/);
+    assert.match(root.textContent, /Başvurunuz gönderildi/);
 
-    const reloadedRoot = createRoot();
-    const resumed = await initializeApplicationWizard(reloadedRoot.root, api);
-    assert.equal(resumed.step, 1);
-    assert.equal(reloadedRoot.root.querySelector('[name="first_name"]').value, 'Ayşe');
-    reloadedRoot.document.defaultView.close();
     window.close();
 });
 
@@ -1073,6 +1127,7 @@ test('wizard retries an ambiguous finalize on the same intent and exposes progre
     const window = document.defaultView;
     const application = {
         status: 'draft', application_type: 'initial', host_is_married: 'no', host_is_turkish: 'no', final_document_policy: 1, insurance_basis: 'system_verified', minor_family_status: 'both_parents', minor_parents_identified: 'no', address_evidence_type: 'rental_contract', student_number: 'S3-UP-1', student_email: 'student@example.edu',
+        first_name: 'Ayşe', last_name: 'Yılmaz', passport_number: 'P123456', nationality: 'Turkish',
         student_phone: '+905551112233', is_under_18: 0, fingerprint_status: 'not_registered', fingerprint_code: null,
         date_of_birth: '2000-01-01', residence_application_date: '2026-10-23', academic_year_start_date: '2026-09-01',
         contact_acknowledgement: { current_version: 'contact-reachability-v1', accepted_current: true },
@@ -1110,8 +1165,7 @@ test('wizard retries an ambiguous finalize on the same intent and exposes progre
     };
 
     const state = await initializeApplicationWizard(root, api);
-    fillRequiredResidenceFields(root);
-    root.querySelector('[name="is_under_18"]').value = 'false';
+    assert.equal(state.step, 1);
     const registered = root.querySelector('[name="fingerprint_status"][value="registered"]');
     registered.checked = true;
     registered.dispatchEvent(new window.Event('change', { bubbles: true }));
@@ -1221,6 +1275,7 @@ test('closeout translations have parity and the wizard rerenders in Arabic RTL',
     document.documentElement.lang = 'en';
     const application = {
         status: 'draft', application_type: 'initial', host_is_married: 'no', host_is_turkish: 'no', final_document_policy: 1, insurance_basis: 'system_verified', minor_family_status: 'both_parents', minor_parents_identified: 'no', student_number: 'S3-RTL-1', student_email: 'student@example.edu',
+        first_name: 'Ayşe', last_name: 'Yılmaz', passport_number: 'P123456', nationality: 'Turkish',
         student_phone: '555', is_under_18: 0, fingerprint_status: 'not_registered', fingerprint_code: null,
         date_of_birth: '2000-01-01', residence_application_date: '2026-10-23', academic_year_start_date: '2026-09-01',
         contact_acknowledgement: { current_version: 'contact-reachability-v1', accepted_current: true },
@@ -1243,11 +1298,11 @@ test('closeout translations have parity and the wizard rerenders in Arabic RTL',
 
     assert.equal(state.step, 1);
     assert.equal(document.documentElement.dir, 'rtl');
-    assert.match(root.textContent, /البيانات الشخصية والإقامة/);
+    assert.match(root.textContent, /وضعك/);
     window.close();
 });
 
-test('Review submits once, keeps five steps, and shows student-safe confirmation', async () => {
+test('Review submits once, keeps four steps, and shows student-safe confirmation', async () => {
     const { document, root, state, api } = await createFingerprintWizard('registered', 'FP-A/42');
     let submitCalls = 0;
     let finishSubmission;
@@ -1266,12 +1321,13 @@ test('Review submits once, keeps five steps, and shows student-safe confirmation
 
     const progressSteps = root.querySelectorAll('.application-progress li');
     const submitButton = root.querySelector('[data-action="submit-application"]');
-    assert.equal(progressSteps.length, 5);
+    assert.equal(progressSteps.length, 4);
     assert.ok(submitButton);
     assert.equal(root.querySelector('[data-action*="ocr"]'), null);
     assert.match(root.textContent, /P123456/);
 
     submitButton.click();
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(root.querySelector('[data-action="submit-application"]').disabled, true);
     root.querySelector('[data-action="submit-application"]').click();
     assert.equal(submitCalls, 1);
@@ -1280,7 +1336,7 @@ test('Review submits once, keeps five steps, and shows student-safe confirmation
     });
     await new Promise((resolve) => setImmediate(resolve));
 
-    assert.equal(state.step, 4);
+    assert.equal(state.step, 3);
     assert.match(root.textContent, /Başvurunuz gönderildi/);
     assert.match(root.textContent, /S3-FP-1/);
     assert.doesNotMatch(root.textContent, /2026-09-30T10:00:00\.000Z/);
@@ -1288,7 +1344,7 @@ test('Review submits once, keeps five steps, and shows student-safe confirmation
     assert.equal(root.querySelector('a[data-i18n="trackingViewAction"]')?.getAttribute('href'), '/basvurum/');
     assert.match(root.textContent, /ITU kodunuzla “Başvurumu sorgula” bölümünden/i);
     assert.equal(root.querySelector('[data-action="submit-application"]'), null);
-    assert.equal(root.querySelector('.application-progress li').parentElement.children.length, 5);
+    assert.equal(root.querySelector('.application-progress li').parentElement.children.length, 4);
     document.defaultView.close();
 });
 
@@ -1311,9 +1367,10 @@ test('submitted and under_review responses are terminal while draft remains unco
 
         root.querySelector('[data-action="submit-application"]').click();
         await new Promise((resolve) => setImmediate(resolve));
+        await new Promise((resolve) => setImmediate(resolve));
 
         assert.equal(submitCalls, 1);
-        assert.equal(state.step, 4);
+        assert.equal(state.step, 3);
         if (returnedStatus === 'under_review') {
             assert.match(root.textContent, /Başvurunuz gönderildi/);
             assert.equal(root.querySelector('[data-action="submit-application"]'), null);
@@ -1346,8 +1403,9 @@ test('readiness rejection stays on Review and shows the localized actionable err
     await advanceWizardToReview(root, state);
     root.querySelector('[data-action="submit-application"]').click();
     await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
 
-    assert.equal(state.step, 4);
+    assert.equal(state.step, 3);
     assert.match(root.querySelector('[role="alert"]').textContent, /eksik/i);
     assert.equal(root.querySelector('[data-action="submit-application"]').disabled, false);
     assert.equal(root.querySelector('[data-i18n="submissionSuccessHeading"]'), null);
@@ -1378,10 +1436,11 @@ test('unsafe and failed scans show translated error states instead of upload suc
 
 test('new draft creation presents credentials banner with reference number and copy action', async () => {
     const { document, root } = createRoot();
+    let application = null;
     const api = {
         async readCurrentApplication() { throw Object.assign(new Error('no session'), { code: 'APPLICATION_SESSION_REQUIRED' }); },
         async createApplicationDraft() {
-            return {
+            application = {
                 id: 'draft-id-123',
                 reference_number: 'ITU-7K9M-4X2P',
                 lock_version: 1,
@@ -1391,11 +1450,17 @@ test('new draft creation presents credentials banner with reference number and c
                 },
                 contact_acknowledgement: { current_version: 'v1', accepted_current: true }
             };
+            return { ...application };
+        },
+        async updateCurrentApplication(fields) {
+            Object.assign(application, fields);
+            return { ...application };
         },
         async readCurrentStudentDocumentRequirements() { return { requirements: [] }; }
     };
     const state = await initializeApplicationWizard(root, api);
     root.querySelector('[name="student_number"]').value = 'STU-NEW-1';
+    fillRequiredIdentityFields(root);
     root.querySelector('[name="application_type"]').value = 'initial';
     root.querySelector('[name="student_email"]').value = 'stu@example.edu';
     root.querySelector('[data-phone-visible]').value = '05551234567';
@@ -1426,8 +1491,8 @@ test('optimistic locking conflict during autosave surfaces localized conflict al
         throw Object.assign(new Error('conflict'), { code: 'APPLICATION_UPDATE_CONFLICT' });
     };
 
-    root.querySelector('[name="first_name"]').value = 'ChangedName';
-    root.querySelector('[name="first_name"]').dispatchEvent(new document.defaultView.Event('input', { bubbles: true }));
+    root.querySelector('[name="fingerprint_code"]').value = 'FP-CONFLICT';
+    root.querySelector('[name="fingerprint_code"]').dispatchEvent(new document.defaultView.Event('input', { bubbles: true }));
 
     await state.autosave.flush();
     await new Promise((resolve) => setImmediate(resolve));
@@ -1436,7 +1501,7 @@ test('optimistic locking conflict during autosave surfaces localized conflict al
     const alert = root.querySelector('[role="alert"]');
     assert.ok(alert);
     assert.match(alert.textContent, /başka bir cihaz veya sekmede güncellendi/i);
-    assert.equal(root.querySelector('[name="first_name"]').value, 'ChangedName');
+    assert.equal(root.querySelector('[name="fingerprint_code"]').value, 'FP-CONFLICT');
     assert.equal(saveAttempts, 1);
     document.defaultView.close();
 });
@@ -1511,19 +1576,19 @@ test('typing during an in-flight autosave advances the version without replacing
         serverVersion += 1;
         return { ...state.application, ...patch, lock_version: serverVersion };
     };
-    const name = root.querySelector('[name="first_name"]');
-    name.value = 'First edit';
-    name.dispatchEvent(new document.defaultView.Event('input', { bubbles: true }));
+    const codeInput = root.querySelector('[name="fingerprint_code"]');
+    codeInput.value = 'FP-FIRST';
+    codeInput.dispatchEvent(new document.defaultView.Event('input', { bubbles: true }));
     const saving = state.autosave.flush();
-    name.value = 'Newer edit';
-    name.dispatchEvent(new document.defaultView.Event('input', { bubbles: true }));
+    codeInput.value = 'FP-NEWER';
+    codeInput.dispatchEvent(new document.defaultView.Event('input', { bubbles: true }));
 
     firstResponse.resolve();
     const completed = await saving;
 
     assert.equal(completed, true);
     assert.deepEqual(requestedVersions, [1, 2]);
-    assert.equal(name.value, 'Newer edit');
+    assert.equal(codeInput.value, 'FP-NEWER');
     assert.equal(state.application.lock_version, 3);
     document.defaultView.close();
 });
@@ -1650,13 +1715,14 @@ test('step 0 contact inputs stay neutral before Continue and show autosave_saved
     };
     Object.defineProperty(document.defaultView, 'localStorage', { value: mockStorage, configurable: true });
     let createCalls = 0;
+    let application = null;
     const api = {
         async readCurrentApplication() {
             throw Object.assign(new Error('session required'), { code: 'APPLICATION_SESSION_REQUIRED' });
         },
         async createApplicationDraft(fields) {
             createCalls += 1;
-            return {
+            application = {
                 id: 'draft-status-1',
                 status: 'draft',
                 student_number: fields.student_number,
@@ -1665,13 +1731,15 @@ test('step 0 contact inputs stay neutral before Continue and show autosave_saved
                 student_phone: fields.phone,
                 contact_acknowledgement: { current_version: 'v1', accepted_current: false }
             };
+            return { ...application };
+        },
+        async updateCurrentApplication(fields) {
+            Object.assign(application, fields);
+            return { ...application };
         },
         async acceptCurrentContactAcknowledgement() {
-            return {
-                id: 'draft-status-1',
-                status: 'draft',
-                contact_acknowledgement: { current_version: 'v1', accepted_current: true }
-            };
+            application.contact_acknowledgement.accepted_current = true;
+            return { ...application };
         },
         async readCurrentStudentDocumentRequirements() { return { requirements: [] }; }
     };
@@ -1688,6 +1756,7 @@ test('step 0 contact inputs stay neutral before Continue and show autosave_saved
     assert.equal(statusNode.hidden, true);
     assert.equal(createCalls, 0);
 
+    fillRequiredIdentityFields(root);
     root.querySelector('[name="application_type"]').value = 'initial';
     root.querySelector('[name="student_email"]').value = 'synthetic@example.edu';
     root.querySelector('[data-phone-visible]').value = '+905551112233';
@@ -1710,6 +1779,8 @@ test('duplicate-application autosave shows only the guidance, with no generic sa
         api.updateCurrentApplication = async () => {
             throw Object.assign(new Error('Duplicate.'), { code, requestId: 'req_33333333-3333-4333-8333-333333333333' });
         };
+        root.querySelector('[data-action="previous"]').click();
+        await new Promise((resolve) => setImmediate(resolve));
         const firstName = root.querySelector('[name="first_name"]');
         firstName.value = 'ChangedName';
         firstName.dispatchEvent(new document.defaultView.Event('input', { bubbles: true }));
@@ -1748,5 +1819,427 @@ test('fingerprint missing-code warning disappears as soon as a code is typed', (
     input.value = '  ';
     input.dispatchEvent(new document.defaultView.Event('input', { bubbles: true }));
     assert.equal(warning.hidden, false);
+    document.defaultView.close();
+});
+
+test('wizard has 4 steps in exact order with estimated time hint across all 5 locales', async () => {
+    const expectedSteps = {
+        tr: ['Kimlik ve iletişim', 'Durumun', 'Belgeler', 'Kontrol ve gönder'],
+        en: ['Identity and contact', 'Your situation', 'Documents', 'Review and submit'],
+        ru: ['Личные и контактные данные', 'Ваша ситуация', 'Документы', 'Проверка и отправка'],
+        tk: ['Şahsy we aragatnaşyk maglumatlary', 'Ýagdaýyňyz', 'Resminamalar', 'Barla we iber'],
+        ar: ['الهوية وبيانات الاتصال', 'وضعك', 'المستندات', 'المراجعة والإرسال']
+    };
+    const expectedTime = {
+        tr: 'Yaklaşık 10 dakika',
+        en: 'About 10 minutes',
+        ru: 'Около 10 минут',
+        tk: 'Takmynan 10 minut',
+        ar: 'حوالي 10 دقائق'
+    };
+    const { document, root } = createRoot();
+    const api = {
+        async readCurrentApplication() { throw Object.assign(new Error('No session.'), { code: 'APPLICATION_SESSION_REQUIRED' }); }
+    };
+    await initializeApplicationWizard(root, api);
+
+    for (const locale of SUPPORTED_LOCALES) {
+        document.documentElement.lang = locale;
+        document.documentElement.dir = locale === 'ar' ? 'rtl' : 'ltr';
+        document.dispatchEvent(new document.defaultView.CustomEvent('public:locale-changed'));
+        const steps = [...root.querySelectorAll('.application-progress li')].map((li) => li.textContent);
+        assert.deepEqual(steps, expectedSteps[locale], locale);
+        assert.equal(root.querySelector('.application-progress-estimate')?.textContent, expectedTime[locale], locale);
+    }
+    document.defaultView.close();
+});
+
+test('step 0 renders fields in exact required order and shows required asterisk on phone field', async () => {
+    const { document, root } = createRoot();
+    const api = {
+        async readCurrentApplication() { throw Object.assign(new Error('No session.'), { code: 'APPLICATION_SESSION_REQUIRED' }); }
+    };
+    await initializeApplicationWizard(root, api);
+
+    const form = root.querySelector('#application-step-form');
+    const orderedNames = [...form.querySelectorAll('[name]')]
+        .map((node) => node.name)
+        .filter((name) => name !== 'phone_country');
+    assert.deepEqual(orderedNames, [
+        'student_number',
+        'first_name',
+        'last_name',
+        'passport_number',
+        'nationality',
+        'date_of_birth',
+        'student_email',
+        'student_phone',
+        'application_type',
+        'contact_acknowledgement_accepted'
+    ]);
+    const phoneLabel = form.querySelector('label[for="field-student_phone_local"]');
+    assert.ok(phoneLabel);
+    assert.equal(phoneLabel.querySelector('.field-required-mark')?.textContent.trim(), '*');
+    assert.match(phoneLabel.textContent, /\*/);
+    document.defaultView.close();
+});
+
+test('step 1 reveals applicable questions progressively, hides non-applicable ones, and keeps choice card names/values', async () => {
+    const { document, root } = createRoot();
+    const application = {
+        status: 'draft',
+        application_type: 'initial',
+        final_document_policy: 1,
+        student_number: 'S4-PROG-1',
+        first_name: 'Ayşe',
+        last_name: 'Yılmaz',
+        passport_number: 'P123456',
+        nationality: 'Turkish',
+        date_of_birth: '2000-01-01',
+        student_email: 'student@example.edu',
+        student_phone: '+905551112233',
+        is_under_18: 0,
+        contact_acknowledgement: { current_version: 'v1', accepted_current: true }
+    };
+    const api = {
+        async readCurrentApplication() { return { ...application }; },
+        async updateCurrentApplication(fields) { Object.assign(application, fields); return { ...application }; },
+        async readCurrentStudentDocumentRequirements() { return { requirements: [] }; }
+    };
+    await initializeApplicationWizard(root, api);
+
+    // Non-boundary adult initial application: no residence_application_date, no transition fields, no host/minor/insurance questions.
+    assert.equal(root.querySelector('[name="residence_application_date"]'), null);
+    assert.equal(root.querySelector('[name="transition_foreign_id"]'), null);
+    assert.ok(root.querySelector('[name="address_evidence_type"]'));
+    // Fingerprint is hidden until address_evidence_type is answered.
+    assert.equal(root.querySelector('[name="fingerprint_status"]'), null);
+
+    // Selecting 'undertaking' reveals host_is_married next, keeping address_evidence_type editable.
+    const undertakingRadio = root.querySelector('input[type="radio"][name="address_evidence_type"][value="undertaking"]');
+    undertakingRadio.checked = true;
+    undertakingRadio.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+    assert.ok(root.querySelector('input[type="radio"][name="address_evidence_type"][value="undertaking"]').checked);
+    assert.ok(root.querySelector('input[type="radio"][name="host_is_married"][value="yes"]'));
+    assert.ok(root.querySelector('input[type="radio"][name="host_is_married"][value="no"]'));
+    assert.equal(root.querySelector('[name="host_is_turkish"]'), null);
+    assert.equal(root.querySelector('[name="fingerprint_status"]'), null);
+
+    // Selecting host_is_married reveals host_is_turkish.
+    const marriedNo = root.querySelector('input[type="radio"][name="host_is_married"][value="no"]');
+    marriedNo.checked = true;
+    marriedNo.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+    assert.ok(root.querySelector('input[type="radio"][name="host_is_turkish"][value="yes"]'));
+    assert.ok(root.querySelector('input[type="radio"][name="host_is_turkish"][value="no"]'));
+    assert.equal(root.querySelector('[name="fingerprint_status"]'), null);
+
+    // Selecting host_is_turkish reveals fingerprint_status choice cards.
+    const turkishYes = root.querySelector('input[type="radio"][name="host_is_turkish"][value="yes"]');
+    turkishYes.checked = true;
+    turkishYes.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+    assert.ok(root.querySelector('input[type="radio"][name="fingerprint_status"][value="registered"]'));
+    assert.ok(root.querySelector('input[type="radio"][name="fingerprint_status"][value="not_registered"]'));
+
+    // Changing address_evidence_type to 'hotel' hides host questions immediately and keeps fingerprint visible.
+    const hotelRadio = root.querySelector('input[type="radio"][name="address_evidence_type"][value="hotel"]');
+    hotelRadio.checked = true;
+    hotelRadio.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+    assert.equal(root.querySelector('[name="host_is_married"]'), null);
+    assert.equal(root.querySelector('[name="host_is_turkish"]'), null);
+    assert.ok(root.querySelector('[name="fingerprint_status"]'));
+
+    document.defaultView.close();
+});
+
+test('step 1 renders transition choice cards progressively with identical field names and values', async () => {
+    const { document, root } = createRoot();
+    const application = {
+        status: 'draft',
+        application_type: 'transition',
+        final_document_policy: 1,
+        student_number: 'S4-TR-1',
+        first_name: 'Ayşe',
+        last_name: 'Yılmaz',
+        passport_number: 'P123456',
+        nationality: 'Turkish',
+        date_of_birth: '2000-01-01',
+        student_email: 'student@example.edu',
+        student_phone: '+905551112233',
+        is_under_18: 0,
+        contact_acknowledgement: { current_version: 'v1', accepted_current: true }
+    };
+    const api = {
+        async readCurrentApplication() { return { ...application }; },
+        async updateCurrentApplication(fields) { Object.assign(application, fields); return { ...application }; },
+        async readCurrentStudentDocumentRequirements() { return { requirements: [] }; }
+    };
+    await initializeApplicationWizard(root, api);
+
+    assert.ok(root.querySelector('[name="transition_foreign_id"]'));
+    assert.equal(root.querySelector('[name="transition_change_province"]'), null);
+    assert.equal(root.querySelector('[name="address_evidence_type"]'), null);
+
+    root.querySelector('[name="transition_foreign_id"]').value = '99123456789';
+    root.querySelector('[name="transition_card_serial"]').value = 'A12';
+    const cardNumber = root.querySelector('[name="transition_card_number"]');
+    cardNumber.value = '123456';
+    cardNumber.dispatchEvent(new document.defaultView.Event('input', { bubbles: true }));
+
+    const provinceRadios = [...root.querySelectorAll('input[type="radio"][name="transition_change_province"]')];
+    assert.deepEqual(provinceRadios.map((r) => r.value), ['yes', 'no']);
+    assert.equal(root.querySelector('[name="transition_contact_preference"]'), null);
+
+    provinceRadios[1].checked = true;
+    provinceRadios[1].dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+    const contactRadios = [...root.querySelectorAll('input[type="radio"][name="transition_contact_preference"]')];
+    assert.deepEqual(contactRadios.map((r) => r.value), ['email', 'phone']);
+    assert.equal(root.querySelector('[name="address_evidence_type"]'), null);
+
+    contactRadios[0].checked = true;
+    contactRadios[0].dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+    assert.ok(root.querySelector('[name="address_evidence_type"]'));
+    document.defaultView.close();
+});
+
+test('step 2 documents renders an empty bulk drag-and-drop mount point at the top', async () => {
+    const { document, root, state } = await createFingerprintWizard('registered', 'FP-A/42');
+    await submitWizard(root);
+
+    assert.equal(state.step, 2);
+    const form = root.querySelector('#application-step-form');
+    const mount = form.querySelector('[data-bulk-document-drop]');
+    assert.ok(mount);
+    assert.equal(form.firstElementChild, mount);
+    assert.equal(mount.childNodes.length, 0);
+    document.defaultView.close();
+});
+
+test('getReviewReadiness maps missing fields, documents, and declaration to the 4-step indexes', () => {
+    const readiness = getReviewReadiness({
+        application_type: 'initial',
+        student_number: '',
+        first_name: '',
+        last_name: 'Yılmaz',
+        passport_number: '',
+        nationality: 'Turkish',
+        date_of_birth: '',
+        student_email: '',
+        student_phone: '',
+        address_evidence_type: null,
+        is_under_18: null,
+        fingerprint_status: null,
+        contact_acknowledgement: { accepted_current: false },
+        declaration: { accepted_current: false }
+    }, [{ code: 'passport', required: true, label_key: 'documentPassport', upload_status: null }]);
+
+    assert.equal(readiness.canSubmit, false);
+    const byKey = Object.fromEntries(readiness.issues.map((issue) => [issue.messageKey || issue.kind, issue.step]));
+    assert.equal(byKey.studentNumber, 0);
+    assert.equal(byKey.firstName, 0);
+    assert.equal(byKey.passportNumber, 0);
+    assert.equal(byKey.dateOfBirth, 0);
+    assert.equal(byKey.email, 0);
+    assert.equal(byKey.phone, 0);
+    assert.equal(byKey.contactResponsibilityAcknowledgement, 0);
+    assert.equal(byKey.addressEvidenceQuestion, 1);
+    assert.equal(byKey.fingerprintQuestion, 1);
+    assert.equal(byKey.documentPassport, 2);
+    assert.equal(byKey.declaration, 3);
+});
+
+test('legacy 5-step drafts map onto the correct 4-step indexes on resume', async () => {
+    assert.equal(mapLegacyStepIndex(0), 0);
+    assert.equal(mapLegacyStepIndex(1), 1);
+    assert.equal(mapLegacyStepIndex(2), 2);
+    assert.equal(mapLegacyStepIndex(3), 3);
+    assert.equal(mapLegacyStepIndex(4), 3);
+    assert.equal(mapLegacyStepIndex(null), null);
+
+    // Case 1: old draft stopped after old step 0 (ack accepted, identity fields still empty) -> lands on step 0.
+    {
+        const { document, root } = createRoot();
+        const state = await initializeApplicationWizard(root, {
+            async readCurrentApplication() {
+                return {
+                    status: 'draft', student_number: 'OLD-0', student_email: 'a@b.tr', student_phone: '+905551112233',
+                    application_type: 'initial', contact_acknowledgement: { accepted_current: true }
+                };
+            },
+            async readCurrentStudentDocumentRequirements() { return { requirements: [] }; }
+        });
+        assert.equal(state.step, 0);
+        document.defaultView.close();
+    }
+
+    // Case 2: old draft with explicit wizard_step=4 (old Review) -> lands on step 3.
+    {
+        const { document, root } = createRoot();
+        const state = await initializeApplicationWizard(root, {
+            async readCurrentApplication() {
+                return {
+                    status: 'draft', wizard_step: 4, student_number: 'OLD-4',
+                    first_name: 'Ayşe', last_name: 'Yılmaz', passport_number: 'P1', nationality: 'Turkish', date_of_birth: '2000-01-01',
+                    student_email: 'a@b.tr', student_phone: '+905551112233', application_type: 'initial',
+                    contact_acknowledgement: { accepted_current: true },
+                    declaration: { current_version: 'ack-v1', accepted_current: true }
+                };
+            },
+            async readCurrentStudentDocumentRequirements() { return { requirements: [] }; }
+        });
+        assert.equal(state.step, 3);
+        document.defaultView.close();
+    }
+
+    // Case 3: old draft with accepted declaration (no explicit step stored) -> lands on step 3.
+    {
+        const { document, root } = createRoot();
+        const state = await initializeApplicationWizard(root, {
+            async readCurrentApplication() {
+                return {
+                    status: 'draft', student_number: 'OLD-DECL',
+                    first_name: 'Ayşe', last_name: 'Yılmaz', passport_number: 'P1', nationality: 'Turkish', date_of_birth: '2000-01-01',
+                    student_email: 'a@b.tr', student_phone: '+905551112233', application_type: 'initial',
+                    contact_acknowledgement: { accepted_current: true },
+                    declaration: { current_version: 'ack-v1', accepted_current: true }
+                };
+            },
+            async readCurrentStudentDocumentRequirements() { return { requirements: [] }; }
+        });
+        assert.equal(state.step, 3);
+        document.defaultView.close();
+    }
+
+    // Case 4: old draft resumed at explicit old step 1 without identity fields -> lands on step 0 and saves identity via draft update.
+    {
+        const { document, root } = createRoot();
+        const application = {
+            status: 'draft', wizard_step: 1, lock_version: 2, student_number: 'OLD-STEP1-EMPTY',
+            student_email: 'a@b.tr', student_phone: '+905551112233', application_type: 'initial',
+            contact_acknowledgement: { current_version: 'v1', accepted_current: true }
+        };
+        const updatePatches = [];
+        const state = await initializeApplicationWizard(root, {
+            async readCurrentApplication() { return { ...application }; },
+            async updateCurrentApplication(patch) {
+                updatePatches.push(patch);
+                Object.assign(application, patch, { lock_version: (application.lock_version || 0) + 1 });
+                return { ...application };
+            },
+            async readCurrentStudentDocumentRequirements() { return { requirements: [] }; }
+        });
+        assert.equal(state.step, 0);
+        fillRequiredIdentityFields(root);
+        await submitWizard(root);
+        assert.equal(state.step, 1);
+        assert.equal(updatePatches.length, 1);
+        assert.equal(updatePatches[0].first_name, 'Ayşe');
+        assert.equal(updatePatches[0].date_of_birth, '2000-01-01');
+        document.defaultView.close();
+    }
+
+    // Case 5: old draft resumed at explicit old step 1 with complete identity fields -> lands on step 1 and saves via draft update.
+    {
+        const { document, root } = createRoot();
+        const application = {
+            status: 'draft', wizard_step: 1, lock_version: 3, student_number: 'OLD-STEP1-FULL',
+            first_name: 'Ayşe', last_name: 'Yılmaz', passport_number: 'P1', nationality: 'Turkish', date_of_birth: '2000-01-01',
+            is_under_18: 0, student_email: 'a@b.tr', student_phone: '+905551112233', application_type: 'initial',
+            contact_acknowledgement: { current_version: 'v1', accepted_current: true }
+        };
+        const updatePatches = [];
+        const state = await initializeApplicationWizard(root, {
+            async readCurrentApplication() { return { ...application }; },
+            async updateCurrentApplication(patch) {
+                updatePatches.push(patch);
+                Object.assign(application, patch, { lock_version: (application.lock_version || 0) + 1 });
+                return { ...application };
+            },
+            async readCurrentStudentDocumentRequirements() { return { requirements: [] }; }
+        });
+        assert.equal(state.step, 1);
+        const rental = root.querySelector('input[type="radio"][name="address_evidence_type"][value="rental_contract"]');
+        rental.checked = true;
+        rental.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+        const registered = root.querySelector('input[type="radio"][name="fingerprint_status"][value="registered"]');
+        registered.checked = true;
+        registered.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+        root.querySelector('[name="fingerprint_code"]').value = 'FP-OLD-1';
+        await submitWizard(root);
+        assert.equal(state.step, 2);
+        assert.equal(application.address_evidence_type, 'rental_contract');
+        assert.equal(application.fingerprint_code, 'FP-OLD-1');
+        assert.equal(application.first_name, 'Ayşe');
+        assert.ok(updatePatches.some((patch) => patch.fingerprint_code === 'FP-OLD-1'));
+        document.defaultView.close();
+    }
+});
+
+test('draft creation payload keeps exact 5 keys and saves step 0 identity fields via draft update after draft exists', async () => {
+    const { document, root } = createRoot();
+    const callOrder = [];
+    let draftPayload = null;
+    const updatePayloads = [];
+    let application = null;
+    const api = {
+        async readCurrentApplication() { throw Object.assign(new Error('No session.'), { code: 'APPLICATION_SESSION_REQUIRED' }); },
+        async createApplicationDraft(payload) {
+            callOrder.push('create');
+            draftPayload = payload;
+            application = {
+                id: 'draft-keys-1',
+                lock_version: 1,
+                status: 'draft',
+                student_number: payload.student_number,
+                application_type: payload.application_type,
+                student_email: payload.email,
+                student_phone: payload.phone,
+                contact_acknowledgement: { current_version: 'v1', accepted_current: false }
+            };
+            return { ...application };
+        },
+        async acceptCurrentContactAcknowledgement(version) {
+            callOrder.push('ack');
+            application.lock_version = 2;
+            application.contact_acknowledgement.accepted_current = true;
+            return { ...application };
+        },
+        async autosaveCurrentApplication(payload) {
+            callOrder.push('autosave');
+            updatePayloads.push(payload);
+            Object.assign(application, payload, { lock_version: application.lock_version + 1 });
+            return { ...application };
+        },
+        async readCurrentStudentDocumentRequirements() { return { requirements: [] }; }
+    };
+
+    const state = await initializeApplicationWizard(root, api);
+    root.querySelector('[name="student_number"]').value = 'S4-KEYS-1';
+    fillRequiredIdentityFields(root);
+    root.querySelector('[name="application_type"]').value = 'initial';
+    root.querySelector('[name="student_email"]').value = 'keys@example.edu';
+    root.querySelector('[data-phone-visible]').value = '+905551112233';
+    root.querySelector('[name="contact_acknowledgement_accepted"]').checked = true;
+    root.querySelector('[data-phone-visible]').dispatchEvent(new document.defaultView.Event('input', { bubbles: true }));
+    root.querySelector('[name="student_email"]').dispatchEvent(new document.defaultView.Event('input', { bubbles: true }));
+    root.querySelector('[name="contact_acknowledgement_accepted"]').dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+    await submitWizard(root);
+
+    assert.equal(state.step, 1);
+    assert.deepEqual(callOrder, ['create', 'ack', 'autosave']);
+    assert.deepEqual(Object.keys(draftPayload).sort(), [
+        'application_type',
+        'email',
+        'phone',
+        'privacy_notice_version',
+        'student_number'
+    ]);
+    assert.equal(updatePayloads.length, 1);
+    assert.equal(updatePayloads[0].lock_version, 2);
+    assert.equal(updatePayloads[0].first_name, 'Ayşe');
+    assert.equal(updatePayloads[0].last_name, 'Yılmaz');
+    assert.equal(updatePayloads[0].passport_number, 'P123456');
+    assert.equal(updatePayloads[0].nationality, 'Turkish');
+    assert.equal(updatePayloads[0].date_of_birth, '2000-01-01');
+    assert.equal(updatePayloads[0].is_under_18, false);
     document.defaultView.close();
 });
