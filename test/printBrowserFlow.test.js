@@ -467,3 +467,24 @@ test('all-pages mode hides and ignores stale PDF range input while preserving fi
         delete globalThis.fetch;
     }
 });
+
+test('a full queue is reported as busy, not as an offline printer', async () => {
+    const dom = new JSDOM(pageHtml, { url: 'https://portal.test/yazdir/' });
+    installBrowserGlobals(dom, async () => ({ ok: true, json: async () => ({
+        available: false, queue_full: true, options: createCapabilities()
+    }) }));
+
+    try {
+        await import(`../src/public/print.js?queuefull=${crypto.randomUUID()}`);
+        await waitFor(() => dom.window.document.querySelector('#print-availability').dataset.state === 'unavailable');
+        assert.equal(dom.window.document.querySelector('#print-availability').textContent,
+            'Yazdırma kuyruğu şu anda dolu. Birkaç dakika sonra tekrar deneyin.');
+        assert.equal(dom.window.document.querySelector('#print-submit').disabled, true);
+    } finally {
+        dom.window.close();
+        delete globalThis.document;
+        delete globalThis.window;
+        delete globalThis.sessionStorage;
+        delete globalThis.fetch;
+    }
+});

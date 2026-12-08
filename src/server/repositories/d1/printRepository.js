@@ -21,18 +21,19 @@ export function createPrintRepository(database) {
                     ORDER BY seen_at DESC LIMIT 1`).first(),
                 database.prepare(`SELECT count(*) AS count FROM print_jobs WHERE status IN
                     ('uploading','queued','leased','ready','submission_started') AND cleanup_status='none'
-                    AND (? IS NULL OR id<>?)`).bind(excludedJobId, excludedJobId).first(),
+                    AND (status<>'uploading' OR expires_at>?) AND (? IS NULL OR id<>?)`).bind(now, excludedJobId, excludedJobId).first(),
                 database.prepare(`SELECT count(*) AS count FROM print_jobs WHERE source='student' AND status IN
                     ('uploading','queued','leased','ready','submission_started') AND cleanup_status='none'
-                    AND (? IS NULL OR id<>?)`).bind(excludedJobId, excludedJobId).first(),
+                    AND (status<>'uploading' OR expires_at>?) AND (? IS NULL OR id<>?)`).bind(now, excludedJobId, excludedJobId).first(),
                 database.prepare(`SELECT is_paused FROM print_queue_controls WHERE id='global'`).first()
             ]);
             const heartbeatAge = heartbeat ? Date.parse(now) - Date.parse(heartbeat.seen_at) : Infinity;
             const heartbeatIsFresh = heartbeat && heartbeat.health === 'ready' && heartbeatAge >= -30_000 && heartbeatAge <= 60_000;
             const settingsProtocol = heartbeatIsFresh ? heartbeat?.settings_protocol || 0 : 0;
             const publicQueueOpen = !publicCap || publicQueue.count < PUBLIC_PRINT_MAX_PENDING_JOBS;
-            return { available: Boolean(heartbeatIsFresh && queue.count < MAX_PENDING_PRINT_JOBS && publicQueueOpen
-                    && limits.isValid && controls?.is_paused === 0), queuePaused: controls?.is_paused !== 0,
+            const queueHasRoom = queue.count < MAX_PENDING_PRINT_JOBS && publicQueueOpen;
+            return { available: Boolean(heartbeatIsFresh && queueHasRoom && limits.isValid && controls?.is_paused === 0),
+                queueFull: Boolean(heartbeatIsFresh && !queueHasRoom), queuePaused: controls?.is_paused !== 0,
                 settingsProtocol, limits: { max_copies: settingsProtocol >= 2 ? limits.maxCopies : Math.min(limits.maxCopies, 3),
                     max_page_copies: limits.maxPageCopies } };
         },

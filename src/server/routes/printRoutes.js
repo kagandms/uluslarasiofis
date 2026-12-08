@@ -8,7 +8,8 @@ import { ApiError } from '../domain/errors.js';
 import {
     MAX_PRINT_BYTES, PRINT_FAILURE_RETENTION_MS, PRINT_HEARTBEAT_MAX_AGE_MS, PRINT_ROW_RETENTION_MS,
     PRINT_UPLOAD_TTL_MS, isPublicPrintScheduleOpen, readPrintLimits, readPrintOptionCapabilities,
-    readPublicPrintLimits, validatePrintMagicBytes, validatePrintUpload
+    readPublicPrintLimits, validatePrintMagicBytes, validatePrintUpload,
+    PUBLIC_PRINT_UPLOADS_PER_FIVE_MINUTES, PUBLIC_PRINT_UPLOADS_PER_HOUR
 } from '../domain/printPolicy.js';
 import { createRateLimitRepository } from '../repositories/d1/rateLimitRepository.js';
 import { createPrintRepository } from '../repositories/d1/printRepository.js';
@@ -62,7 +63,8 @@ export async function readPublicPrintStatus(request, environment) {
         || !environment.PRINT_R2_ACCESS_KEY_ID || !environment.PRINT_R2_SECRET_ACCESS_KEY) {
         return { available: false, options, limits: publicLimits };
     }
-    return { available: status.available, queue_paused: status.queuePaused, options, limits: publicLimits };
+    return { available: status.available, queue_paused: status.queuePaused, queue_full: status.queueFull,
+        options, limits: publicLimits };
 }
 
 async function readPrintUpload(request, environment, repository, { isPublic = false } = {}) {
@@ -133,9 +135,17 @@ async function createPrintUploadIntent(request, environment, staffActor = null, 
     requireSameOrigin(request);
     const storage = createStorage(environment);
     const repository = createPrintRepository(environment.DB);
-    await enforceRateLimit({ rateLimits: createRateLimitRepository(environment.DB) }, request,
+    const rateLimits = createRateLimitRepository(environment.DB);
+    await enforceRateLimit({ rateLimits }, request,
         { endpoint: staffActor ? 'staff-print-upload' : 'print-upload', maxRequests: 20, windowSeconds: 120 });
     const context = await readPrintUpload(request, environment, repository, { isPublic });
+    if (isPublic) {
+        // Same budgets as the upload bodies: a reservation that could never be sent would only block the queue.
+        await enforceRateLimit({ rateLimits }, request, { endpoint: 'print-intent',
+            maxRequests: PUBLIC_PRINT_UPLOADS_PER_FIVE_MINUTES, windowSeconds: 300 });
+        await enforceRateLimit({ rateLimits }, request, { endpoint: 'print-intent-hourly',
+            maxRequests: PUBLIC_PRINT_UPLOADS_PER_HOUR, windowSeconds: 3600 });
+    }
     const intent = await preparePrintIntent(request, environment, context, staffActor);
     const job = await repository.createUploadIntent(intent);
     if (!job) {
@@ -175,8 +185,10 @@ async function streamPrintUpload(request, environment, jobId, { isPublic = false
     const rateLimits = createRateLimitRepository(environment.DB);
     if (isPublic) {
         // Public bodies share a per-IP budget that cannot be spent by staff uploads (separate endpoint keys).
-        await enforceRateLimit({ rateLimits }, request, { endpoint: 'print-upload-body', maxRequests: 4, windowSeconds: 300 });
-        await enforceRateLimit({ rateLimits }, request, { endpoint: 'print-upload-hourly', maxRequests: 15, windowSeconds: 3600 });
+        await enforceRateLimit({ rateLimits }, request, { endpoint: 'print-upload-body',
+            maxRequests: PUBLIC_PRINT_UPLOADS_PER_FIVE_MINUTES, windowSeconds: 300 });
+        await enforceRateLimit({ rateLimits }, request, { endpoint: 'print-upload-hourly',
+            maxRequests: PUBLIC_PRINT_UPLOADS_PER_HOUR, windowSeconds: 3600 });
     } else {
         await enforceRateLimit({ rateLimits }, request, { endpoint: 'staff-print-upload-body', maxRequests: 5, windowSeconds: 300 });
     }
@@ -292,7 +304,7 @@ async function finalizePrintUpload(request, environment, jobId, staffActor = nul
     const storage = createStorage(environment);
     const repository = createPrintRepository(environment.DB);
     await enforceRateLimit({ rateLimits: createRateLimitRepository(environment.DB) }, request,
-        { endpoint: 'print-finalize', maxRequests: 10, windowSeconds: 300 });
+        { endpoint: 'print-finalize', maxRequests: 20, windowSeconds: 300 });
     const tokenHash = await hashValue(requireToken(request.headers.get('X-Print-Upload-Token')));
     const now = new Date().toISOString();
     const job = await repository.findUploadIntent({ id: jobId, tokenHash, now });

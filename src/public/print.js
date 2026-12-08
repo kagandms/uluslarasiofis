@@ -32,6 +32,7 @@ const files = [];
 const jobs = readJobHistory();
 let currentMessage = null;
 let isQueuePaused = false;
+let isQueueFull = false;
 
 function t(key, params = {}) { return translatePrintMessage(locale, key, params); }
 
@@ -71,7 +72,7 @@ function applyLocale() {
         document.querySelector('[data-i18n="intro"]').textContent = t('staffIntro');
     }
     availability.textContent = t(!hasCheckedAvailability ? 'availabilityChecking'
-        : isQueuePaused ? 'availabilityPaused' : isAvailable ? 'availabilityReady' : 'availabilityOffline');
+        : isQueuePaused ? 'availabilityPaused' : isAvailable ? 'availabilityReady' : unavailableKey());
     for (const entry of files) renderFile(entry);
     renderHistory();
     renderMessage();
@@ -117,12 +118,17 @@ function statusMessage(status) {
     return t('statusChecking');
 }
 
+function unavailableKey() {
+    return isQueueFull ? 'availabilityQueueFull' : 'availabilityOffline';
+}
+
 async function requestAvailability() {
     try {
         const response = await fetch('/api/public/print/status', { cache: 'no-store' });
         const result = await response.json();
         isAvailable = response.ok && result.available === true;
         isQueuePaused = result.queue_paused === true;
+        isQueueFull = result.queue_full === true;
         optionCapabilities = normalizePrintCapabilities(result.limits
             ? { ...result.options, limits: result.limits } : result.options);
     } catch {
@@ -131,7 +137,7 @@ async function requestAvailability() {
     }
     hasCheckedAvailability = true;
     availability.dataset.state = isAvailable ? 'ready' : 'unavailable';
-    availability.textContent = t(isQueuePaused ? 'availabilityPaused' : isAvailable ? 'availabilityReady' : 'availabilityOffline');
+    availability.textContent = t(isQueuePaused ? 'availabilityPaused' : isAvailable ? 'availabilityReady' : unavailableKey());
     for (const entry of files) renderFile(entry);
     updateBasket();
 }

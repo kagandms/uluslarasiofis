@@ -4,6 +4,7 @@ import worker from '../src/server/worker.js';
 import { hashSessionToken } from '../src/server/auth/sessionToken.js';
 import {
     PUBLIC_PRINT_MAX_PAGE_COPIES, PUBLIC_PRINT_MAX_PENDING_JOBS, isPublicPrintScheduleOpen, isWithinPublicPrintHours,
+    PUBLIC_PRINT_UPLOADS_PER_FIVE_MINUTES as BURST, PUBLIC_PRINT_UPLOADS_PER_HOUR,
     readPrintLimits, readPublicPrintLimits
 } from '../src/server/domain/printPolicy.js';
 import { createPrintRepository } from '../src/server/repositories/d1/printRepository.js';
@@ -87,10 +88,13 @@ function uploadRequest(path, uploadToken, { cookie } = {}) {
     return new Request(`https://portal.test${path}`, { method: 'PUT', headers, body: PDF });
 }
 
-function createPublicIntent(environment, index, overrides = {}) {
-    return worker.fetch(request('/api/public/print/upload-intents', { method: 'POST', body: intentBody(index, overrides) }),
-        environment);
+function createPublicIntent(environment, index, overrides = {}, ip = PUBLIC_IP) {
+    return worker.fetch(request('/api/public/print/upload-intents', { method: 'POST', body: intentBody(index, overrides),
+        headers: { 'CF-Connecting-IP': ip } }), environment);
 }
+
+/** One address per four jobs, so the queue cap is reached without hitting the per-address budget. */
+const otherIp = (index) => `203.0.113.${Math.ceil(index / 4)}`;
 
 function createStaffIntent(fixture, index, overrides = {}) {
     return worker.fetch(request('/api/staff/print/upload-intents', { method: 'POST', cookie: fixture.cookie,
@@ -204,11 +208,11 @@ test('public print accepts three copies and rejects four', async () => {
     assert.equal(countJobs(fixture.database), 1);
 });
 
-test('public queue closes after ten pending student jobs while staff submissions remain open', async () => {
+test('public queue closes after thirty pending student jobs while staff submissions remain open', async () => {
     const fixture = await createEnvironment();
     await readyPrinter(fixture.database);
     for (let index = 1; index <= PUBLIC_PRINT_MAX_PENDING_JOBS; index += 1) {
-        assert.equal((await createPublicIntent(fixture.environment, index)).status, 200);
+        assert.equal((await createPublicIntent(fixture.environment, index, {}, otherIp(index))).status, 200);
     }
 
     const rejected = await createPublicIntent(fixture.environment, PUBLIC_PRINT_MAX_PENDING_JOBS + 1);
@@ -216,6 +220,7 @@ test('public queue closes after ten pending student jobs while staff submissions
     assert.equal((await rejected.json()).error.code, 'PRINT_UNAVAILABLE');
     const status = await (await worker.fetch(request('/api/public/print/status'), fixture.environment)).json();
     assert.equal(status.available, false);
+    assert.equal(status.queue_full, true);
 
     const staffResponse = await createStaffIntent(fixture, PUBLIC_PRINT_MAX_PENDING_JOBS + 2);
     assert.equal(staffResponse.status, 200);
@@ -238,42 +243,43 @@ test('repository readiness applies the public cap only when requested, so receip
     for (let index = 1; index <= PUBLIC_PRINT_MAX_PENDING_JOBS; index += 1) {
         assert.ok(await repository.createUploadIntent(intent(index, 'student')));
     }
-    assert.equal(await repository.createUploadIntent(intent(11, 'student')), null);
+    assert.equal(await repository.createUploadIntent(intent(PUBLIC_PRINT_MAX_PENDING_JOBS + 1, 'student')), null);
     assert.equal((await repository.readPublicStatus(new Date().toISOString(), limits)).available, false);
     assert.equal((await repository.readPublicStatus(new Date().toISOString(), limits, null, { publicCap: false })).available,
         true);
-    assert.ok(await repository.createUploadIntent(intent(12, 'staff')), 'staff jobs are not counted against the public cap');
+    assert.ok(await repository.createUploadIntent(intent(PUBLIC_PRINT_MAX_PENDING_JOBS + 2, 'staff')), 'staff jobs are not counted against the public cap');
 });
 
-test('public uploads allow four bodies per five minutes per IP', async () => {
+test('public uploads allow ten bodies per five minutes per IP', async () => {
     const fixture = await createEnvironment();
     await readyPrinter(fixture.database);
     const intents = [];
-    for (let index = 1; index <= 5; index += 1) {
-        const response = await createPublicIntent(fixture.environment, index);
+    for (let index = 1; index <= BURST + 1; index += 1) {
+        // The last intent comes from elsewhere so this test still reaches the body budget itself.
+        const response = await createPublicIntent(fixture.environment, index, {}, index > BURST ? '203.0.113.9' : PUBLIC_IP);
         assert.equal(response.status, 200);
         intents.push({ index, body: await response.json() });
     }
 
-    for (const { index, body } of intents.slice(0, 4)) {
+    for (const { index, body } of intents.slice(0, BURST)) {
         const response = await worker.fetch(uploadRequest(body.upload.url, tokens(index).upload_token), fixture.environment);
         assert.equal(response.status, 200);
     }
-    const limited = intents[4];
+    const limited = intents[BURST];
     const response = await worker.fetch(uploadRequest(limited.body.upload.url, tokens(limited.index).upload_token),
         fixture.environment);
     assert.equal(response.status, 429);
     assert.equal((await response.json()).error.code, 'RATE_LIMITED');
 });
 
-test('public uploads are also capped at fifteen bodies per hour per IP', async () => {
+test('public uploads are also capped at thirty bodies per hour per IP', async () => {
     const fixture = await createEnvironment();
     await readyPrinter(fixture.database);
     const first = await (await createPublicIntent(fixture.environment, 1)).json();
     assert.equal((await worker.fetch(uploadRequest(first.upload.url, tokens(1).upload_token), fixture.environment)).status, 200);
 
-    // Simulate fifteen earlier bodies inside the same hour without spending the five-minute budget.
-    fixture.database.prepare(`UPDATE public_rate_limits SET request_count=15 WHERE endpoint='print-upload-hourly'`).run();
+    // Simulate thirty earlier bodies inside the same hour without spending the five-minute budget.
+    fixture.database.prepare(`UPDATE public_rate_limits SET request_count=${PUBLIC_PRINT_UPLOADS_PER_HOUR} WHERE endpoint='print-upload-hourly'`).run();
     const second = await (await createPublicIntent(fixture.environment, 2)).json();
     const response = await worker.fetch(uploadRequest(second.upload.url, tokens(2).upload_token), fixture.environment);
     assert.equal(response.status, 429);
@@ -331,4 +337,35 @@ test('public page-copies are capped at twenty while staff jobs keep the configur
         assert.equal(result.ready, expected.ready, `page_count ${expected.pages} x copies ${claimed.copies}`);
         if (!expected.ready) assert.equal(result.result_code, 'page_copy_budget_exceeded');
     }
+});
+
+test('one connection cannot lock the public queue by opening more uploads than it may send', async () => {
+    const fixture = await createEnvironment();
+    await readyPrinter(fixture.database);
+
+    const statuses = [];
+    for (let index = 1; index <= BURST * 2; index += 1) {
+        statuses.push((await createPublicIntent(fixture.environment, index)).status);
+    }
+
+    assert.deepEqual(statuses.slice(0, BURST), Array(BURST).fill(200));
+    assert.ok(statuses.slice(BURST).every((status) => status === 429), `unexpected: ${statuses}`);
+    assert.equal(countJobs(fixture.database), BURST);
+    assert.ok(PUBLIC_PRINT_MAX_PENDING_JOBS > BURST * 2, 'one address must not be able to fill the public queue');
+    assert.equal((await createPublicIntent(fixture.environment, 99, {}, '203.0.113.50')).status, 200);
+});
+
+test('abandoned uploads stop holding a queue slot as soon as they expire, before the cleanup run', async () => {
+    const fixture = await createEnvironment();
+    await readyPrinter(fixture.database);
+    for (let index = 1; index <= PUBLIC_PRINT_MAX_PENDING_JOBS; index += 1) {
+        assert.equal((await createPublicIntent(fixture.environment, index, {}, otherIp(index))).status, 200);
+    }
+
+    fixture.database.prepare("UPDATE print_jobs SET expires_at='2026-01-01T00:00:00.000Z'").run();
+    const status = await (await worker.fetch(request('/api/public/print/status'), fixture.environment)).json();
+
+    assert.equal(status.available, true);
+    assert.equal(status.queue_full, false);
+    assert.equal((await createPublicIntent(fixture.environment, 100, {}, '203.0.113.60')).status, 200);
 });

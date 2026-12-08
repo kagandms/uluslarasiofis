@@ -10,7 +10,11 @@ export const MAX_PENDING_PRINT_JOBS = 50;
 // Public (student /yazdir) jobs get tighter caps than staff jobs; staff keeps the limits above.
 export const PUBLIC_PRINT_MAX_COPIES = 3;
 export const PUBLIC_PRINT_MAX_PAGE_COPIES = 20;
-export const PUBLIC_PRINT_MAX_PENDING_JOBS = 10;
+export const PUBLIC_PRINT_MAX_PENDING_JOBS = 30;
+// Per network address. The pending cap stays above twice the burst budget (uploads expire after ten minutes),
+// so a single address cannot fill the public queue with abandoned reservations.
+export const PUBLIC_PRINT_UPLOADS_PER_FIVE_MINUTES = 10;
+export const PUBLIC_PRINT_UPLOADS_PER_HOUR = 30;
 const PUBLIC_PRINT_TIME_ZONE = 'Europe/Istanbul';
 const PUBLIC_PRINT_OPEN_WEEKDAYS = new Set(['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
 const PUBLIC_PRINT_OPEN_HOUR = 9;

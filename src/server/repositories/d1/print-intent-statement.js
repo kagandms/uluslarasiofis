@@ -8,9 +8,11 @@ export function buildPrintIntentStatement(database, input) {
                 status,available_at,created_at,updated_at,expires_at,purge_after
             ) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'uploading',?,?,?,?,?
               WHERE (SELECT count(*) FROM print_jobs WHERE status IN
-                    ('uploading','queued','leased','ready','submission_started') AND cleanup_status='none') < ?
+                    ('uploading','queued','leased','ready','submission_started') AND cleanup_status='none'
+                    AND (status<>'uploading' OR expires_at>?)) < ?
                 AND (? <> 'student' OR (SELECT count(*) FROM print_jobs WHERE source='student' AND status IN
-                    ('uploading','queued','leased','ready','submission_started') AND cleanup_status='none') < ?)
+                    ('uploading','queued','leased','ready','submission_started') AND cleanup_status='none'
+                    AND (status<>'uploading' OR expires_at>?)) < ?)
                 AND (SELECT health FROM printer_heartbeats ORDER BY seen_at DESC LIMIT 1)='ready'
                 AND (SELECT seen_at FROM printer_heartbeats ORDER BY seen_at DESC LIMIT 1)>=?
                 AND (SELECT settings_protocol FROM printer_heartbeats ORDER BY seen_at DESC LIMIT 1)>=?
@@ -22,7 +24,7 @@ export function buildPrintIntentStatement(database, input) {
                 input.duplex, input.orientation || 'portrait', input.source || 'student', input.createdByStaffId || null,
                 input.createdByStaffRole || null,
                 input.now, input.now, input.now, input.expiresAt, input.purgeAfter,
-                MAX_PENDING_PRINT_JOBS, input.source || 'student', PUBLIC_PRINT_MAX_PENDING_JOBS,
+                input.now, MAX_PENDING_PRINT_JOBS, input.source || 'student', input.now, PUBLIC_PRINT_MAX_PENDING_JOBS,
                 input.heartbeatCutoff, input.requiredProtocol || 0,
                 input.uatExpiresAt || null, input.uatExpiresAt || null);
 }
