@@ -10,7 +10,23 @@ import { splitNoteStatus } from './application-queue-filters.js';
 import { openPdfMergerModal } from '../ui/pdfMergerModal.js';
 import { showToast } from '../ui/toastManager.js';
 import { performPhysicalPermanentDelete } from './permanentDeleteDialog.js';
+import { isMissingDocumentsEligible, MISSING_DOCUMENTS_OPEN_ERROR, openMissingDocumentDialog } from './missingDocumentDialog.js';
 import './physical-intake.css';
+
+export function buildPhysicalQuery(query) {
+    const { reminder, ...rest } = query;
+    return {
+        ...rest,
+        ...splitNoteStatus(query.status),
+        ...(reminder === 'due' ? { reminder: 'due' } : {})
+    };
+}
+
+export function readPhysicalErrorMessage(error) {
+    if (error?.status === 401) return 'Oturum sona erdi. Sayfayı yenileyip tekrar giriş yapın.';
+    if (error?.code === 'MISSING_DOCUMENTS_OPEN') return MISSING_DOCUMENTS_OPEN_ERROR;
+    return error?.message || 'İşlem tamamlanamadı.';
+}
 
 function setBusy(context, isBusy) {
     context.isBusy = isBusy;
@@ -55,7 +71,7 @@ async function execute(context, work) {
             context.state.errorStatus = error?.status ?? null;
             render(context);
         }
-        showMessage(context, error.status === 401 ? 'Oturum sona erdi. Sayfayı yenileyip tekrar giriş yapın.' : error.message);
+        showMessage(context, readPhysicalErrorMessage(error));
     } finally { setBusy(context, false); }
 }
 
@@ -88,7 +104,7 @@ async function loadQueue(context) {
     const recovered = await recoverPhysicalReceiptRegistration(context);
     if (recovered) context.state.savedIntakeId = recovered.intake.id;
     const requestId = ++context.queueRequestId;
-    const result = await context.api.query({ ...context.state.query, ...splitNoteStatus(context.state.query.status) });
+    const result = await context.api.query(buildPhysicalQuery(context.state.query));
     if (requestId !== context.queueRequestId) return;
     context.state.result = result;
     context.state.recordNotesResult = null;
@@ -113,7 +129,7 @@ async function queryQueue(context) {
     context.state.errorStatus = null;
     render(context);
     try {
-        const result = await context.api.query({ ...context.state.query, ...splitNoteStatus(context.state.query.status) });
+        const result = await context.api.query(buildPhysicalQuery(context.state.query));
         if (requestId !== context.queueRequestId) return;
         context.state.result = result;
         context.state.recordNotesResult = null;
@@ -136,7 +152,12 @@ function scheduleSearch(context, query, debounce) {
     if (context.isBusy) return;
     context.queueRequestId += 1;
     clearSearchTimer(context);
-    context.state.query = { ...context.state.query, ...query, page: 1 };
+    context.state.query = {
+        ...context.state.query,
+        ...query,
+        reminder: query.reminder === 'due' ? 'due' : 'all',
+        page: 1
+    };
     if (!debounce) {
         void queryQueue(context);
         return;
@@ -148,9 +169,25 @@ function scheduleSearch(context, query, debounce) {
     }, 250);
 }
 
+async function loadDetailMissingDocuments(context, id) {
+    if (typeof context.api.readMissingDocuments !== 'function') return;
+    const intake = context.state.detail?.intake;
+    if (!intake || intake.id !== id || !isMissingDocumentsEligible(intake)) return;
+    try {
+        const summary = await context.api.readMissingDocuments(id);
+        if (context.state.view === 'detail' && context.state.detail?.intake?.id === id) {
+            context.state.missingDocuments = summary;
+            render(context);
+        }
+    } catch {
+        // Missing-documents summary is supplementary on detail load.
+    }
+}
+
 async function openDetail(context, id) {
     context.state.isRejecting = false;
     context.state.isEditingMetadata = false;
+    context.state.missingDocuments = null;
     if (context.state.detail?.intake.id !== id) {
         removePhysicalPdfDialog(context);
         context.state.receipt = null; context.state.documentCreationId = null;
@@ -160,6 +197,7 @@ async function openDetail(context, id) {
     context.state.view = 'detail';
     context.state.message = 'PDF’ler bu öğrenci kaydında saklanır; kaydedildikten sonra yeniden açılabilir.';
     render(context);
+    void loadDetailMissingDocuments(context, id);
 }
 
 async function openCreate(context) {
@@ -291,7 +329,7 @@ async function fetchCurrentPdf(intake) {
 
 async function deletePdf(context) {
     const intake = context.state.detail.intake;
-    if (!intake.current_pdf_id || !window.confirm('Güncel PDF kayıttan ayrılsın mı? Sürüm geçmişi saklanır.')) return;
+    if (!intake.current_pdf_id || !context.root.ownerDocument.defaultView?.confirm('Güncel PDF kayıttan ayrılsın mı? Sürüm geçmişi saklanır.')) return;
     await context.api.deletePdf(intake.id, { fileId: intake.current_pdf_id, version: intake.lock_version });
     await openDetail(context, intake.id);
 }
@@ -313,13 +351,18 @@ function createHandlers(context) {
         back: () => {
             if (context.isBusy) return;
             if (context.state.view === 'create' && context.state.isMetadataFirst) { context.state.view = 'queue'; render(context); return; }
-            if (context.state.view === 'create' && !window.confirm('Henüz kaydedilmemiş PDF ve bilgiler bırakılarak listeye dönülsün mü?')) return;
+            if (context.state.view === 'create' && !context.root.ownerDocument.defaultView?.confirm('Henüz kaydedilmemiş PDF ve bilgiler bırakılarak listeye dönülsün mü?')) return;
             run(() => loadQueue(context));
         }, newReceipt: () => run(() => openCreate(context)),
         open: id => run(() => openDetail(context, id)),
         search: query => {
             clearSearchTimer(context);
-            context.state.query = { ...context.state.query, ...query, page: 1 };
+            context.state.query = {
+                ...context.state.query,
+                ...query,
+                reminder: query.reminder === 'due' ? 'due' : 'all',
+                page: 1
+            };
             return queryQueue(context);
         },
         queryChange: (query, debounce) => scheduleSearch(context, query, debounce),
@@ -338,6 +381,28 @@ function createHandlers(context) {
         downloadReceipt: () => run(() => downloadReceiptPdf(context)),
         mutate: (intake, action, status) => run(() => mutateReceipt(context, { intake, action, status })),
         deleteIntake: (intake, trigger) => deletePhysicalIntake(context, intake, trigger),
+        openMissingDocuments: (intake, trigger) => {
+            if (!intake?.id || !isMissingDocumentsEligible(intake)) return;
+            openMissingDocumentDialog(context.root.ownerDocument, {
+                recordKind: 'physical',
+                recordId: intake.id,
+                trigger,
+                onUpdated: async (updated) => {
+                    await execute(context, () => openDetail(context, intake.id));
+                    if (context.state.detail?.intake?.id === intake.id && typeof context.api.readMissingDocuments !== 'function') {
+                        context.state.missingDocuments = updated;
+                        render(context);
+                    }
+                    if (typeof context.api.query === 'function') {
+                        try {
+                            context.state.result = await context.api.query(buildPhysicalQuery(context.state.query));
+                        } catch {
+                            // Keep current detail open even if snapshot refresh fails.
+                        }
+                    }
+                }
+            });
+        },
         reject: intake => { context.state.isRejecting = true; context.state.rejectionReason = ''; render(context); },
         cancelReject: () => { context.state.isRejecting = false; render(context); },
         saveRejection: reason => run(() => mutateReceipt(context, { intake: context.state.detail.intake, action: 'status', status: 'rejected', reason })),
@@ -368,7 +433,8 @@ export function initializePhysicalIntakeManager(root) {
             deletingId: null,
             recordNotes: new Map(),
             recordNotesResult: null,
-            query: { q: '', status: 'all', from_date: '', to_date: '', page: 1, page_size: 25 },
+            missingDocuments: null,
+            query: { q: '', status: 'all', from_date: '', to_date: '', reminder: 'all', page: 1, page_size: 25 },
             result: null,
             detail: null,
             message: ''

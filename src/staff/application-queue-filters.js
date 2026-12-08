@@ -87,13 +87,33 @@ export function createApplicationQueueFilters(document, options) {
         }
     }
 
+    const reminderWrap = document.createElement('div');
+    reminderWrap.className = 'physical-filter-reminder';
+    const reminderLabel = document.createElement('label');
+    reminderLabel.className = 'staff-reminder-filter-chip';
+    reminderLabel.htmlFor = `${options.idPrefix}-reminder`;
+    const reminderCheckbox = document.createElement('input');
+    reminderCheckbox.type = 'checkbox';
+    reminderCheckbox.name = 'reminder';
+    reminderCheckbox.value = 'due';
+    reminderCheckbox.id = `${options.idPrefix}-reminder`;
+    reminderCheckbox.checked = options.query.reminder === 'due';
+    reminderLabel.append(reminderCheckbox, createText(document, 'span', 'Hatırlatması olanlar'));
+    reminderWrap.append(reminderLabel);
+
     const submit = createText(document, 'button', 'Filtrele');
     submit.type = 'submit';
     submit.className = 'btn btn-primary';
     submit.disabled = Boolean(options.disabled);
     form.addEventListener('submit', event => {
         event.preventDefault();
-        const query = { q: search.value, status: status.value, from_date: fromDate.value, to_date: toDate.value };
+        const query = {
+            q: search.value,
+            status: status.value,
+            from_date: fromDate.value,
+            to_date: toDate.value
+        };
+        if (reminderCheckbox.checked) query.reminder = 'due';
         if (preReviewSelect) query.pre_review = preReviewSelect.value;
         options.onSubmit(query);
     });
@@ -108,6 +128,6 @@ export function createApplicationQueueFilters(document, options) {
         createField(document, 'physical-filter-start-date', 'Başlangıç tarihi', fromDate),
         createField(document, 'physical-filter-end-date', 'Bitiş tarihi', toDate)
     );
-    form.append(...fields, submit);
+    form.append(...fields, submit, reminderWrap);
     return form;
 }

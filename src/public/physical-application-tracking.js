@@ -1,4 +1,5 @@
 import { PHYSICAL_RECEIPT_MESSAGES } from './i18n/physical-receipt-messages.js';
+import { createMissingDocumentsBlock, hasMissingDocumentsPayload } from './applicationTracking.js';
 
 function appendText(parent,tag,value) {
     const node=parent.ownerDocument.createElement(tag); node.textContent=value; parent.append(node); return node;
@@ -42,7 +43,9 @@ function renderPanel(panel,state,submit) {
     if (state.payload) {
         appendText(panel,'p',state.payload.tracking_reference).dir='ltr';
         appendText(panel,'p',messages[state.payload.office_status] || messages.error);
-        if (state.payload.office_status === 'sent_to_migration' && state.payload.migration_missing_documents === true) {
+        if (hasMissingDocumentsPayload(state.payload.missingDocuments)) {
+            panel.append(createMissingDocumentsBlock(panel.ownerDocument, state.payload.missingDocuments, locale));
+        } else if (state.payload.office_status === 'sent_to_migration' && state.payload.migration_missing_documents === true) {
             const deadlineMatch = typeof state.payload.migration_missing_deadline === 'string'
                 ? state.payload.migration_missing_deadline.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/)
                 : null;
