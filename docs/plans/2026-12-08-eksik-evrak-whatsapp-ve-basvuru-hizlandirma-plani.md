@@ -3,7 +3,7 @@
 - **Tarih:** 2026-12-08
 - **Kapsam:** (A) Yetkili panelinde eksik evrak WhatsApp mesajı ve "eksik evrak" takibi, (B) başvuru formunun 5 adımdan 4 adıma indirilmesi, (C) belgelerin toplu sürükle-bırak ile yüklenmesi ve otomatik evrak tanıma.
 - **Kaynak:** Sahiple 2026-12-08 tarihli görüşme (ofis talepleri ve bir acentenin geri bildirimi) ve `production` tabanındaki `ce10e24` kodu (`claude/saydirma-eksik-evrak-0acdc7` worktree'si).
-- **Doğrulama durumu:** Taslak, onaylandı, uygulanmadı. Hiçbir adım kodlanmadı ve test edilmedi.
+- **Doğrulama durumu:** A, B ve C (toplu yükleme + tanıma) `claude/saydirma-eksik-evrak-0acdc7` dalında uygulandı (2026-12-08). `npm test`, `npm run build:production` ve `npm run deploy:dry-run:production` geçti. Yerel sunucuda tarayıcıyla uçtan uca denendi. `production`'a birleştirilmedi ve canlıya çıkmadı. Evrak tanımanın gerçek belgelerle ölçümü yapılmadı.
 - **Kapsam dışı:** Ödeme "saydırma" dilekçeleri. Ödemeler bu sistemden geçmediği için konu kapatıldı. Acente paneli ayrı bir proje olarak sonraya bırakıldı. Uzatma başvurusunda önceki başvurudan kopyalama yapılmayacak, çünkü belgelerin neredeyse hepsi değişiyor.
 
 ## 0. Çalışma kuralı: önce yerelde görülecek

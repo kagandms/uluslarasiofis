@@ -1,3 +1,8 @@
+import {
+    buildMissingDocumentMessage,
+    resolveDocumentLabelForLanguage
+} from '../shared/missingDocumentMessage.js';
+
 const MISSING_DOCUMENTS_BASE = '/api/staff/missing-documents';
 const MAX_DOCUMENTS_COUNT = 25;
 const MAX_OTHER_TEXT_LENGTH = 500;
@@ -452,10 +457,26 @@ export function openMissingDocumentDialog(document, options) {
         return docs;
     }
 
+    function buildPreviewBulletLabels() {
+        const docs = buildSelectedDocuments();
+        const otherText = state.otherChecked
+            ? state.otherText.replace(/\r\n/g, '\n').trim()
+            : '';
+        if (otherText) {
+            const alreadyIncluded = docs.some((item) => item.source === 'other' && item.label === otherText);
+            if (!alreadyIncluded) {
+                docs.push({ source: 'other', label: otherText });
+            }
+        }
+        return docs
+            .map((doc) => resolveDocumentLabelForLanguage(doc, state.language))
+            .filter(Boolean);
+    }
+
     function updatePreviewElement(previewEl) {
         if (!previewEl) return;
         previewEl.replaceChildren();
-        previewEl.append(createEl(document, 'h4', '', 'Mesaj özeti (önizleme)'));
+        previewEl.append(createEl(document, 'h4', '', 'Mesaj önizlemesi'));
 
         const langLabel = LANGUAGE_LABEL_BY_CODE[state.language] || state.language;
         const deadlineLabel = state.deadline ? formatMissingDocDate(state.deadline) : 'Belirtilmedi (en kısa sürede)';
@@ -466,26 +487,23 @@ export function openMissingDocumentDialog(document, options) {
             `Dil: ${langLabel} · Son tarih: ${deadlineLabel}`
         ));
 
-        const selectedDocs = buildSelectedDocuments();
-        const trimmedOther = state.otherChecked ? state.otherText.trim() : '';
-        if (selectedDocs.length === 0 && !trimmedOther) {
+        const bulletLabels = buildPreviewBulletLabels();
+        if (bulletLabels.length === 0) {
             previewEl.append(createEl(document, 'p', 'missing-doc-preview-note', 'Henüz evrak seçilmedi.'));
-        } else {
-            const list = createEl(document, 'ul', 'missing-doc-preview-list');
-            selectedDocs.forEach((doc) => {
-                list.append(createEl(document, 'li', '', doc.label));
-            });
-            if (trimmedOther) {
-                list.append(createEl(document, 'li', '', `Diğer: ${trimmedOther}`));
-            }
-            previewEl.append(list);
+            return;
         }
-        previewEl.append(createEl(
-            document,
-            'p',
-            'missing-doc-preview-note',
-            'Mesaj metni gönderildiğinde sunucu tarafından seçilen dilde oluşturulur.'
-        ));
+
+        const previewText = buildMissingDocumentMessage({
+            language: state.language,
+            fullName: state.data?.record?.fullName || '',
+            documents: bulletLabels,
+            deadline: state.deadline ? state.deadline : null,
+            applicationCode: state.data?.record?.applicationCode || ''
+        });
+        const previewPre = createEl(document, 'pre', 'missing-doc-preview-text', previewText);
+        previewPre.dataset.missingDocPreviewText = 'true';
+        previewPre.dir = state.language === 'ar' ? 'rtl' : 'auto';
+        previewEl.append(previewPre);
     }
 
     function renderHistorySection() {
@@ -760,10 +778,12 @@ export function openMissingDocumentDialog(document, options) {
         deadlineInput.value = state.deadline;
         deadlineInput.disabled = isBusy();
         deadlineInput.dataset.missingDocDeadline = 'true';
-        deadlineInput.addEventListener('change', () => {
+        const onDeadlineChange = () => {
             state.deadline = deadlineInput.value;
             updatePreviewElement(previewBox);
-        });
+        };
+        deadlineInput.addEventListener('input', onDeadlineChange);
+        deadlineInput.addEventListener('change', onDeadlineChange);
         deadlineField.append(deadlineLabel, deadlineInput);
 
         const langField = createEl(document, 'div', 'missing-doc-field');
@@ -908,13 +928,42 @@ export function openMissingDocumentDialog(document, options) {
             const payload = await requestMissingDocumentsJson(fetcher, url, { method: 'GET' });
             if (state.closed) return;
             state.data = payload;
-            state.selectedGocIndices = new Set(
-                (Array.isArray(payload.gocDocuments) ? payload.gocDocuments : []).map((_, idx) => idx)
-            );
-            state.selectedReqCodes = new Set();
-            state.otherChecked = false;
-            state.otherText = '';
-            state.deadline = payload.openCase?.deadline || payload.gocDeadline || '';
+            const gocDocs = Array.isArray(payload.gocDocuments) ? payload.gocDocuments : [];
+            const reqDocs = Array.isArray(payload.requirementDocuments) ? payload.requirementDocuments : [];
+            const reqCodes = new Set(reqDocs.map((doc) => doc?.code).filter(Boolean));
+            const openCase = payload.openCase && typeof payload.openCase === 'object' ? payload.openCase : null;
+
+            if (openCase) {
+                const openDocs = Array.isArray(openCase.documents) ? openCase.documents : [];
+                const gocLabels = new Set();
+                const selectedReqs = new Set();
+                const otherLabels = [];
+                for (const doc of openDocs) {
+                    if (!doc || typeof doc !== 'object') continue;
+                    if (doc.source === 'requirement' && typeof doc.code === 'string' && reqCodes.has(doc.code)) {
+                        selectedReqs.add(doc.code);
+                    } else if (doc.source === 'goc' && typeof doc.label === 'string' && doc.label.trim()) {
+                        gocLabels.add(doc.label.trim());
+                    } else if (doc.source === 'other' && typeof doc.label === 'string' && doc.label.trim()) {
+                        otherLabels.push(doc.label.trim());
+                    }
+                }
+                state.selectedGocIndices = new Set(
+                    gocDocs
+                        .map((doc, idx) => (gocLabels.has(formatGocDocumentLabel(doc).trim()) ? idx : -1))
+                        .filter((idx) => idx >= 0)
+                );
+                state.selectedReqCodes = selectedReqs;
+                state.otherText = otherLabels.join('\n');
+                state.otherChecked = otherLabels.length > 0;
+                state.deadline = typeof openCase.deadline === 'string' ? openCase.deadline : '';
+            } else {
+                state.selectedGocIndices = new Set(gocDocs.map((_, idx) => idx));
+                state.selectedReqCodes = new Set();
+                state.otherChecked = false;
+                state.otherText = '';
+                state.deadline = payload.gocDeadline || '';
+            }
             state.language = LANGUAGE_LABEL_BY_CODE[payload.suggestedLanguage] ? payload.suggestedLanguage : 'tr';
             state.loading = false;
             render();

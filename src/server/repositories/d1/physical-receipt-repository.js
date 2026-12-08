@@ -1,4 +1,5 @@
 import { RECEIPT_RETENTION_MS, RECEIPT_TEMPLATE_VERSION, buildReceiptSnapshot } from '../../domain/physical-tracking-policy.js';
+import { hasMissingDocumentCasesTable } from './missingDocumentsReader.js';
 
 function buildAudit(database, input) {
     return database.prepare(`INSERT INTO audit_events(id,event_type,actor_type,actor_staff_id,request_id,safe_metadata_json,created_at)
@@ -64,7 +65,8 @@ async function closeProcessing(database, input) {
                 input.isReopening ? null : input.reason, input.now, input.intakeId, input.version),
         buildAudit(database, { ...input, eventType: input.isReopening ? 'physical_intake.reopened' : 'physical_intake.closed' })
     ];
-    if (!input.isReopening) {
+    // The table arrives with migration 0051; closing a file must keep working if code ships first.
+    if (!input.isReopening && await hasMissingDocumentCasesTable(database)) {
         const nextVersion = input.version + 1;
         statements.push(
             database.prepare(`

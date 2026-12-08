@@ -2326,6 +2326,9 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
         searchTimer = null;
         if (state.actionPending) return;
         state.openPreReviewCardId = null;
+        // A new search or filter starts a fresh list; earlier queue action notices no longer apply to it.
+        state.archiveError = null;
+        state.archiveMessage = null;
         state.query = {
             ...state.query,
             q,

@@ -708,3 +708,58 @@ test('utilities format Istanbul dd.MM.yyyy HH:mm and build detail banner cleanly
         dom.window.close();
     }
 });
+
+test('dialog preview shows the exact message the server will build for the current selection', async (context) => {
+    const { buildMissingDocumentMessage } = await import('../src/shared/missingDocumentMessage.js');
+    const { dom, document } = setupStaffDom(context);
+    const handle = openMissingDocumentDialog(document, {
+        recordKind: 'online',
+        recordId: 'app-001',
+        fetcher: async () => createJsonResponse(createSampleGetPayload())
+    });
+    await handle.ready;
+    const dialog = document.querySelector('dialog.missing-doc-dialog');
+    const passport = [...dialog.querySelectorAll('[data-missing-doc-group="requirement"] input[type="checkbox"]')]
+        .find((input) => input.value === 'passport');
+    passport.checked = true;
+    passport.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    const preview = dialog.querySelector('[data-missing-doc-preview-text]');
+    assert.ok(preview);
+    const expected = buildMissingDocumentMessage({
+        language: 'tk',
+        fullName: 'Ayşe Yılmaz',
+        // Göç labels stay Turkish, requirement labels use the message language.
+        documents: ['AKTİF ÖĞRENCİ BELGESİ', 'Pasport we wiza'],
+        deadline: '2026-12-20',
+        applicationCode: 'ITU-7K9M-4X2P'
+    });
+    assert.equal(preview.textContent, expected);
+});
+
+test('reopening a record with an open case restores its documents, other text and deadline', async (context) => {
+    const { document } = setupStaffDom(context);
+    const handle = openMissingDocumentDialog(document, {
+        recordKind: 'online',
+        recordId: 'app-001',
+        fetcher: async () => createJsonResponse(createSampleGetPayload({
+            gocDeadline: null,
+            openCase: {
+                id: 'case-1', recordKind: 'online', recordId: 'app-001', openedAt: '2026-12-01T10:00:00.000Z',
+                openedByStaffName: 'Görevli', deadline: '2026-12-24', lastMessageAt: '2026-12-01T10:00:00.000Z',
+                documents: [
+                    { source: 'requirement', code: 'health_insurance', label: 'Sağlık Sigortası' },
+                    { source: 'other', label: 'Noter onaylı tercüme' }
+                ]
+            }
+        }))
+    });
+    await handle.ready;
+    const dialog = document.querySelector('dialog.missing-doc-dialog');
+    const checked = [...dialog.querySelectorAll('[data-missing-doc-group="requirement"] input[type="checkbox"]')]
+        .filter((input) => input.checked).map((input) => input.value);
+    assert.deepEqual(checked, ['health_insurance']);
+    // The Göç item was not part of the open case, so it is not re-checked.
+    assert.equal(dialog.querySelector('[data-missing-doc-group="goc"] input[type="checkbox"]').checked, false);
+    assert.equal(dialog.querySelector('[data-missing-doc-other-text]').value, 'Noter onaylı tercüme');
+    assert.equal(dialog.querySelector('[data-missing-doc-deadline]').value, '2026-12-24');
+});

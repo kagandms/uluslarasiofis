@@ -362,6 +362,7 @@ body.dark-mode .missing-doc-banner--success {
     gap: 0.2rem;
 }
 
+.missing-doc-preview-text,
 .missing-doc-sent-text {
     margin: 0;
     padding: 0.75rem;
