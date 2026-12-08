@@ -90,14 +90,20 @@ function formatScanTime(isoString) {
     }
 }
 
+const SIGNATURE_WARNING_AGE_MS = 172_800_000;
+const SIGNATURE_WARNING_TEXT = 'Virüs veritabanı 2 günden eski';
+
 function readHostSummary(runners) {
     const latestRunner = runners[0];
     if (!latestRunner) return 'Tarama hostundan henüz sinyal alınmadı.';
     if (Date.now() - Date.parse(latestRunner.seen_at) > 120_000) return 'Tarama hostu çevrimdışı; işler kuyrukta korunuyor.';
-    // Matches the runner's SCANNER_MAX_SIGNATURE_AGE_SECONDS upper bound (72 hours).
-    if (latestRunner.health !== 'ready' || !latestRunner.signature_updated_at
-        || Date.now() - Date.parse(latestRunner.signature_updated_at) > 259_200_000) {
+    // Matches the runner's SCANNER_MAX_SIGNATURE_AGE_SECONDS default and upper bound (7 days).
+    const signatureAge = Date.now() - Date.parse(latestRunner.signature_updated_at);
+    if (latestRunner.health !== 'ready' || !latestRunner.signature_updated_at || signatureAge > 604_800_000) {
         return 'Tarama motoru hazır değil veya imzalar bayat; güvenli sonuç üretilemiyor.';
+    }
+    if (signatureAge > SIGNATURE_WARNING_AGE_MS) {
+        return `Tarama hostu hazır. ${SIGNATURE_WARNING_TEXT}; güncelleme gecikiyor, tarama sürüyor.`;
     }
     return 'Tarama hostu hazır. Durum bu yenilemenin anını gösterir.';
 }
@@ -172,6 +178,9 @@ export function initializeScannerManager(root, api = createScannerApi()) {
         if (isOfflineOrStale) {
             badge.className = 'staff-scanner-badge badge-danger';
             badge.textContent = '⚠️ Tarama Servisi Çevrimdışı';
+        } else if (hostSummary.includes(SIGNATURE_WARNING_TEXT)) {
+            badge.className = 'staff-scanner-badge badge-amber';
+            badge.textContent = `⚠️ ${SIGNATURE_WARNING_TEXT}`;
         } else if (backlog > 0) {
             badge.className = 'staff-scanner-badge badge-warning';
             badge.textContent = `⏳ ${backlog} Belge Kuyrukta`;

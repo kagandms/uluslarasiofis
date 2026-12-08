@@ -79,7 +79,7 @@ test('staff scanner panel reports the full failed count, not the listed sample',
     document.defaultView.close();
 });
 
-test('staff scanner panel treats 48-hour-old signatures as active within 72-hour window', async () => {
+test('staff scanner panel treats 36-hour-old signatures as active below the 2-day warning', async () => {
     const module = await import('../src/staff/scanner-manager.js');
     const document = new JSDOM('<section></section>').window.document;
     const root = document.querySelector('section');
@@ -92,7 +92,7 @@ test('staff scanner panel treats 48-hour-old signatures as active within 72-hour
                 runner_id: 'mac',
                 health: 'ready',
                 seen_at: new Date(nowMs).toISOString(),
-                signature_updated_at: new Date(nowMs - 48 * 3_600_000).toISOString()
+                signature_updated_at: new Date(nowMs - 36 * 3_600_000).toISOString()
             }],
             last_successful_scan: null,
             failed_jobs: []
@@ -109,7 +109,7 @@ test('staff scanner panel treats 48-hour-old signatures as active within 72-hour
     document.defaultView.close();
 });
 
-test('staff scanner panel marks 4-day-old signatures as stale', async () => {
+test('staff scanner panel marks 8-day-old signatures as stale', async () => {
     const module = await import('../src/staff/scanner-manager.js');
     const document = new JSDOM('<section></section>').window.document;
     const root = document.querySelector('section');
@@ -122,7 +122,7 @@ test('staff scanner panel marks 4-day-old signatures as stale', async () => {
                 runner_id: 'mac',
                 health: 'ready',
                 seen_at: new Date(nowMs).toISOString(),
-                signature_updated_at: new Date(nowMs - 4 * 86_400_000).toISOString()
+                signature_updated_at: new Date(nowMs - 8 * 86_400_000).toISOString()
             }],
             last_successful_scan: null,
             failed_jobs: []
@@ -373,4 +373,29 @@ test('staff scanner panel refreshes job data on 409 without looping on stale upd
     assert.equal(resubmissionCalls[1].rev, 2);
     assert.deepEqual(dispatchedEvents, [{ applicationId: 'app-409', documentCode: 'passport' }]);
     document.defaultView.close();
+});
+
+test('staff scanner panel warns, without going offline, when signatures are older than 2 days', async () => {
+    const module = await import('../src/staff/scanner-manager.js');
+    for (const [ageDays, expectsWarning] of [[1, false], [3, true]]) {
+        const document = new JSDOM('<section></section>').window.document;
+        const root = document.querySelector('section');
+        document.defaultView.setTimeout = () => 0;
+        const nowMs = Date.now();
+        module.initializeScannerManager(root, {
+            readStatus: async () => ({
+                jobs: [], failed_jobs: [], last_successful_scan: null,
+                runners: [{ runner_id: 'mac', health: 'ready', seen_at: new Date(nowMs).toISOString(),
+                    signature_updated_at: new Date(nowMs - ageDays * 86_400_000).toISOString() }]
+            }),
+            retry: async () => {}
+        });
+
+        root.querySelector('[data-action="refresh-scanner"]').click();
+        await new Promise((resolve) => setImmediate(resolve));
+
+        assert.equal(/Virüs veritabanı 2 günden eski/.test(root.textContent), expectsWarning);
+        assert.doesNotMatch(root.textContent, /çevrimdışı|Çevrimdışı|bayat/);
+        document.defaultView.close();
+    }
 });

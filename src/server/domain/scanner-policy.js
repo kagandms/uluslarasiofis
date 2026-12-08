@@ -2,8 +2,8 @@ import { ApiError } from './errors.js';
 
 export const SCANNER_POLICY_VERSION = 'clamav-full-v1';
 export const MAX_SCAN_BYTES = 10 * 1024 * 1024;
-// Matches the runner's SCANNER_MAX_SIGNATURE_AGE_SECONDS upper bound (72 hours).
-const MAX_SIGNATURE_AGE_MS = 259_200_000;
+// Matches the runner's SCANNER_MAX_SIGNATURE_AGE_SECONDS default and upper bound (7 days; ClamAV publishing has stalled for days).
+const MAX_SIGNATURE_AGE_MS = 604_800_000;
 const RESULT_CODES = new Set(['scanned','malware','engine_unavailable','signature_stale','update_failed','scan_timeout',
     'scan_error','policy_blocked','download_failed','content_mismatch','unsupported_content']);
 const RESULT_KEYS = new Set(['file_id','revision_id','storage_key','byte_size','object_etag','sha256','outcome',

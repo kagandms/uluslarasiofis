@@ -5,8 +5,8 @@ import { createScannerRepository } from '../repositories/d1/scanner-repository.j
 import { readJsonBody } from '../http/requestBody.js';
 import { requireMethod, requireSameOrigin } from './shared.js';
 
-// Matches the runner's SCANNER_MAX_SIGNATURE_AGE_SECONDS upper bound (72 hours).
-const MAX_SIGNATURE_AGE_MS = 259_200_000;
+// Matches the runner's SCANNER_MAX_SIGNATURE_AGE_SECONDS default and upper bound (7 days; ClamAV publishing has stalled for days).
+const MAX_SIGNATURE_AGE_MS = 604_800_000;
 
 /** @returns {ApiError} A safe lease conflict. */
 function createLeaseConflict() {

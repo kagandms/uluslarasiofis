@@ -72,7 +72,7 @@ class RunnerContractTests(unittest.TestCase):
                 health = read_engine_health(config)
             self.assertEqual(health.health, 'ready')
 
-    def test_config_defaults_max_signature_age_to_86400_and_rejects_invalid_values(self) -> None:
+    def test_config_defaults_max_signature_age_to_7_days_and_rejects_invalid_values(self) -> None:
         from scanner_config import load_config
         with tempfile.TemporaryDirectory() as directory:
             secret_path = Path(directory) / 'secret'
@@ -85,12 +85,12 @@ class RunnerContractTests(unittest.TestCase):
                 'SCANNER_RUNNER_ID': 'mac',
             }
 
-            self.assertEqual(load_config(settings).max_signature_age_seconds, 86400)
+            self.assertEqual(load_config(settings).max_signature_age_seconds, 604800)
             self.assertEqual(
                 load_config({**settings, 'SCANNER_MAX_SIGNATURE_AGE_SECONDS': '259200'}).max_signature_age_seconds,
                 259200,
             )
-            for invalid in ('abc', '0', '-10', '3599', '300000'):
+            for invalid in ('abc', '0', '-10', '3599', '604801'):
                 with self.assertRaisesRegex(ValueError, 'max_signature_age_invalid'):
                     load_config({**settings, 'SCANNER_MAX_SIGNATURE_AGE_SECONDS': invalid})
 

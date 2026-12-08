@@ -197,11 +197,11 @@ test('ready heartbeat requires real, fresh signature time and complete engine me
     assert.equal((await request(environment, 'heartbeat', { body: ready })).status, 200);
 });
 
-test('ready heartbeat accepts signature_updated_at up to 72 hours old and rejects 4 days old', async () => {
+test('ready heartbeat accepts signature_updated_at up to 7 days old and rejects 8 days old', async () => {
     const { environment, database } = fixture();
     const ready = { runner_id: 'mac', health: 'ready', engine_version: '1.5.4', signature_version: '28141' };
-    const acceptedTimestamp = new Date(Date.now() - 48 * 3_600_000).toISOString();
-    const rejectedTimestamp = new Date(Date.now() - 4 * 86_400_000).toISOString();
+    const acceptedTimestamp = new Date(Date.now() - 6 * 86_400_000).toISOString();
+    const rejectedTimestamp = new Date(Date.now() - 8 * 86_400_000).toISOString();
 
     const rejected = await request(environment, 'heartbeat', { body: { ...ready, signature_updated_at: rejectedTimestamp } });
     assert.equal(rejected.status, 400);
@@ -214,12 +214,12 @@ test('ready heartbeat accepts signature_updated_at up to 72 hours old and reject
     assert.equal(database.prepare('SELECT count(*) AS count FROM scanner_heartbeats').first().count, 1);
 });
 
-test('scan result accepts signature_updated_at 48 hours old and rejects 4 days old', async () => {
+test('scan result accepts signature_updated_at 6 days old and rejects 8 days old', async () => {
     const staleFixture = fixture();
     const staleJob = await lease(staleFixture.environment);
     const staleBody = {
         ...await resultBody(staleFixture.environment, staleJob),
-        signature_updated_at: new Date(Date.now() - 4 * 86_400_000).toISOString()
+        signature_updated_at: new Date(Date.now() - 8 * 86_400_000).toISOString()
     };
     const rejected = await request(staleFixture.environment, `jobs/${staleJob.id}/result`, { body: staleBody, token: staleJob.lease_token });
     assert.equal(rejected.status, 400);
@@ -230,7 +230,7 @@ test('scan result accepts signature_updated_at 48 hours old and rejects 4 days o
     const freshJob = await lease(freshFixture.environment);
     const freshBody = {
         ...await resultBody(freshFixture.environment, freshJob),
-        signature_updated_at: new Date(Date.now() - 48 * 3_600_000).toISOString()
+        signature_updated_at: new Date(Date.now() - 6 * 86_400_000).toISOString()
     };
     const accepted = await request(freshFixture.environment, `jobs/${freshJob.id}/result`, { body: freshBody, token: freshJob.lease_token });
     assert.equal(accepted.status, 200);
