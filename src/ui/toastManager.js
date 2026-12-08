@@ -15,7 +15,11 @@ export function showToast(message, type = 'info') {
         document.body.appendChild(toast);
     }
 
-    requestAnimationFrame(() => toast.classList.add('show'));
+    const view = document?.defaultView;
+    const scheduleFrame = typeof view?.requestAnimationFrame === 'function'
+        ? view.requestAnimationFrame.bind(view)
+        : (typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 0));
+    scheduleFrame(() => toast.classList.add('show'));
 
     setTimeout(() => {
         toast.classList.remove('show');
@@ -24,4 +28,9 @@ export function showToast(message, type = 'info') {
 }
 
 // Preserve global access for inline event handlers if needed
-window.showToast = showToast;
+const targetWindow = typeof window !== 'undefined'
+    ? window
+    : (typeof document !== 'undefined' ? document.defaultView : null);
+if (targetWindow) {
+    targetWindow.showToast = showToast;
+}

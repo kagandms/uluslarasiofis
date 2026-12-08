@@ -12,12 +12,18 @@ import { createApplicationPdfDownloadControl } from '../ui/applicationPdfDownloa
 import { openTebligatDialog } from '../ui/tebligatDialog.js';
 import { canPrintTebligat } from '../shared/tebligatPage.js';
 import { createApplicationQueueFilters, PRE_REVIEW_FILTER_OPTIONS, splitNoteStatus } from './application-queue-filters.js';
-import { createPreReviewBadge, createStatusWithMigrationBadge, createStatusWithPreReviewBadge } from './application-queue-table.js';
+import { createPreReviewBadge, createStatusWithMigrationBadge, createStatusWithPreReviewBadge, createStudentNameWithMissingDocBadge } from './application-queue-table.js';
 import { getSharedPdfWorker, runTwoStageApplicationPreReview } from './preReviewRunner.js';
 import { describeGocnetPreparationError, readRegistrationNumberFromForm, resolveRegistrationNumber } from './gocnet-transfer.js';
 import { requestGocnetCorrection } from './gocnet-correction-dialog.js';
 import { createRecordNoteButton, loadTableRecordNotes } from './record-note.js';
 import { confirmPermanentDelete, formatPermanentDeleteError } from './permanentDeleteDialog.js';
+import {
+    createMissingDocumentDetailBanner,
+    isMissingDocumentsEligible,
+    MISSING_DOCUMENTS_OPEN_ERROR,
+    openMissingDocumentDialog
+} from './missingDocumentDialog.js';
 import {
     appendEditableDetailItem,
     createApplicationFieldEditController,
@@ -151,15 +157,16 @@ function createSelect(document, name, value, options) {
 }
 
 /**
- * Builds the queue request body. `pre_review` is sent only when it narrows the list, so the default
- * payload keeps its existing keys.
+ * Builds the queue request body. `pre_review` and `reminder` are sent only when they narrow the list,
+ * so the default payload keeps its existing keys.
  */
 function buildQueueQuery(query) {
-    const { pre_review: preReview, ...rest } = query;
+    const { pre_review: preReview, reminder, ...rest } = query;
     return {
         ...rest,
         ...splitNoteStatus(query.status),
-        ...(preReview && preReview !== 'all' ? { pre_review: preReview } : {})
+        ...(preReview && preReview !== 'all' ? { pre_review: preReview } : {}),
+        ...(reminder === 'due' ? { reminder: 'due' } : {})
     };
 }
 
@@ -174,15 +181,19 @@ function createSearchForm(document, state, onSubmit, onChange) {
     });
     const search = form.querySelector('[name="q"]');
     search.placeholder = 'ITU takip kodu, öğrenci no, ad, soyad veya pasaport no';
-    const readQuery = () => ({
-        q: search.value,
-        status: form.elements.namedItem('status').value,
-        from_date: form.elements.namedItem('from_date').value,
-        to_date: form.elements.namedItem('to_date').value,
-        pre_review: form.elements.namedItem('pre_review').value
-    });
+    const readQuery = () => {
+        const query = {
+            q: search.value,
+            status: form.elements.namedItem('status').value,
+            from_date: form.elements.namedItem('from_date').value,
+            to_date: form.elements.namedItem('to_date').value,
+            pre_review: form.elements.namedItem('pre_review').value
+        };
+        if (form.elements.namedItem('reminder')?.checked) query.reminder = 'due';
+        return query;
+    };
     search.addEventListener('input', () => onChange(readQuery(), true));
-    form.querySelectorAll('select, input[type="date"]').forEach(input => {
+    form.querySelectorAll('select, input[type="date"], input[type="checkbox"]').forEach(input => {
         input.addEventListener('change', () => onChange(readQuery(), false));
     });
     return form;
@@ -298,7 +309,7 @@ function createQueueTable(document, items, onOpenDetail, onDownloadPdf, onDelete
         if (item.id) noteEntries.push({ id: item.id, setNote });
         const values = [
             item.passport_number,
-            [item.first_name, item.last_name].filter(Boolean).join(' ') || '—',
+            createStudentNameWithMissingDocBadge(document, [item.first_name, item.last_name].filter(Boolean).join(' ') || '—', item),
             createStatusWithPreReviewBadge(document, createStatusWithMigrationBadge(
                 document,
                 readStatusLabel(item.status),
@@ -813,7 +824,23 @@ function createApplicationSummary(document, application, state = {}, handlers = 
         });
         pdfActions.append(tebligatButton);
     }
+    if (isMissingDocumentsEligible(application) && typeof handlers.onOpenMissingDocuments === 'function') {
+        const missingDocButton = document.createElement('button');
+        missingDocButton.type = 'button';
+        missingDocButton.className = 'btn btn-outline';
+        missingDocButton.dataset.action = 'open-missing-documents-dialog';
+        missingDocButton.textContent = 'Eksik evrak mesajı gönder';
+        missingDocButton.addEventListener('click', () => handlers.onOpenMissingDocuments(application, missingDocButton));
+        pdfActions.append(missingDocButton);
+    }
     section.append(pdfActions);
+    const queueItem = state.result?.items?.find((item) => item?.id === application.id) || null;
+    const missingDocBanner = createMissingDocumentDetailBanner(
+        document,
+        state.missingDocuments || state.detail?.missingDocuments,
+        { record: application, queueItem }
+    );
+    if (missingDocBanner) section.append(missingDocBanner);
     if (state.fieldEditNotice) {
         const notice = createText(document, 'p', 'staff-application-notice staff-field-edit-notice', state.fieldEditNotice);
         notice.setAttribute('role', 'status');
@@ -1408,6 +1435,9 @@ function createStaffApplicationsApi() {
         readApplicationDetail(applicationId, signal) {
             return request(`/api/staff/applications/${encodeURIComponent(applicationId)}`, { signal });
         },
+        readMissingDocuments(applicationId, signal) {
+            return request(`/api/staff/missing-documents?recordKind=online&recordId=${encodeURIComponent(applicationId)}`, { signal });
+        },
         // Same detail request as readApplicationDetail; the batch pre-review gate checks for this name.
         getApplication(applicationId, signal) {
             return request(`/api/staff/applications/${encodeURIComponent(applicationId)}`, { signal });
@@ -1530,7 +1560,8 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
         batchPreReview: { running: false, stopRequested: false, stopped: false, done: 0, total: 0, clean: 0, warning: 0, highRisk: 0, skipped: 0, message: null },
         // Queue row whose reason card (Ön Kontrol Nedenleri) is open; null when none is.
         openPreReviewCardId: null,
-        query: { q: '', status: 'all', from_date: '', to_date: '', pre_review: 'all', page: 1, page_size: 25 }
+        missingDocuments: null,
+        query: { q: '', status: 'all', from_date: '', to_date: '', pre_review: 'all', reminder: 'all', page: 1, page_size: 25 }
     };
     let queueRequestId = 0;
     let searchTimer = null;
@@ -1600,6 +1631,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             onUpdateFieldDraft: fieldEditController.updateDraftValue,
             onSaveFieldEdit: fieldEditController.saveEdit,
             onCancelFieldEdit: fieldEditController.cancelEdit,
+            onOpenMissingDocuments: openMissingDocuments,
             onReadEIkametNo: typeof api?.createArchiveManifest === 'function'
                 ? (applicationId, signal) => readRegistrationNumberFromForm({ applicationId, api, signal })
                 : null
@@ -2274,9 +2306,14 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
     function scheduleSearch(query, debounce) {
         queueRequestId += 1;
         if (searchTimer !== null) document.defaultView.clearTimeout(searchTimer);
-        state.query = { ...state.query, ...query, page: 1 };
+        state.query = {
+            ...state.query,
+            ...query,
+            reminder: query.reminder === 'due' ? 'due' : 'all',
+            page: 1
+        };
         if (!debounce) {
-            void submitSearch(query);
+            void submitSearch(state.query);
             return;
         }
         searchTimer = document.defaultView.setTimeout(() => {
@@ -2284,12 +2321,21 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             if (state.view === 'queue') void submitSearch(state.query);
         }, 250);
     }
-    async function submitSearch({ q, status, from_date, to_date, pre_review: preReview }) {
+    async function submitSearch({ q, status, from_date, to_date, pre_review: preReview, reminder }) {
         if (searchTimer !== null) document.defaultView.clearTimeout(searchTimer);
         searchTimer = null;
         if (state.actionPending) return;
         state.openPreReviewCardId = null;
-        state.query = { ...state.query, q, status, from_date, to_date, pre_review: preReview ?? state.query.pre_review, page: 1 };
+        state.query = {
+            ...state.query,
+            q,
+            status,
+            from_date,
+            to_date,
+            pre_review: preReview ?? state.query.pre_review,
+            reminder: reminder === 'due' ? 'due' : 'all',
+            page: 1
+        };
         await loadQueue();
     }
     async function changePage(page) {
@@ -2324,6 +2370,39 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
         const targetDoc = detail?.documents?.find((doc) => doc.code === documentCode);
         if (targetDoc) void openPreview(targetDoc, applicationId);
     }
+    async function loadDetailMissingDocuments(applicationId) {
+        if (typeof api.readMissingDocuments !== 'function') return;
+        const app = state.detail?.application;
+        if (!app || app.id !== applicationId || !isMissingDocumentsEligible(app)) return;
+        try {
+            const summary = await api.readMissingDocuments(applicationId);
+            if (state.view === 'detail' && state.detail?.application?.id === applicationId) {
+                state.missingDocuments = summary;
+                render();
+            }
+        } catch {
+            // Missing-documents summary is supplementary on detail load.
+        }
+    }
+    function openMissingDocuments(application, trigger) {
+        if (!application?.id || !isMissingDocumentsEligible(application)) return;
+        openMissingDocumentDialog(document, {
+            recordKind: 'online',
+            recordId: application.id,
+            trigger,
+            fetcher: api?.missingDocumentsFetcher || services?.fetcher,
+            onEditPhone: isApplicationFieldEditingAllowed(application)
+                ? () => fieldEditController.beginEdit('phone')
+                : null,
+            onUpdated: async (updated) => {
+                if (state.detail?.application?.id === application.id) {
+                    state.missingDocuments = updated;
+                }
+                await refreshDetail();
+                await refreshQueueSnapshot();
+            }
+        });
+    }
     async function openDetail(applicationId) {
         if (state.actionPending || state.fieldEdit?.pending) return;
         queueRequestId += 1;
@@ -2334,6 +2413,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
         state.resubmissionDocument = null;
         state.resubmissionReason = '';
         state.openPreReviewCardId = null;
+        state.missingDocuments = null;
         if (!state.preReview.running) state.preReview = { running: false, progress: null, message: null, error: null };
         state.view = 'detail';
         state.loading = true;
@@ -2348,6 +2428,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
         }
         state.loading = false;
         render();
+        void loadDetailMissingDocuments(applicationId);
         // Applications without a saved Ön Kontrol are checked as soon as their detail is shown.
         if (state.detail && !state.detail.application.pre_review_level && canRunPreReview
             && !state.preReview.running && !state.actionPending) {
@@ -2367,6 +2448,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
                 : 'Güncel başvuru durumu alınamadı. Listeyi yenileyip tekrar deneyin.';
         }
         render();
+        void loadDetailMissingDocuments(applicationId);
         if (scrollY > 0) document.defaultView?.scrollTo?.({ top: scrollY, behavior: 'instant' });
     }
     async function refreshQueueSnapshot() {
@@ -2655,6 +2737,9 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
     }
 
     function readActionError(error) {
+        if (error?.code === 'MISSING_DOCUMENTS_OPEN') {
+            return MISSING_DOCUMENTS_OPEN_ERROR;
+        }
         if (error?.code === 'DOCUMENT_REVIEW_CONFLICT' || error?.code === 'APPLICATION_STATE_CONFLICT') {
             return 'Başvuru veya belge başka bir işlem nedeniyle değişti. Güncel durumu yeniden yüklendi.';
         }
@@ -2835,7 +2920,9 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             state.actionPending = null;
             await loadQueue();
         } catch (error) {
-            state.archiveError = error?.message || 'Başvuru durumu güncellenemedi.';
+            state.archiveError = error?.code === 'MISSING_DOCUMENTS_OPEN'
+                ? MISSING_DOCUMENTS_OPEN_ERROR
+                : (error?.message || 'Başvuru durumu güncellenemedi.');
         } finally {
             state.actionPending = null;
             render();
@@ -2857,7 +2944,9 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             state.actionPending = null;
             await loadQueue();
         } catch (error) {
-            state.archiveError = error?.message || 'Başvuru durumu güncellenemedi.';
+            state.archiveError = error?.code === 'MISSING_DOCUMENTS_OPEN'
+                ? MISSING_DOCUMENTS_OPEN_ERROR
+                : (error?.message || 'Başvuru durumu güncellenemedi.');
         } finally {
             state.actionPending = null;
             render();
@@ -2934,7 +3023,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
                 state.resubmissionReason = '';
                 state.view = 'queue';
                 state.detail = null;
-                state.query = { ...state.query, q: referenceNumber, status: 'all', from_date: '', to_date: '', page: 1 };
+                state.query = { ...state.query, q: referenceNumber, status: 'all', from_date: '', to_date: '', reminder: 'all', page: 1 };
                 await loadQueue();
                 if (state.view !== 'queue') return;
                 const wanted = referenceNumber.toUpperCase();

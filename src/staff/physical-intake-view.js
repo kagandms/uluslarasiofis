@@ -1,11 +1,12 @@
 import { PHYSICAL_STATUS_LABELS, PHYSICAL_PDF_EDIT_STATUSES } from '../config/physical-statuses.js';
 import { renderPhysicalReceiptDialog, closePhysicalReceiptDialog } from './physical-receipt-dialog.js';
 import { renderPhysicalReceiptDraft, renderPhysicalReceiptControls } from './physical-receipt-view.js';
-import { createApplicationQueueTable, createStatusWithMigrationBadge, formatQueueDate } from './application-queue-table.js';
+import { createApplicationQueueTable, createStatusWithMigrationBadge, createStudentNameWithMissingDocBadge, formatQueueDate } from './application-queue-table.js';
 import { buildPhysicalPdfUrl } from './physical-intake-client.js';
 import { bindPhysicalUppercaseInput } from './physical-uppercase-input.js';
 import { createApplicationQueueFilters } from './application-queue-filters.js';
 import { PHYSICAL_RECEIPT_TEMPLATE_VERSION } from '../shared/physical-receipt-version.js';
+import { createMissingDocumentDetailBanner, isMissingDocumentsEligible } from './missingDocumentDialog.js';
 
 const STATUS_LABELS = PHYSICAL_STATUS_LABELS;
 const FILTERS = [
@@ -67,7 +68,7 @@ function formatDeliveryDate(document, item) {
 
 function createFilters(document, state, handlers) {
     const form = createApplicationQueueFilters(document, {
-        query: state.query || { q: '', status: 'all', from_date: '', to_date: '' },
+        query: state.query || { q: '', status: 'all', from_date: '', to_date: '', reminder: 'all' },
         statusOptions: FILTERS,
         idPrefix: 'staff-physical',
         disabled: Boolean(state.loading),
@@ -76,14 +77,18 @@ function createFilters(document, state, handlers) {
     const search = form.querySelector('[name="q"]');
     /* Çevrimiçi listeyle aynı canlı arama ve anlık filtreleme davranışını uygular. */
     if (typeof handlers.queryChange === 'function') {
-        const readQuery = () => ({
-            q: search?.value || '',
-            status: form.elements.namedItem('status')?.value || 'all',
-            from_date: form.elements.namedItem('from_date')?.value || '',
-            to_date: form.elements.namedItem('to_date')?.value || ''
-        });
+        const readQuery = () => {
+            const query = {
+                q: search?.value || '',
+                status: form.elements.namedItem('status')?.value || 'all',
+                from_date: form.elements.namedItem('from_date')?.value || '',
+                to_date: form.elements.namedItem('to_date')?.value || ''
+            };
+            if (form.elements.namedItem('reminder')?.checked) query.reminder = 'due';
+            return query;
+        };
         search?.addEventListener('input', () => handlers.queryChange(readQuery(), true));
-        form.querySelectorAll('select, input[type="date"]').forEach((input) => {
+        form.querySelectorAll('select, input[type="date"], input[type="checkbox"]').forEach((input) => {
             input.addEventListener('change', () => handlers.queryChange(readQuery(), false));
         });
     }
@@ -168,7 +173,7 @@ function renderQueue(document, panel, options) {
         values: item => [
             item.passport_number || '—',
             item.tracking_reference || '—',
-            [item.first_name, item.last_name].filter(Boolean).join(' ') || '—',
+            createStudentNameWithMissingDocBadge(document, [item.first_name, item.last_name].filter(Boolean).join(' ') || '—', item),
             formatDeliveryDate(document, item),
             item.processing_closed_at
                 ? 'Ofis işlemi kapalı'
@@ -196,7 +201,7 @@ function renderQueue(document, panel, options) {
                     action: 'download-physical-pdf',
                     isDisabled: isDeleting || !item.current_pdf_id,
                     ariaLabel: 'Güncel PDF’i indir',
-                    run: () => (document.defaultView || window).open(buildPhysicalPdfUrl(item.id, item.current_pdf_id, 'download'), '_blank', 'noopener')
+                    run: () => document.defaultView?.open(buildPhysicalPdfUrl(item.id, item.current_pdf_id, 'download'), '_blank', 'noopener')
                 },
                 {
                     label: isDeleting ? 'Siliniyor…' : 'Sil',
@@ -358,6 +363,27 @@ function renderDetail(document, panel, options) {
     deleteBtn.setAttribute('aria-label', `${studentName || intake.tracking_reference || 'Fiziksel teslim'} kaydını kalıcı olarak sil`);
     actions.append(deleteBtn);
     panel.append(actions);
+    const queueItem = state.result?.items?.find((item) => item?.id === intake.id) || null;
+    const missingDocBanner = createMissingDocumentDetailBanner(
+        document,
+        state.missingDocuments || detail.missingDocuments,
+        { record: intake, queueItem }
+    );
+    if (missingDocBanner) panel.append(missingDocBanner);
+    if (isMissingDocumentsEligible(intake) && typeof handlers.openMissingDocuments === 'function') {
+        const missingDocRow = document.createElement('div');
+        missingDocRow.className = 'physical-missing-doc-actions';
+        const missingDocBtn = button(
+            document,
+            'Eksik evrak mesajı gönder',
+            (event) => { handlers.openMissingDocuments(intake, event?.currentTarget || null); },
+            'btn btn-outline'
+        );
+        missingDocBtn.dataset.action = 'open-missing-documents-dialog';
+        missingDocBtn.disabled = isDeleting;
+        missingDocRow.append(missingDocBtn);
+        panel.append(missingDocRow);
+    }
     if (!intake.current_pdf_id) panel.append(text(document, 'p', 'Dijital dosya PDF’i henüz eklenmedi. Fiziksel evrakın işlem durumunu güncelleyebilirsiniz.'));
     if (intake.rejection_reason) panel.append(text(document, 'p', `Ret gerekçesi: ${intake.rejection_reason}`));
     if (state.isRejecting) panel.append(createRejectionForm(document, { state, handlers }));
