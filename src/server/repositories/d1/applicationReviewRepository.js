@@ -1,4 +1,5 @@
 import { OFFICIAL_APPLICATION_RETENTION_DAYS } from '../../../config/constants.js';
+import { hasMissingDocumentCasesTable } from './missingDocumentsReader.js';
 import { findCurrentResubmissionTarget } from './resubmission-review-target.js';
 
 const MILLISECONDS_PER_DAY = 24 * 60 * 60 * 1000;
@@ -65,11 +66,18 @@ export function createApplicationReviewRepository(database, notes) {
             const isTerminal = isCompleted || targetStatus === 'rejected';
             const terminalAt = isTerminal ? now : null;
             const retentionDueAt = isTerminal ? addUtcDays(now, OFFICIAL_APPLICATION_RETENTION_DAYS) : null;
+            const hasMissingDocsTable = await hasMissingDocumentCasesTable(database);
+            const missingDocumentsGuard = hasMissingDocsTable && targetStatus === 'sent_to_migration'
+                ? ` AND NOT EXISTS (
+                    SELECT 1 FROM missing_document_cases
+                    WHERE record_kind = 'online' AND record_id = applications.id AND closed_at IS NULL
+                )`
+                : '';
             const statements = [
                 database.prepare(`
                     UPDATE applications SET status = ?, updated_at = ?, last_activity_at = ?,
                         terminal_at = ?, retention_due_at = ?
-                    WHERE id = ? AND status = ? AND updated_at = ?
+                    WHERE id = ? AND status = ? AND updated_at = ?${missingDocumentsGuard}
                 `).bind(targetStatus, now, now, terminalAt, retentionDueAt,
                     applicationId, currentStatus, expectedUpdatedAt)
             ];
@@ -176,6 +184,17 @@ export function createApplicationReviewRepository(database, notes) {
                           )
                     `).bind(applicationId, applicationId, targetStatus, now));
                 }
+            }
+            if (hasMissingDocsTable && isTerminal) {
+                statements.push(database.prepare(`
+                    UPDATE missing_document_cases
+                    SET closed_at = ?, closed_by_staff_id = ?, close_reason = 'record_closed'
+                    WHERE record_kind = 'online' AND record_id = ? AND closed_at IS NULL
+                      AND EXISTS (
+                        SELECT 1 FROM applications
+                        WHERE id = ? AND status = ? AND updated_at = ?
+                      )
+                `).bind(now, staffId, applicationId, applicationId, targetStatus, now));
             }
             const results = await database.batch(statements);
             const auditIndex = targetStatus === 'rejected' ? 2 : 1;

@@ -1,5 +1,9 @@
 import { ApiError } from '../domain/errors.js';
-import { MAX_MIGRATION_SYNC_APPLY_ITEMS, buildMigrationSyncPlan } from '../domain/migrationSync.js';
+import {
+    MAX_MIGRATION_SYNC_APPLY_ITEMS,
+    buildMigrationSyncPlan,
+    isMissingDocumentsDeliveredStatus
+} from '../domain/migrationSync.js';
 import { createMigrationSyncRepository } from '../repositories/d1/migrationSyncRepository.js';
 import {
     MAX_BATCH_BYTES,
@@ -635,6 +639,9 @@ async function applyMigrationSync(request, environment, requestId, staff) {
     const portalByKey = new Map(
         portalRecords.map((record) => [`${record.record_kind}:${record.record_id}`, record])
     );
+    const auditRowByAppNumber = new Map(
+        auditRows.map((row) => [String(row.application_number || '').trim(), row])
+    );
 
     const applied = [];
     const conflicts = [];
@@ -694,6 +701,9 @@ async function applyMigrationSync(request, environment, requestId, staff) {
         }
 
         const now = new Date().toISOString();
+        const matchedAuditRow = auditRowByAppNumber.get(planned.application_number);
+        const closeMissingDocumentsCase = planned.target_state === 'reviewing'
+            && isMissingDocumentsDeliveredStatus(matchedAuditRow?.application_status);
         try {
             const ok = planned.record_kind === 'online'
                 ? await repository.applyOnlineItem({
@@ -708,7 +718,8 @@ async function applyMigrationSync(request, environment, requestId, staff) {
                     importId,
                     staffId: staff.id,
                     now,
-                    requestId
+                    requestId,
+                    closeMissingDocumentsCase
                 })
                 : await repository.applyPhysicalItem({
                     recordId: planned.record_id,
@@ -722,7 +733,8 @@ async function applyMigrationSync(request, environment, requestId, staff) {
                     importId,
                     staffId: staff.id,
                     now,
-                    requestId
+                    requestId,
+                    closeMissingDocumentsCase
                 });
             if (ok) {
                 applied.push({

@@ -1,3 +1,5 @@
+import { hasMissingDocumentCasesTable } from './missingDocumentsReader.js';
+
 const D1_IN_CHUNK_SIZE = 90;
 
 function chunkValues(values, size = D1_IN_CHUNK_SIZE) {
@@ -122,6 +124,23 @@ export function createMigrationSyncRepository(database) {
          * @returns {Promise<Array<object>>} Combined portal records.
          */
         async listPortalRecordsForSync({ includePhysical = true, studentNumbers } = {}) {
+            const hasMissingDocsTable = await hasMissingDocumentCasesTable(database);
+            const onlineMissingCaseExpr = hasMissingDocsTable
+                ? `EXISTS (
+                           SELECT 1 FROM missing_document_cases AS mdc
+                           WHERE mdc.record_kind = 'online'
+                             AND mdc.record_id = applications.id
+                             AND mdc.closed_at IS NULL
+                       )`
+                : '0';
+            const physicalMissingCaseExpr = hasMissingDocsTable
+                ? `EXISTS (
+                           SELECT 1 FROM missing_document_cases AS mdc
+                           WHERE mdc.record_kind = 'physical'
+                             AND mdc.record_id = physical_intakes.id
+                             AND mdc.closed_at IS NULL
+                       )`
+                : '0';
             const buildOnlineSql = (studentFilterClause = '') => `
                 SELECT 'online' AS record_kind,
                        applications.id AS record_id,
@@ -143,7 +162,8 @@ export function createMigrationSyncRepository(database) {
                        states.deadline AS overlay_deadline,
                        states.goc_last_query_at AS overlay_goc_last_query_at,
                        states.application_number AS overlay_application_number,
-                       states.import_id AS overlay_import_id
+                       states.import_id AS overlay_import_id,
+                       ${onlineMissingCaseExpr} AS has_open_missing_case
                 FROM applications
                 JOIN students ON students.id = applications.student_id
                 LEFT JOIN migration_office_states AS states
@@ -173,7 +193,8 @@ export function createMigrationSyncRepository(database) {
                        states.deadline AS overlay_deadline,
                        states.goc_last_query_at AS overlay_goc_last_query_at,
                        states.application_number AS overlay_application_number,
-                       states.import_id AS overlay_import_id
+                       states.import_id AS overlay_import_id,
+                       ${physicalMissingCaseExpr} AS has_open_missing_case
                 FROM physical_intakes
                 LEFT JOIN migration_office_states AS states
                   ON states.record_kind = 'physical' AND states.record_id = physical_intakes.id
@@ -234,6 +255,7 @@ export function createMigrationSyncRepository(database) {
             staffId,
             now,
             requestId,
+            closeMissingDocumentsCase = false,
             auditId = crypto.randomUUID(),
             documentsAuditId = crypto.randomUUID()
         }) {
@@ -358,6 +380,7 @@ export function createMigrationSyncRepository(database) {
                 );
             }
 
+            const overlayIndex = statements.length - 1;
             statements.push(
                 database.prepare(`
                     INSERT INTO audit_events (
@@ -374,10 +397,22 @@ export function createMigrationSyncRepository(database) {
                     now
                 )
             );
+            const auditIndex = statements.length - 1;
+
+            if (closeMissingDocumentsCase && await hasMissingDocumentCasesTable(database)) {
+                statements.push(
+                    database.prepare(`
+                        UPDATE missing_document_cases
+                        SET closed_at = ?, closed_by_staff_id = ?, close_reason = 'migration_reported_delivered'
+                        WHERE record_kind = 'online'
+                          AND record_id = ?
+                          AND closed_at IS NULL
+                          AND EXISTS (SELECT 1 FROM audit_events WHERE id = ?)
+                    `).bind(now, staffId, recordId, auditId)
+                );
+            }
 
             const results = await database.batch(statements);
-            const overlayIndex = statements.length - 2;
-            const auditIndex = statements.length - 1;
             const statusOk = !needsStatusUpdate || results[0]?.meta?.changes === 1;
             return statusOk
                 && results[overlayIndex]?.meta?.changes === 1
@@ -402,6 +437,7 @@ export function createMigrationSyncRepository(database) {
             staffId,
             now,
             requestId,
+            closeMissingDocumentsCase = false,
             auditId = crypto.randomUUID()
         }) {
             const finalStatus = targetState === 'approved' ? 'migration_approved' : 'sent_to_migration';
@@ -474,6 +510,7 @@ export function createMigrationSyncRepository(database) {
                 );
             }
 
+            const overlayIndex = statements.length - 1;
             statements.push(
                 database.prepare(`
                     INSERT INTO audit_events (
@@ -489,10 +526,22 @@ export function createMigrationSyncRepository(database) {
                     now
                 )
             );
+            const auditIndex = statements.length - 1;
+
+            if (closeMissingDocumentsCase && await hasMissingDocumentCasesTable(database)) {
+                statements.push(
+                    database.prepare(`
+                        UPDATE missing_document_cases
+                        SET closed_at = ?, closed_by_staff_id = ?, close_reason = 'migration_reported_delivered'
+                        WHERE record_kind = 'physical'
+                          AND record_id = ?
+                          AND closed_at IS NULL
+                          AND EXISTS (SELECT 1 FROM audit_events WHERE id = ?)
+                    `).bind(now, staffId, recordId, auditId)
+                );
+            }
 
             const results = await database.batch(statements);
-            const overlayIndex = statements.length - 2;
-            const auditIndex = statements.length - 1;
             const statusOk = !needsStatusUpdate || results[0]?.meta?.changes === 1;
             return statusOk
                 && results[overlayIndex]?.meta?.changes === 1
