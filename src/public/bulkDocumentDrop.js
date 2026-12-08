@@ -69,7 +69,7 @@ async function safeReadFileContent(readFileText, file) {
  * @param {object} [options]
  * @param {Array<{ code: string, label: string }>} [options.requirements] Available document slots for this application.
  * @param {(file: File) => Promise<string|{ text: string, mrzText?: string, pageCount?: number }>} [options.readFileText] Extracts text from a file.
- * @param {(code: string, files: File[]) => void|Promise<void>} [options.onAssign] Callback invoked per assigned code on confirmation.
+ * @param {(code: string, files: File[]) => void|object|Promise<void|object>} [options.onAssign] Callback invoked per assigned code on confirmation; may return `{ uploadedFiles?, skippedFiles?, failedFiles?, errorMessage? }`.
  * @param {string} [options.locale] UI locale (`tr`, `en`, `ru`, `tk`, `ar`).
  * @returns {{ destroy: () => void, addFiles: (files: FileList|File[]) => Promise<void>, getItems: () => Array<object> }}
  */
@@ -360,23 +360,65 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
         }
         for (const item of assignedItems) {
             if (!grouped.has(item.assignedCode)) grouped.set(item.assignedCode, []);
-            grouped.get(item.assignedCode).push(item.file);
+            grouped.get(item.assignedCode).push(item);
         }
+
+        const uploadedItemIds = new Set();
+        const errorMessages = [];
+        let hasIncompleteAssignment = false;
 
         try {
             if (typeof onAssign === 'function') {
-                for (const [code, files] of grouped.entries()) {
-                    if (files.length > 0) {
-                        await onAssign(code, files);
+                for (const [code, itemsForCode] of grouped.entries()) {
+                    if (itemsForCode.length === 0) continue;
+                    const result = await onAssign(code, itemsForCode.map((item) => item.file));
+                    if (state.destroyed) return;
+                    const hasDetailedResult = result && typeof result === 'object'
+                        && (Array.isArray(result.uploadedFiles) || Array.isArray(result.skippedFiles) || Array.isArray(result.failedFiles));
+                    if (hasDetailedResult) {
+                        const remainingUploaded = [...(result.uploadedFiles || [])];
+                        for (const item of itemsForCode) {
+                            const matchIndex = remainingUploaded.indexOf(item.file);
+                            if (matchIndex !== -1) {
+                                remainingUploaded.splice(matchIndex, 1);
+                                uploadedItemIds.add(item.id);
+                            }
+                        }
+                        if (typeof result.errorMessage === 'string' && result.errorMessage.trim()) {
+                            errorMessages.push(result.errorMessage.trim());
+                            hasIncompleteAssignment = true;
+                        } else if ((result.failedFiles?.length > 0) || (result.skippedFiles?.length > 0)) {
+                            hasIncompleteAssignment = true;
+                        }
+                    } else {
+                        for (const item of itemsForCode) {
+                            uploadedItemIds.add(item.id);
+                        }
                     }
+                }
+            } else {
+                for (const item of assignedItems) {
+                    uploadedItemIds.add(item.id);
                 }
             }
             if (state.destroyed) return;
-            state.items = state.items.filter((item) => item.assignedCode === '');
-            state.statusText = formatTemplate(messages.confirmSuccess, { count: assignedItems.length });
-            state.statusSuccess = true;
+            state.items = state.items.filter((item) => !uploadedItemIds.has(item.id));
+            const uploadedCount = uploadedItemIds.size;
+            if (hasIncompleteAssignment) {
+                state.errorText = errorMessages.length > 0 ? errorMessages.join(' ') : messages.confirmError;
+                if (uploadedCount > 0) {
+                    state.statusText = formatTemplate(messages.confirmSuccess, { count: uploadedCount });
+                    state.statusSuccess = true;
+                } else {
+                    updateSummaryStatus();
+                }
+            } else {
+                state.statusText = formatTemplate(messages.confirmSuccess, { count: uploadedCount });
+                state.statusSuccess = true;
+            }
         } catch {
             if (state.destroyed) return;
+            state.items = state.items.filter((item) => !uploadedItemIds.has(item.id));
             state.errorText = messages.confirmError;
             updateSummaryStatus();
         } finally {

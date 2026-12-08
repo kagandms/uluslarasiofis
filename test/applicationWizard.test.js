@@ -1173,7 +1173,7 @@ test('wizard retries an ambiguous finalize on the same intent and exposes progre
     root.querySelector('#application-step-form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(state.step, 2);
-    const input = root.querySelector('input[type="file"]');
+    const input = root.querySelector('[data-document-code="passport"] input[type="file"]');
     Object.defineProperty(input, 'files', { configurable: true, value: [new window.File(['pdf'], 'passport.pdf', { type: 'application/pdf' })] });
     input.dispatchEvent(new window.Event('change', { bubbles: true }));
     await new Promise((resolve) => setImmediate(resolve));
@@ -2001,7 +2001,7 @@ test('step 1 renders transition choice cards progressively with identical field 
     document.defaultView.close();
 });
 
-test('step 2 documents renders an empty bulk drag-and-drop mount point at the top', async () => {
+test('step 2 documents mounts the bulk drag-and-drop component at the top', async () => {
     const { document, root, state } = await createFingerprintWizard('registered', 'FP-A/42');
     await submitWizard(root);
 
@@ -2010,8 +2010,121 @@ test('step 2 documents renders an empty bulk drag-and-drop mount point at the to
     const mount = form.querySelector('[data-bulk-document-drop]');
     assert.ok(mount);
     assert.equal(form.firstElementChild, mount);
-    assert.equal(mount.childNodes.length, 0);
+    assert.ok(mount.querySelector('section.bulk-drop[data-bulk-document-drop="true"]'));
     document.defaultView.close();
+});
+
+test('ordinary per-slot upload refreshes progress bar, readiness summary, issue links, and Continue button without clearing bulk-drop items', async () => {
+    const { document, root, state, api } = await createFingerprintWizard('registered', 'FP-A/42');
+    const window = document.defaultView;
+    let requirements = createFingerprintRequirements();
+    let releasePut = null;
+    let releaseFinalize = null;
+    api.readCurrentStudentDocumentRequirements = async () => ({
+        requirements: requirements.map((entry) => ({ ...entry }))
+    });
+    api.createStudentDocumentUploadIntent = async (code) => ({
+        upload: { intent_id: `intent-${code}`, method: 'PUT', url: 'https://r2.invalid', required_headers: {} }
+    });
+    api.putStudentDocumentDirect = (upload, file, options) => {
+        options.onProgress(65);
+        return new Promise((resolve) => { releasePut = resolve; });
+    };
+    api.finalizeStudentDocumentUpload = (intentId) => {
+        const code = intentId.replace('intent-', '');
+        return new Promise((resolve) => {
+            releaseFinalize = () => {
+                requirements = requirements.map((entry) => (
+                    entry.code === code
+                        ? {
+                            ...entry,
+                            filename: `${code}.pdf`,
+                            upload_status: 'finalized',
+                            revision_number: 1,
+                            revision_status: 'submitted',
+                            scan_status: 'pending'
+                        }
+                        : entry
+                ));
+                resolve({ code, revision_number: 1 });
+            };
+        });
+    };
+
+    await submitWizard(root);
+    assert.equal(state.step, 2);
+
+    const bulkZone = root.querySelector('[data-bulk-document-drop] [data-drop-zone]');
+    const dropEvent = new window.Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(dropEvent, 'dataTransfer', {
+        value: { files: [new window.File([new Uint8Array([1, 2, 3])], 'queued-photo.jpg', { type: 'image/jpeg' })] }
+    });
+    bulkZone.dispatchEvent(dropEvent);
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(root.querySelectorAll('[data-group="unmatched"] .bulk-drop-item').length, 1);
+
+    const readContinueButton = () => root.querySelector('#application-step-form button[type="submit"]');
+    const readReadinessText = () => root.querySelector('[data-document-readiness]').textContent;
+    const readIssueTargets = () => [...root.querySelectorAll('[data-document-readiness] [data-action="focus-document"]')]
+        .map((link) => link.dataset.targetDocument);
+
+    assert.equal(readContinueButton().disabled, true);
+    assert.match(readReadinessText(), /0’si yüklendi/u);
+    assert.deepEqual(readIssueTargets(), ['passport', 'residence_card']);
+
+    const passportInput = root.querySelector('[data-document-code="passport"] input[type="file"]');
+    Object.defineProperty(passportInput, 'files', {
+        configurable: true,
+        value: [new window.File(['pdf'], 'passport.pdf', { type: 'application/pdf' })]
+    });
+    passportInput.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(state.uploads.passport.state, 'uploading');
+    assert.equal(root.querySelector('[data-document-code="passport"] progress')?.getAttribute('aria-valuenow'), '65');
+    assert.equal(readContinueButton().disabled, true);
+    assert.deepEqual(readIssueTargets(), ['passport', 'residence_card']);
+
+    releasePut();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(state.uploads.passport.state, 'verifying');
+    assert.equal(root.querySelector('[data-document-code="passport"] progress'), null);
+    assert.equal(root.querySelector('[data-document-code="passport"] .document-upload-status').dataset.status, 'pending');
+    assert.equal(readContinueButton().disabled, true);
+    assert.deepEqual(readIssueTargets(), ['passport', 'residence_card']);
+
+    releaseFinalize();
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(state.uploads.passport.state, 'complete');
+    assert.equal(root.querySelector('[data-document-code="passport"] .document-upload-status').dataset.status, 'success');
+    assert.match(readReadinessText(), /1’si yüklendi/u);
+    assert.deepEqual(readIssueTargets(), ['residence_card']);
+    assert.equal(readContinueButton().disabled, true);
+    assert.equal(root.querySelectorAll('[data-group="unmatched"] .bulk-drop-item').length, 1);
+
+    const cardInput = root.querySelector('[data-document-code="residence_card"] input[type="file"]');
+    Object.defineProperty(cardInput, 'files', {
+        configurable: true,
+        value: [new window.File(['pdf'], 'residence_card.pdf', { type: 'application/pdf' })]
+    });
+    cardInput.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await new Promise((resolve) => setImmediate(resolve));
+    releasePut();
+    await new Promise((resolve) => setImmediate(resolve));
+    releaseFinalize();
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(state.uploads.residence_card.state, 'complete');
+    assert.match(readReadinessText(), /2’si yüklendi/u);
+    assert.deepEqual(readIssueTargets(), []);
+    assert.equal(root.querySelector('[data-document-readiness] [data-i18n="documentContinueBlocked"]'), null);
+    assert.equal(readContinueButton().disabled, false);
+    assert.equal(root.querySelectorAll('[data-group="unmatched"] .bulk-drop-item').length, 1);
+
+    window.close();
 });
 
 test('getReviewReadiness maps missing fields, documents, and declaration to the 4-step indexes', () => {

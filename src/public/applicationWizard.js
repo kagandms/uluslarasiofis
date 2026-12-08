@@ -11,6 +11,8 @@ import { createMultiPageDocumentPdf } from './multiFileDocument.js';
 import { createDocumentCard, createDocumentPreviewLink, openRequirementDocumentComposer, updateDocumentUploadProgress } from './documentUploadCard.js';
 import { createApplicationPdfDownloadControl } from '../ui/applicationPdfDownloadControl.js';
 import { createApplicationRatingSection } from './applicationRating.js';
+import { mountBulkDocumentDrop } from './bulkDocumentDrop.js';
+import { createBulkDocumentTextReader } from './bulkDocumentText.js';
 
 export { createDocumentPreviewLink };
 
@@ -1320,6 +1322,7 @@ function restoreActiveControl(root, captured) {
 }
 
 function renderWizard(root, state) {
+    destroyBulkDocumentDrop(state);
     const document = root.ownerDocument;
     const messages = readMessages(document);
     if (state.isNewApplicationIntake && !state.application && !state.privacyNoticeAvailable) {
@@ -1464,17 +1467,108 @@ function updateProgress(root, code, task, state) {
     updateDocumentReadiness(root, state);
 }
 
+const SINGLE_FILE_LIMIT_MESSAGES = Object.freeze({
+    tr: Object.freeze({
+        uploaded: '{label} yalnızca tek dosya kabul ediyor; ilk dosya yüklendi, kalan {count} dosya yüklenmedi.',
+        failed: '{label} yalnızca tek dosya kabul ediyor; ilk dosya yüklenemedi ve kalan {count} dosya yüklenmedi.'
+    }),
+    en: Object.freeze({
+        uploaded: '{label} accepts a single file only; the first file was uploaded and the remaining {count} file(s) were not uploaded.',
+        failed: '{label} accepts a single file only; the first file failed to upload and the remaining {count} file(s) were not uploaded.'
+    }),
+    ru: Object.freeze({
+        uploaded: 'Поле «{label}» принимает только один файл; первый файл загружен, остальные ({count}) не загружены.',
+        failed: 'Поле «{label}» принимает только один файл; первый файл не удалось загрузить, остальные ({count}) не загружены.'
+    }),
+    tk: Object.freeze({
+        uploaded: '«{label}» diňe bir faýl kabul edýär; ilkinji faýl ýüklendi, galan {count} faýl ýüklenmedi.',
+        failed: '«{label}» diňe bir faýl kabul edýär; ilkinji faýl ýüklenmedi we galan {count} faýl ýüklenmedi.'
+    }),
+    ar: Object.freeze({
+        uploaded: 'يقبل حقل {label} ملفاً واحداً فقط؛ تم رفع الملف الأول ولم يُرفع {count} ملف/ملفات متبقية.',
+        failed: 'يقبل حقل {label} ملفاً واحداً فقط؛ تعذر رفع الملف الأول ولم يُرفع {count} ملف/ملفات متبقية.'
+    })
+});
+
+function formatSingleFileLimitMessage(locale, label, skippedCount, uploadedFirst) {
+    const templateGroup = SINGLE_FILE_LIMIT_MESSAGES[locale] || SINGLE_FILE_LIMIT_MESSAGES.tr;
+    const template = uploadedFirst ? templateGroup.uploaded : templateGroup.failed;
+    return template.replaceAll('{label}', String(label)).replaceAll('{count}', String(skippedCount));
+}
+
+function destroyBulkDocumentDrop(state) {
+    if (!state?.bulkDropController) return;
+    state.bulkDropController.destroy();
+    state.bulkDropController = null;
+}
+
+function buildBulkDropRequirements(requirements, messages) {
+    return (Array.isArray(requirements) ? requirements : []).map((requirement) => ({
+        code: requirement.code,
+        label: messages[requirement.label_key] || requirement.label || requirement.code
+    }));
+}
+
+function isSingleFileOnlyRequirement(requirement) {
+    if (!requirement) return false;
+    if (requirement.allow_multiple === false || requirement.multiple === false || requirement.max_files === 1) {
+        return true;
+    }
+    const accepted = Array.isArray(requirement.accepted_media_types) ? requirement.accepted_media_types : [];
+    return accepted.length > 0 && !accepted.includes('application/pdf');
+}
+
+async function handleBulkAssign(root, state, api, code, files, locale, messages) {
+    if (state.application?.status !== 'draft' || !Array.isArray(files) || files.length === 0) {
+        return { uploadedFiles: [], failedFiles: files || [] };
+    }
+    const requirement = state.requirements.find((item) => item.code === code);
+    if (!requirement || ['preparing', 'uploading', 'verifying'].includes(state.uploads[code]?.state)) {
+        return { uploadedFiles: [], failedFiles: files };
+    }
+    const isSingleOnly = isSingleFileOnlyRequirement(requirement);
+    const filesToUpload = isSingleOnly && files.length > 1 ? [files[0]] : files;
+    const skippedFiles = isSingleOnly && files.length > 1 ? files.slice(1) : [];
+    const task = await uploadRequirementFiles(root, state, api, code, filesToUpload);
+    const succeeded = task?.state === 'complete';
+    if (skippedFiles.length > 0) {
+        const label = messages[requirement.label_key] || requirement.code;
+        return {
+            uploadedFiles: succeeded ? filesToUpload : [],
+            failedFiles: succeeded ? [] : filesToUpload,
+            skippedFiles,
+            errorMessage: formatSingleFileLimitMessage(locale, label, skippedFiles.length, succeeded)
+        };
+    }
+    return {
+        uploadedFiles: succeeded ? filesToUpload : [],
+        failedFiles: succeeded ? [] : filesToUpload
+    };
+}
+
 function createDocumentsStep(document, state) {
     const messages = readMessages(document);
     const form = createWizardForm(document);
     const bulkDropMount = document.createElement('div');
     bulkDropMount.dataset.bulkDocumentDrop = '';
+    const allowUpload = state.application?.status === 'draft';
+    if (allowUpload) {
+        const locale = readActiveLocale(document);
+        const readFileText = state.readBulkFileText
+            || (state.readBulkFileText = createBulkDocumentTextReader({ loadPdfJs: state.loadPdfJs }));
+        state.bulkDropController = mountBulkDocumentDrop(bulkDropMount, {
+            requirements: buildBulkDropRequirements(state.requirements, messages),
+            locale,
+            readFileText,
+            onAssign: (code, files) => handleBulkAssign(state.root, state, state.api, code, files, locale, messages)
+        });
+    }
     const { section: readiness, readiness: status } = renderDocumentReadiness(document, state);
     const continueButton = createContinueButton(document, messages);
     continueButton.disabled = !status.canContinue;
     form.append(bulkDropMount, readiness);
     form.append(createDocumentList(document, state.requirements, state, {
-        allowUpload: state.application?.status === 'draft'
+        allowUpload
     }));
     form.append(continueButton);
     return form;
@@ -1767,20 +1861,17 @@ async function runUploadTask(code, task, state, api, root, { isRetry = false } =
     }
     task.abortController = null;
     task.state = 'verifying';
-    renderWizard(root, state);
+    updateDocumentCard(root, state, code);
     const result = await finalizeTask(code, task, state, api, root);
     if (result === 'failed' && isRetry) task.errorKey = createErrorKey({ code: 'NETWORK_ERROR' }, 'finalizeUnknown');
     updateDocumentCard(root, state, code);
 }
 
-async function handleFileSelection(root, state, api, input) {
-    if (state.application?.status !== 'draft') return;
-    const files = Array.from(input.files || []);
-    if (!files.length) return;
-    const code = input.dataset.documentCode;
-    input.value = '';
+async function uploadRequirementFiles(root, state, api, code, files) {
+    if (state.application?.status !== 'draft') return null;
+    if (!files.length) return null;
     const requirement = state.requirements.find((item) => item.code === code);
-    if (!requirement) return;
+    if (!requirement) return null;
     const isSingleAcceptedFile = files.length === 1 && requirement.accepted_media_types.includes(files[0].type);
     const task = { state: isSingleAcceptedFile ? 'selected' : 'preparing', progress: 0, file: null, intentId: null, abortController: null };
     state.uploads[code] = task;
@@ -1801,10 +1892,20 @@ async function handleFileSelection(root, state, api, input) {
             task.state = 'failed_upload';
             task.errorKey = createErrorKey(error, 'multiFileProcessingFailed');
             updateDocumentCard(root, state, code);
-            return;
+            return task;
         }
     }
     await runUploadTask(code, task, state, api, root);
+    return task;
+}
+
+async function handleFileSelection(root, state, api, input) {
+    if (state.application?.status !== 'draft') return;
+    const files = Array.from(input.files || []);
+    if (!files.length) return;
+    const code = input.dataset.documentCode;
+    input.value = '';
+    await uploadRequirementFiles(root, state, api, code, files);
 }
 
 async function handleDelete(root, state, api, code) {
@@ -1950,6 +2051,7 @@ async function handlePrevious(root, state) {
 }
 
 async function handleWizardClick(root, state, api, event) {
+    if (event.target?.closest?.('.bulk-drop')) return;
     const button = event.target.closest('[data-action]');
     if (!button) return;
     const code = button.closest('[data-document-code]')?.dataset.documentCode || button.dataset.targetDocument;
@@ -2053,6 +2155,7 @@ async function submitApplication(root, state, api) {
 
 function handleWizardInput(root, state, api, event) {
     const target = event?.target;
+    if (target?.closest?.('.bulk-drop')) return;
     if (target?.name === 'passport_number' && state.errorKey === 'passportIdentityAlreadyActive') {
         state.errorKey = null;
         root.querySelector('[role="alert"][data-i18n="passportIdentityAlreadyActive"]')?.remove();
@@ -2114,6 +2217,7 @@ function handleWizardInput(root, state, api, event) {
 
 function handleWizardChange(root, state, api, event) {
     const input = event.target;
+    if (input?.closest?.('.bulk-drop')) return;
     if (input instanceof root.ownerDocument.defaultView.HTMLInputElement && input.type === 'file') {
         void handleFileSelection(root, state, api, input);
         return;
@@ -2183,6 +2287,9 @@ export async function initializeApplicationWizard(root, api, options = {}) {
             ? api.navigateToTracking
             : (path) => root.ownerDocument.defaultView.location.assign(path),
         openPdfMergerModal: options.openPdfMergerModal,
+        bulkDropController: null,
+        readBulkFileText: typeof options.readFileText === 'function' ? options.readFileText : null,
+        loadPdfJs: typeof options.loadPdfJs === 'function' ? options.loadPdfJs : null,
         api
     };
     const guardUnsavedNavigation = (event) => {
