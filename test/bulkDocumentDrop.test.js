@@ -507,3 +507,27 @@ test('confirm uploads several slots at the same time instead of one by one', asy
     assert.equal(mount.querySelectorAll('.bulk-drop-item').length, 0);
     controller.destroy();
 });
+
+test('the biometric photo slot stays available for a second photo, while other slots stay one per file', async (context) => {
+    const { window, mount } = createDom(context);
+    const assignedCalls = [];
+    const controller = mountBulkDocumentDrop(mount, {
+        requirements: [...SAMPLE_REQUIREMENTS, { code: 'photographs', label: 'Biyometrik fotoğraflar (2 adet)' }],
+        locale: 'tr',
+        readFileText: async () => '',
+        onAssign: async (code, files) => assignedCalls.push([code, files.map((file) => file.name)])
+    });
+    await controller.addFiles([makeFile(window, 'foto-1.png', 'image/png'), makeFile(window, 'foto-2.png', 'image/png')]);
+    for (const name of ['foto-1.png', 'foto-2.png']) {
+        const select = [...mount.querySelectorAll('.bulk-drop-item')]
+            .find((el) => el.querySelector('.bulk-drop-file-name').textContent === name)
+            .querySelector('[data-bulk-select]');
+        assert.ok([...select.options].some((option) => option.value === 'photographs'), name);
+        select.value = 'photographs';
+        select.dispatchEvent(new window.Event('change', { bubbles: true }));
+    }
+    mount.querySelector('[data-action="confirm-assignments"]').click();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.deepEqual(assignedCalls, [['photographs', ['foto-1.png', 'foto-2.png']]]);
+    controller.destroy();
+});
