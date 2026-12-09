@@ -66,7 +66,7 @@ function createJsonResponse(payload, status = 200) {
 test('missing-document-messages.js defines upload status, office-only, and review strings in all 5 locales', () => {
     for (const locale of SUPPORTED_LOCALES) {
         const msg = MISSING_DOCUMENT_MESSAGES[locale];
-        assert.ok(msg.missingDocumentsUploadReviewNote, `${locale} missing missingDocumentsUploadReviewNote`);
+        assert.ok(msg.missingDocumentsBodyWithUpload, `${locale} missing missingDocumentsBodyWithUpload`);
         assert.ok(msg.missingDocumentsOfficeOnlyNote, `${locale} missing missingDocumentsOfficeOnlyNote`);
         assert.ok(msg.missingDocumentsStatusNotUploaded, `${locale} missing missingDocumentsStatusNotUploaded`);
         assert.ok(msg.missingDocumentsStatusPendingScan, `${locale} missing missingDocumentsStatusPendingScan`);
@@ -133,9 +133,10 @@ for (const locale of ['tr', 'en', 'ru', 'tk', 'ar']) {
             const block = root.querySelector('[data-missing-documents-block="true"]');
             assert.ok(block);
             assert.equal(block.dir, locale === 'ar' ? 'rtl' : 'ltr');
-            assert.equal(block.querySelector('.tracking-missing-documents-body')?.textContent, msg.missingDocumentsBody);
+            // With an upload button the body says "upload here or bring to the office" (approved 2026-12-09).
+            assert.equal(block.querySelector('.tracking-missing-documents-body')?.textContent, msg.missingDocumentsBodyWithUpload);
             assert.match(block.querySelector('.tracking-missing-documents-body')?.textContent, /09:00.*18:00/);
-            assert.equal(block.querySelector('[data-missing-doc-review-note="true"]')?.textContent, msg.missingDocumentsUploadReviewNote);
+            assert.equal(block.querySelectorAll('.tracking-missing-documents-body').length, 1, 'no second, contradicting sentence');
             assert.ok(block.querySelector('.tracking-missing-documents-deadline'));
             assert.ok(block.textContent.includes(MISSING_DOCUMENTS_OFFICE_ADDRESS));
 

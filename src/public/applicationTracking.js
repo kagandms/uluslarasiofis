@@ -140,10 +140,6 @@ export function createMissingDocumentsBlock(document, missingDocuments, locale =
 
     const heading = createTextElement(document, 'h3', 'tracking-missing-documents-title', msg.missingDocumentsTitle);
     heading.style.margin = '0';
-    const body = createTextElement(document, 'p', 'tracking-missing-documents-body', msg.missingDocumentsBody);
-    body.style.margin = '0';
-    section.append(heading, body);
-
     const docs = Array.isArray(missingDocuments?.documents) ? missingDocuments.documents : [];
     const findUploadableEligibility = (doc) => {
         if (!doc || doc.uploadable !== true || typeof doc.code !== 'string' || !doc.code.trim()) {
@@ -158,17 +154,13 @@ export function createMissingDocumentsBlock(document, missingDocuments, locale =
     };
     const hasAnyUploadable = docs.some((doc) => Boolean(findUploadableEligibility(doc)));
 
-    if (hasAnyUploadable && msg.missingDocumentsUploadReviewNote) {
-        const reviewNote = createTextElement(
-            document,
-            'p',
-            'tracking-missing-documents-review-note',
-            msg.missingDocumentsUploadReviewNote
-        );
-        reviewNote.dataset.missingDocReviewNote = 'true';
-        reviewNote.style.margin = '0';
-        section.append(reviewNote);
-    }
+    // With an upload button the student may upload or bring the documents; otherwise they must bring them
+    // (owner-approved wording, 2026-12-09).
+    const body = createTextElement(document, 'p', 'tracking-missing-documents-body',
+        hasAnyUploadable && msg.missingDocumentsBodyWithUpload ? msg.missingDocumentsBodyWithUpload : msg.missingDocumentsBody);
+    body.style.margin = '0';
+    if (hasAnyUploadable) body.dataset.missingDocReviewNote = 'true';
+    section.append(heading, body);
 
     if (docs.length > 0) {
         const list = document.createElement('ul');
