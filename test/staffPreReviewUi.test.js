@@ -1774,7 +1774,7 @@ test('runApplicationPreReview sets detectedKind only when confident (text layer 
         }
     });
     const textMismatch = await runApplicationPreReview({ ...mismatchTextInput, maxOcrPages: 0 });
-    assert.equal(textMismatch.overall_level, 'high_risk');
+    assert.equal(textMismatch.overall_level, 'warning');
     assert.deepEqual(textMismatch.by_code.passport.flags.map((flag) => flag.code), ['wrong_document_slot']);
 
     const { input: uncertainInput } = createRunnerInput({

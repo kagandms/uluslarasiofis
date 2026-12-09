@@ -78,9 +78,10 @@ test('AI or C2PA metadata is high risk from the flag or from metadata text', () 
     assert.equal(evaluateDocumentPreReview({ code: 'other', metadataText: 'Canon EOS R5' }, ctx).level, 'clean');
 });
 
-test('wrong document slot is high risk when detected kind mismatches the slot code', () => {
+test('wrong document slot is a warning when detected kind mismatches the slot code', () => {
+    // Warning level until staff confirm live precision (owner decision 2026-12-09).
     const result = evaluateDocumentPreReview({ code: 'passport', detectedKind: 'health_insurance' }, ctx);
-    assert.equal(result.level, 'high_risk');
+    assert.equal(result.level, 'warning');
     assert.deepEqual(codesOf(result), ['wrong_document_slot']);
     assert.equal(evaluateDocumentPreReview({ code: 'passport', detectedKind: 'passport' }, ctx).level, 'clean');
 });

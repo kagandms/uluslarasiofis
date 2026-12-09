@@ -231,7 +231,8 @@ function checkCommonRules(doc, env, flags) {
     }
     if (isNonEmptyString(doc.detectedKind) && isNonEmptyString(doc.code)
         && doc.detectedKind !== doc.code && !isPassportVisaPages(doc)) {
-        flags.push(makeFlag('wrong_document_slot', RISK_LEVELS.HIGH_RISK, MESSAGES.wrongSlot));
+        // Starts as a warning (owner decision 2026-12-09) until staff confirm its live precision.
+        flags.push(makeFlag('wrong_document_slot', RISK_LEVELS.WARNING, MESSAGES.wrongSlot));
     }
     const nameMismatch = isNonEmptyString(doc.extractedName) && isNonEmptyString(env.ctx.fullName)
         && !namesMatch(doc.extractedName, env.ctx.fullName);
