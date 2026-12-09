@@ -79,6 +79,8 @@ function abortThumbnailTasks(items) {
 
 // Slots uploaded at the same time on confirm (each slot's upload is independent).
 const BULK_UPLOAD_CONCURRENCY = 3;
+// Slots that take several separate files together (the two biometric photos are merged into one file).
+const MULTI_FILE_SLOT_CODES = new Set(['photographs']);
 
 /**
  * Mounts the standalone bulk drag-and-drop document matcher component into `element`.
@@ -206,12 +208,14 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
         const taken = new Set();
         for (const other of state.items) {
             if (other.id === ownerId) continue;
+            // (multi-file slots such as the photos are never hidden: owner review 2026-12-09)
             if (other.kind === 'combined-pdf') {
                 for (const page of other.pages) if (page.assignedCode) taken.add(page.assignedCode);
             } else if (other.assignedCode) {
                 taken.add(other.assignedCode);
             }
         }
+        MULTI_FILE_SLOT_CODES.forEach((code) => taken.delete(code));
         return taken;
     }
 
@@ -239,11 +243,12 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
             if (item.kind === 'combined-pdf') {
                 const own = new Set();
                 for (const page of item.pages) {
+                    if (MULTI_FILE_SLOT_CODES.has(page.assignedCode)) continue;
                     if (page.assignedCode && claimed.has(page.assignedCode)) page.assignedCode = '';
                     if (page.assignedCode) own.add(page.assignedCode);
                 }
                 own.forEach((code) => claimed.add(code));
-            } else if (item.assignedCode) {
+            } else if (item.assignedCode && !MULTI_FILE_SLOT_CODES.has(item.assignedCode)) {
                 if (claimed.has(item.assignedCode)) item.assignedCode = '';
                 else claimed.add(item.assignedCode);
             }
