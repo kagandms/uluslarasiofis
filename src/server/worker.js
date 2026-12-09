@@ -112,7 +112,7 @@ function withMetaWhatsAppProvider(environment) {
     } };
 }
 
-async function routeApi(request, environment, requestId, cache) {
+async function routeApi(request, environment, requestId, cache, executionContext = null) {
     const { pathname } = new URL(request.url);
     if (pathname === '/api/staff/admin/usage') {
         requireMethod(request, 'GET');
@@ -340,7 +340,7 @@ async function routeApi(request, environment, requestId, cache) {
     if (pathname === '/api/public/applications/current/submit') return submitCurrentApplication(request, environment, requestId);
     if (pathname === '/api/public/applications/current/declaration') return acceptCurrentApplicationDeclaration(request, environment, requestId);
     if (pathname === '/api/public/applications/current/contact-acknowledgement') {
-        return acceptCurrentContactAcknowledgement(request, environment, requestId);
+        return acceptCurrentContactAcknowledgement(request, environment, requestId, executionContext);
     }
     if (pathname === '/api/public/applications/current/documents') return readCurrentStudentDocumentRequirements(request, environment);
     if (pathname === '/api/public/applications/current/documents/resubmission-eligibility') {
@@ -394,7 +394,7 @@ async function routeApi(request, environment, requestId, cache) {
 }
 
 const worker = {
-    async fetch(request, environment) {
+    async fetch(request, environment, executionContext) {
         const redirectResponse = resolvePortalRedirect(request, environment);
         if (redirectResponse) return withSecurityHeaders(redirectResponse);
         const requestId = createRequestId();
@@ -406,7 +406,7 @@ const worker = {
         }
 
         try {
-            return withSecurityHeaders(safeRouteResponse(await routeApi(request, environment, requestId, globalThis.caches?.default), requestId));
+            return withSecurityHeaders(safeRouteResponse(await routeApi(request, environment, requestId, globalThis.caches?.default, executionContext), requestId));
         } catch (error) {
             const apiError = apiErrorFromUnknown(error);
             if (apiError.status >= 500) {

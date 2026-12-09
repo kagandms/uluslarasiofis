@@ -1,4 +1,4 @@
-import { formatApplicationTimestamp } from '../shared/application-timestamps.js';
+import { formatApplicationTimestamp, hasIntlDateLocale } from '../shared/application-timestamps.js';
 import { PUBLIC_MESSAGES, SESSION3_MESSAGES } from './i18n/messages.js';
 import { PHYSICAL_RECEIPT_MESSAGES } from './i18n/physical-receipt-messages.js';
 import { MISSING_DOCUMENT_MESSAGES } from './i18n/missing-document-messages.js';
@@ -51,6 +51,7 @@ function formatMissingDocumentDeadline(isoDate, locale) {
     if (!match) return isoDate.trim();
     const utcDate = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
     if (!Number.isFinite(utcDate.valueOf())) return isoDate.trim();
+    if (!hasIntlDateLocale(locale || 'tr')) return `${match[3]}.${match[2]}.${match[1]}`;
     try {
         return new Intl.DateTimeFormat(locale || 'tr', {
             dateStyle: 'long',

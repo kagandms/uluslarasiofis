@@ -12,6 +12,7 @@ import { createDocumentCard, createDocumentPreviewLink, openRequirementDocumentC
 import { createApplicationPdfDownloadControl } from '../ui/applicationPdfDownloadControl.js';
 import { createApplicationRatingSection } from './applicationRating.js';
 import { mountBulkDocumentDrop } from './bulkDocumentDrop.js';
+import { scheduleStepWaitOverlay } from './stepWaitOverlay.js';
 import { createBulkDocumentTextReader, createBulkDocumentThumbnailReader } from './bulkDocumentText.js';
 
 export { createDocumentPreviewLink };
@@ -2021,6 +2022,7 @@ async function saveStep(root, state, api) {
     state.errorKey = null;
     state.errorRequestId = null;
     state.isAdvancing = true;
+    const hideStepWait = scheduleStepWaitOverlay(root.ownerDocument, readActiveLocale(root.ownerDocument));
     let failureStage = 'application_save';
     try {
         let justCreatedDraft = false;
@@ -2095,6 +2097,7 @@ async function saveStep(root, state, api) {
         }
         if (error.code === 'APPLICATION_SESSION_REQUIRED') state.saveStatus = 'session_expired';
     } finally {
+        hideStepWait();
         state.isAdvancing = false;
         renderWizard(root, state);
     }

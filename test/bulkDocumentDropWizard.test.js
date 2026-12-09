@@ -416,7 +416,7 @@ test('pdfjs lazy-loads only on first PDF drop, images stay unmatched, and onAssi
     assert.equal(root.querySelector('.bulk-drop-status').textContent, '2 belge ilgili kutuya aktarıldı.');
 });
 
-test('multi-file assignment to a PDF-enabled slot combines files via existing per-slot multi-file uploader', async (context) => {
+test('a slot chosen for one dropped file is not offered to the others, so only that file uploads to it', async (context) => {
     const { window, root } = createDom(context, 'tr');
     const application = createDraftApplication({ wizard_step: 2 });
     const requirements = [createSampleRequirements()[0]]; // passport accepts PDF + images
@@ -449,23 +449,23 @@ test('multi-file assignment to a PDF-enabled slot combines files via existing pe
     dispatchDrop(window, root.querySelector('[data-drop-zone]'), [pdf1, pdf2]);
     await settle();
 
-    // Manually assign both unmatched PDFs to passport (re-query live select after each render)
+    // Assign the first PDF to passport; the second file's list no longer offers passport (owner decision 2026-12-09)
     const fileIds = [...root.querySelectorAll('[data-bulk-select]')].map((el) => el.dataset.fileId);
-    for (const fileId of fileIds) {
-        const select = root.querySelector(`[data-bulk-select][data-file-id="${fileId}"]`);
-        select.value = 'passport';
-        select.dispatchEvent(new window.Event('change', { bubbles: true }));
-    }
+    const firstSelect = root.querySelector(`[data-bulk-select][data-file-id="${fileIds[0]}"]`);
+    firstSelect.value = 'passport';
+    firstSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
+    const secondSelect = root.querySelector(`[data-bulk-select][data-file-id="${fileIds[1]}"]`);
+    assert.equal([...secondSelect.options].some((option) => option.value === 'passport'), false);
 
     root.querySelector('[data-action="confirm-assignments"]').click();
     await settle(20);
 
     assert.equal(uploadedFile?.type, 'application/pdf');
-    assert.equal((await PDFDocument.load(await uploadedFile.arrayBuffer())).getPageCount(), 3);
+    assert.equal((await PDFDocument.load(await uploadedFile.arrayBuffer())).getPageCount(), 1);
     assert.equal(state.uploads.passport.state, 'complete');
 });
 
-test('single-file slot uploads only the first assigned file, reports the rest as not uploaded, and keeps per-slot upload working', async (context) => {
+test('a second photo cannot take the photo slot already chosen in the bulk list, and per-slot upload keeps working', async (context) => {
     const { window, root } = createDom(context, 'tr');
     const application = createDraftApplication({ wizard_step: 2 });
     const requirements = [
@@ -505,23 +505,20 @@ test('single-file slot uploads only the first assigned file, reports the rest as
     await settle();
 
     const fileIds = [...root.querySelectorAll('[data-bulk-select]')].map((el) => el.dataset.fileId);
-    for (const fileId of fileIds) {
-        const select = root.querySelector(`[data-bulk-select][data-file-id="${fileId}"]`);
-        select.value = 'photographs';
-        select.dispatchEvent(new window.Event('change', { bubbles: true }));
-    }
+    const firstSelect = root.querySelector(`[data-bulk-select][data-file-id="${fileIds[0]}"]`);
+    firstSelect.value = 'photographs';
+    firstSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
+    const secondSelect = root.querySelector(`[data-bulk-select][data-file-id="${fileIds[1]}"]`);
+    assert.equal([...secondSelect.options].some((option) => option.value === 'photographs'), false);
 
     root.querySelector('[data-action="confirm-assignments"]').click();
     await settle(16);
 
     assert.deepEqual(uploadedCalls, [{ code: 'photographs', fileName: 'bio1.jpg' }]);
     assert.equal(state.uploads.photographs.state, 'complete');
-    // bio1.jpg removed, bio2.jpg retained and reported as not uploaded
+    // bio1.jpg removed; bio2.jpg stays in the list without a slot
     const remainingNames = [...root.querySelectorAll('.bulk-drop-item .bulk-drop-file-name')].map((el) => el.textContent);
     assert.deepEqual(remainingNames, ['bio2.jpg']);
-    const alert = root.querySelector('.bulk-drop-error');
-    assert.equal(alert.hidden, false);
-    assert.match(alert.textContent, /tek dosya kabul ediyor.*1 dosya yüklenmedi/);
 
     // Direct per-slot upload continues to work identically
     const passportInput = root.querySelector('[data-document-code="passport"] input[type="file"]');

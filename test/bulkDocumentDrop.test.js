@@ -152,15 +152,23 @@ test('supports drop events, reassigning unmatched files, removing files, and cal
 
     await new Promise((resolve) => setTimeout(resolve, 20));
 
-    assert.equal(mount.querySelectorAll('[data-group="matched"] .bulk-drop-item').length, 2);
-    assert.equal(mount.querySelectorAll('[data-group="unmatched"] .bulk-drop-item').length, 1);
+    // a.pdf and b.pdf both look like the fee receipt: one slot belongs to one file, so b.pdf waits unmatched
+    // and its list no longer offers the fee slot (owner decision 2026-12-09).
+    assert.equal(mount.querySelectorAll('[data-group="matched"] .bulk-drop-item').length, 1);
+    assert.equal(mount.querySelectorAll('[data-group="unmatched"] .bulk-drop-item').length, 2);
+    const bSelect = [...mount.querySelectorAll('.bulk-drop-item')]
+        .find((el) => el.querySelector('.bulk-drop-file-name').textContent === 'b.pdf')
+        .querySelector('[data-bulk-select]');
+    assert.equal([...bSelect.options].some((option) => option.value === 'residence_permit_fee'), false);
 
     // Reassign unmatched c.jpg to passport -> moves into matched group
-    const unmatchedSelect = mount.querySelector('[data-group="unmatched"] [data-bulk-select]');
-    unmatchedSelect.value = 'passport';
-    unmatchedSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
-    assert.equal(mount.querySelector('[data-group="unmatched"]'), null);
-    assert.equal(mount.querySelectorAll('[data-group="matched"] .bulk-drop-item').length, 3);
+    const cSelect = [...mount.querySelectorAll('.bulk-drop-item')]
+        .find((el) => el.querySelector('.bulk-drop-file-name').textContent === 'c.jpg')
+        .querySelector('[data-bulk-select]');
+    cSelect.value = 'passport';
+    cSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
+    assert.equal(mount.querySelectorAll('[data-group="unmatched"] .bulk-drop-item').length, 1);
+    assert.equal(mount.querySelectorAll('[data-group="matched"] .bulk-drop-item').length, 2);
 
     // Remove b.pdf before confirming
     const bRow = [...mount.querySelectorAll('.bulk-drop-item')]
@@ -298,26 +306,27 @@ test('treats multi-page PDF with different or unreadable pages as a combined PDF
     mount.querySelector('[data-action="toggle-combined"]').click();
     assert.equal(mount.querySelector('.bulk-drop-combined-body').hidden, false);
 
-    // Edit page 3 to unassigned ("— Bu sayfayı kullanma —") and assign separateFile to passport too (mixed drop)
+    // Edit page 3 to unassigned ("— Bu sayfayı kullanma —"); the separate file cannot take a slot the combined PDF
+    // already uses (owner decision 2026-12-09), so it goes to the fee slot instead (mixed drop)
     const p3Select = mount.querySelector('[data-page-select][data-page-number="3"]');
     p3Select.value = '';
     p3Select.dispatchEvent(new window.Event('change', { bubbles: true }));
 
     const separateSelect = mount.querySelector('[data-bulk-select]');
-    separateSelect.value = 'passport';
+    assert.deepEqual([...separateSelect.options].map((option) => option.value), ['', 'residence_permit_fee', 'address_rental_contract']);
+    separateSelect.value = 'residence_permit_fee';
     separateSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
 
-    // Confirm -> builds 1-page passport PDF (p2) + separateFile, and 1-page student_certificate PDF (p4); p1 & p3 ignored
+    // Confirm -> 1-page passport PDF (p2), 1-page student_certificate PDF (p4) and the fee file; p1 & p3 ignored
     mount.querySelector('[data-action="confirm-assignments"]').click();
     await new Promise((resolve) => setTimeout(resolve, 30));
 
-    assert.equal(assignedCalls.length, 2);
+    assert.equal(assignedCalls.length, 3);
     assert.equal(assignedCalls[0].code, 'passport');
-    assert.deepEqual(
-        assignedCalls[0].files.map((f) => f.name),
-        ['makbuz.jpg', 'tum-evraklar-Pasaport-ve-Vize.pdf']
-    );
-    const passportSplitPdf = await PDFDocument.load(await assignedCalls[0].files[1].arrayBuffer());
+    assert.deepEqual(assignedCalls[0].files.map((f) => f.name), ['tum-evraklar-Pasaport-ve-Vize.pdf']);
+    assert.equal(assignedCalls[2].code, 'residence_permit_fee');
+    assert.deepEqual(assignedCalls[2].files.map((f) => f.name), ['makbuz.jpg']);
+    const passportSplitPdf = await PDFDocument.load(await assignedCalls[0].files[0].arrayBuffer());
     assert.equal(passportSplitPdf.getPageCount(), 1);
     assert.deepEqual(passportSplitPdf.getPage(0).getSize(), { width: 220, height: 200 });
 
@@ -439,8 +448,10 @@ test('keeps old single-item behaviour for single-page and same-kind multi-page P
 
     await controller.addFiles([singlePage, sameKindMulti, over60Pages]);
 
-    // tek.pdf and ayni-tur.pdf collapsed to normal matched single-file rows
-    assert.equal(mount.querySelectorAll('[data-group="matched"] .bulk-drop-item').length, 2);
+    // tek.pdf and ayni-tur.pdf collapse to normal single-file rows; both look like the student certificate, so the
+    // later one waits unmatched (one slot per file, owner decision 2026-12-09)
+    assert.equal(mount.querySelectorAll('[data-group="matched"] .bulk-drop-item').length, 1);
+    assert.equal(mount.querySelectorAll('[data-group="unmatched"] .bulk-drop-item').length, 1);
     // cok-sayfa.pdf is combined and displays the 60-page analysis cap warning
     const combined = mount.querySelector('[data-combined-pdf="true"]');
     assert.ok(combined);
@@ -467,4 +478,32 @@ test('all 5 locales provide combined PDF messages', () => {
             assert.ok(BULK_DOCUMENT_DROP_MESSAGES[locale][key].length > 0, `missing ${locale}.${key}`);
         }
     }
+});
+
+test('confirm uploads several slots at the same time instead of one by one', async (context) => {
+    const { window, mount } = createDom(context);
+    let running = 0;
+    let maxRunning = 0;
+    const textsByName = new Map([
+        ['pasaport.pdf', 'PASAPORT PASSPORT\nP<TURYILMAZ<<AYSE<<<<<<<<<<<<<<<<<<<<<<<<<<<\nU123456789TUR0001011F3001015<<<<<<<<<<<<<<00'],
+        ['ogrenci.pdf', 'YÜKSEKÖĞRETİM KURULU BAŞKANLIĞI ÖĞRENCİ BELGESİ İstanbul Topkapı Üniversitesi Aktif 2026-2027'],
+        ['harc.pdf', 'İNTERNET VERGİ DAİRESİ ÖDEME ALINDISI 9207-İKM.TEZDEF.B dijital.gib.gov.tr']
+    ]);
+    const controller = mountBulkDocumentDrop(mount, {
+        requirements: SAMPLE_REQUIREMENTS,
+        locale: 'tr',
+        readFileText: async (file) => textsByName.get(file.name) ?? '',
+        onAssign: async () => {
+            running += 1;
+            maxRunning = Math.max(maxRunning, running);
+            await new Promise((resolve) => setTimeout(resolve, 15));
+            running -= 1;
+        }
+    });
+    await controller.addFiles([...textsByName.keys()].map((name) => makeFile(window, name)));
+    mount.querySelector('[data-action="confirm-assignments"]').click();
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.equal(maxRunning, 3);
+    assert.equal(mount.querySelectorAll('.bulk-drop-item').length, 0);
+    controller.destroy();
 });

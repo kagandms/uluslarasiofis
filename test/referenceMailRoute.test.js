@@ -42,3 +42,44 @@ test('accepting contact responsibility on a draft sends one reference mail throu
     globalThis.fetch = realFetch;
   }
 });
+
+test('the draft reference mail runs after the response via waitUntil so the first "Devam et" does not wait for it', async () => {
+  const { database, environment, applicationId, ownerCookie } = await createNotificationFixture();
+  await database.prepare("UPDATE applications SET status = 'draft', submitted_at = NULL, student_phone = '+905321234567' WHERE id = ?")
+    .bind(applicationId).run();
+  const mailerEnvironment = {
+    ...environment,
+    REFERENCE_MAIL_TOKEN: 't'.repeat(40),
+    REFERENCE_MAIL_ENDPOINT: 'https://script.google.com/macros/s/AKfycbRouteTest/exec'
+  };
+  let releaseMailer;
+  const mailerGate = new Promise((resolve) => { releaseMailer = resolve; });
+  const mailerCalls = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).startsWith('https://script.google.com/')) {
+      mailerCalls.push(JSON.parse(init.body));
+      await mailerGate;
+      return Response.json({ ok: true });
+    }
+    return realFetch(url, init);
+  };
+  const background = [];
+  try {
+    const response = await worker.fetch(notificationRequest('/api/public/applications/current/contact-acknowledgement', {
+      method: 'POST',
+      cookie: ownerCookie,
+      body: { accepted: true, version: CONTACT_RESPONSIBILITY_ACKNOWLEDGEMENT_VERSION }
+    }), mailerEnvironment, { waitUntil: (promise) => background.push(promise) });
+
+    // The response is ready while the mailer is still blocked.
+    assert.equal(response.status, 200, await response.clone().text());
+    assert.equal(background.length, 1);
+    releaseMailer();
+    await Promise.all(background);
+    assert.equal(mailerCalls.length, 1);
+  } finally {
+    releaseMailer();
+    globalThis.fetch = realFetch;
+  }
+});

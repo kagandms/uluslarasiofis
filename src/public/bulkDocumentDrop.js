@@ -77,6 +77,9 @@ function abortThumbnailTasks(items) {
     }
 }
 
+// Slots uploaded at the same time on confirm (each slot's upload is independent).
+const BULK_UPLOAD_CONCURRENCY = 3;
+
 /**
  * Mounts the standalone bulk drag-and-drop document matcher component into `element`.
  * Nothing is uploaded by the component itself; confirmed assignments are handed off via `onAssign(code, files)`.
@@ -197,19 +200,54 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
     root.append(dropZone, statusNode, errorNode, groupsContainer, actionsBar);
     element.replaceChildren(root);
 
-    function appendRequirementOptions(select, emptyLabel, selectedValue) {
+    // One slot belongs to one dropped file: a second file in the same slot replaced the first on upload
+    // (owner review 2026-12-09). Pages of one combined PDF may still share their own slot.
+    function readSlotsTakenByOthers(ownerId) {
+        const taken = new Set();
+        for (const other of state.items) {
+            if (other.id === ownerId) continue;
+            if (other.kind === 'combined-pdf') {
+                for (const page of other.pages) if (page.assignedCode) taken.add(page.assignedCode);
+            } else if (other.assignedCode) {
+                taken.add(other.assignedCode);
+            }
+        }
+        return taken;
+    }
+
+    function appendRequirementOptions(select, emptyLabel, selectedValue, ownerId = null) {
         const emptyOption = doc.createElement('option');
         emptyOption.value = '';
         emptyOption.textContent = emptyLabel;
         select.append(emptyOption);
 
+        const takenByOthers = ownerId ? readSlotsTakenByOthers(ownerId) : new Set();
         for (const req of normalizedRequirements) {
+            if (takenByOthers.has(req.code) && req.code !== selectedValue) continue;
             const option = doc.createElement('option');
             option.value = req.code;
             option.textContent = req.label;
             select.append(option);
         }
         select.value = selectedValue || '';
+    }
+
+    // Earlier files keep their slot; a later file suggested for a taken slot is left for the student to choose.
+    function releaseDuplicateSuggestions() {
+        const claimed = new Set();
+        for (const item of state.items) {
+            if (item.kind === 'combined-pdf') {
+                const own = new Set();
+                for (const page of item.pages) {
+                    if (page.assignedCode && claimed.has(page.assignedCode)) page.assignedCode = '';
+                    if (page.assignedCode) own.add(page.assignedCode);
+                }
+                own.forEach((code) => claimed.add(code));
+            } else if (item.assignedCode) {
+                if (claimed.has(item.assignedCode)) item.assignedCode = '';
+                else claimed.add(item.assignedCode);
+            }
+        }
     }
 
     function createRemoveButton(item) {
@@ -288,7 +326,7 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
         select.dataset.bulkSelect = 'true';
         select.dataset.fileId = item.id;
         select.disabled = state.isConfirming;
-        appendRequirementOptions(select, messages.unmatchedOption, item.assignedCode);
+        appendRequirementOptions(select, messages.unmatchedOption, item.assignedCode, item.id);
         selectWrap.append(label, select);
 
         li.append(meta, selectWrap, createRemoveButton(item));
@@ -386,7 +424,7 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
         assignAllSelect.dataset.assignAllSelect = 'true';
         assignAllSelect.dataset.fileId = item.id;
         assignAllSelect.disabled = state.isConfirming;
-        appendRequirementOptions(assignAllSelect, messages.assignAllPagesOption, uniformCode);
+        appendRequirementOptions(assignAllSelect, messages.assignAllPagesOption, uniformCode, item.id);
         toolbar.append(assignAllLabel, assignAllSelect);
 
         const pageList = doc.createElement('ul');
@@ -438,7 +476,7 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
             pageSelect.dataset.fileId = item.id;
             pageSelect.dataset.pageNumber = String(page.pageNumber);
             pageSelect.disabled = state.isConfirming;
-            appendRequirementOptions(pageSelect, messages.skipPageOption, page.assignedCode);
+            appendRequirementOptions(pageSelect, messages.skipPageOption, page.assignedCode, item.id);
             selectWrap.append(pageLabel, pageSelect);
 
             pageBody.append(pageHeader, selectWrap);
@@ -698,6 +736,7 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
         }
 
         state.items.push(...analyzed);
+        releaseDuplicateSuggestions();
         state.isProcessing = false;
         state.errorText = errorMessages.join(' ');
         updateSummaryStatus();
@@ -799,8 +838,9 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
 
         try {
             if (typeof onAssign === 'function') {
-                for (const [code, entriesForCode] of grouped.entries()) {
-                    if (entriesForCode.length === 0) continue;
+                // Slots upload independently, so up to BULK_UPLOAD_CONCURRENCY run at once instead of one by one
+                // (owner report 2026-12-09: many photos took very long).
+                const assignOne = async (code, entriesForCode) => {
                     const result = await onAssign(code, entriesForCode.map((entry) => entry.file));
                     if (state.destroyed) return;
                     const hasDetailedResult = result && typeof result === 'object'
@@ -825,7 +865,16 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
                             markEntryUploaded(entry);
                         }
                     }
-                }
+                };
+                const pending = [...grouped.entries()].filter(([, entriesForCode]) => entriesForCode.length > 0);
+                const workers = Array.from({ length: Math.min(BULK_UPLOAD_CONCURRENCY, pending.length) }, async () => {
+                    while (pending.length > 0 && !state.destroyed) {
+                        const [code, entriesForCode] = pending.shift();
+                        await assignOne(code, entriesForCode);
+                    }
+                });
+                await Promise.all(workers);
+                if (state.destroyed) return;
             } else {
                 for (const entriesForCode of grouped.values()) {
                     for (const entry of entriesForCode) {
@@ -951,8 +1000,9 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
             if (!item) return;
             const nextCode = assignAllSelect.value;
             const resolved = nextCode && requirementCodes.has(nextCode) ? nextCode : '';
+            const takenByOthers = readSlotsTakenByOthers(item.id);
             for (const page of item.pages) {
-                page.assignedCode = resolved;
+                page.assignedCode = takenByOthers.has(resolved) ? '' : resolved;
                 page.isForwardFilled = false;
             }
             state.errorText = '';
