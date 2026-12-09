@@ -274,6 +274,27 @@ The code-only baseline advanced to `25df8a4c13a95f64155a9c00c8c88238080d802d` (t
 Validation status: the baseline records the reviewed source boundary only; it does not prove live artifact equality
 or rollback safety.
 
+## 0051 baseline evidence
+
+Dated 9 December 2026. Source: the owner approved, in the session conversation, applying
+`migrations/0051_missing_document_messages.sql` (SHA-256
+`b812c5509cae5ed0409523736a228722c168c55b661688d7fb40c73a0456b69e`) to production D1 with
+`npm run db:migrate:production` (`wrangler d1 migrations apply uluslarasiofis-production --remote --env production`)
+and advancing the code-only baseline. This workflow never applies migrations. The first preflight run
+`48324156087` for `47b46a02a64637da141e8ba491995dd05c2e4876` stopped, as designed, at the code-only scope check.
+A Time Travel bookmark was recorded before the apply (`00000834-000000b0-0000513c-fe61b42ca74119cd36d19af8ec3444ed`),
+and `wrangler d1 migrations list --remote --env production` listed only `0051_missing_document_messages.sql` as
+pending. The migration only adds schema: the tables `missing_document_cases` and `missing_document_messages` with
+the indexes `idx_missing_document_cases_one_open`, `idx_missing_document_cases_open_reminder`,
+`idx_missing_document_cases_record`, `idx_missing_document_messages_record_created` and
+`idx_missing_document_messages_case_created`. No existing row was read or changed. Read-only checks after the apply:
+the migrations list reports no pending migrations, both tables and all five indexes exist, and both tables have 0 rows.
+
+The code-only baseline advanced to `47b46a02a64637da141e8ba491995dd05c2e4876` (the reviewed source that contains
+`0051_missing_document_messages.sql`). `wrangler.jsonc`, secrets, bindings, and cron triggers did not change.
+Validation status: the baseline records the reviewed source boundary only; it does not prove live artifact equality
+or rollback safety.
+
 ## Workers AI binding (chatbot)
 
 Dated 2026-11-23. The Workers AI binding (`AI`) is **not** created or updated by the release
