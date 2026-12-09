@@ -802,10 +802,11 @@ test('student tracking responses expose only Turkish missing-document list + cod
     assert.equal(ownerPayload.application.migration_missing_documents, true);
     assert.deepEqual(ownerPayload.application.missingDocuments, {
         documents: [
-            { label: 'Pasaport ve Vize', code: 'passport' },
+            { label: 'Pasaport ve Vize', code: 'passport', uploadable: true, uploadStatus: 'not_uploaded' },
             { label: 'AKTİF ÖĞRENCİ BELGESİ' }
         ],
-        deadline: '2026-12-25'
+        deadline: '2026-12-25',
+        uploadableCodes: ['passport']
     });
     assert.doesNotMatch(JSON.stringify(ownerPayload), /GIZLI-PERSONEL-ADI|GIZLI-GOC-NOTU|5559998877|reviewer-1|history/);
 

@@ -1,6 +1,7 @@
 import {
     hasMissingDocumentCasesTable,
-    hasMissingDocumentMessagesTable
+    hasMissingDocumentMessagesTable,
+    listOnlineStudentUploadsForCase
 } from './missingDocumentsReader.js';
 
 /**
@@ -166,6 +167,16 @@ export function createMissingDocumentRepository(database) {
                 ORDER BY MIN(requirements.display_order), requirements.code
             `).bind(applicationId).all();
             return (result.results ?? []).map((row) => row.code);
+        },
+
+        /**
+         * Lists current student-uploaded finalized revisions attributable to an open online missing-document case.
+         * @param {string} applicationId Online application ID.
+         * @param {{ caseId: string, openedAt: string }} openCase Open case metadata.
+         * @returns {Promise<Map<string, { uploadedAt: string, scanStatus: string, revisionNumber: number|null }>>}
+         */
+        async listOnlineStudentUploadsForCase(applicationId, openCase) {
+            return listOnlineStudentUploadsForCase(database, applicationId, openCase);
         },
 
         /**

@@ -226,6 +226,52 @@ async function copyText(document, text) {
     return false;
 }
 
+function formatStudentUploadLabel(uploadedAt) {
+    if (typeof uploadedAt !== 'string' || !uploadedAt.trim()) return '';
+    return `Öğrenci yükledi · ${formatIstanbulDateTime(uploadedAt)}`;
+}
+
+function readOpenCaseUploadsByCode(openCase) {
+    const map = new Map();
+    if (!openCase || !Array.isArray(openCase.documents)) return map;
+    for (const doc of openCase.documents) {
+        if (doc?.source === 'requirement' && typeof doc.code === 'string' && doc.code.trim()) {
+            map.set(doc.code.trim(), doc);
+        }
+    }
+    return map;
+}
+
+function listOpenCaseRequirementDocuments(openCase) {
+    if (!openCase || !Array.isArray(openCase.documents)) return [];
+    const isOnline = openCase.recordKind === 'online';
+    return openCase.documents.filter((doc) => (
+        doc && typeof doc === 'object'
+        && doc.source === 'requirement'
+        && typeof doc.code === 'string' && doc.code.trim()
+        && (isOnline || Object.prototype.hasOwnProperty.call(doc, 'uploadedAt'))
+    ));
+}
+
+function createOpenCaseUploadStatusList(document, trackedReqDocs) {
+    const list = createEl(document, 'ul', 'staff-missing-doc-uploads');
+    list.dataset.missingDocUploads = 'true';
+    Object.assign(list.style, { margin: '0', paddingLeft: '1.15rem', flexBasis: '100%' });
+    for (const doc of trackedReqDocs) {
+        const uploadedText = formatStudentUploadLabel(doc.uploadedAt);
+        const item = createEl(
+            document,
+            'li',
+            'staff-missing-doc-upload-item',
+            `${doc.label || doc.code} — ${uploadedText || 'Henüz yüklenmedi'}`
+        );
+        item.dataset.missingDocUploadCode = doc.code;
+        item.dataset.missingDocUploaded = uploadedText ? 'true' : 'false';
+        list.append(item);
+    }
+    return list;
+}
+
 /**
  * Builds the record detail banner showing open missing-document state and the latest sent message line.
  * Returns null when there is neither an open case nor message history.
@@ -260,6 +306,9 @@ export function createMissingDocumentDetailBanner(document, summaryData, options
     const banner = createEl(document, 'div', 'staff-missing-doc-detail-banner');
     banner.dataset.missingDocDetailBanner = 'true';
 
+    const trackedReqDocs = isOpen ? listOpenCaseRequirementDocuments(openCase) : [];
+    const hasStudentUploads = trackedReqDocs.some((doc) => typeof doc.uploadedAt === 'string' && doc.uploadedAt.trim());
+
     if (isOpen) {
         const openBadge = createEl(
             document,
@@ -269,6 +318,17 @@ export function createMissingDocumentDetailBanner(document, summaryData, options
         );
         openBadge.dataset.missingDocState = 'open';
         banner.append(openBadge);
+    }
+
+    if (hasStudentUploads) {
+        const uploadedBadge = createEl(
+            document,
+            'span',
+            'staff-missing-doc-badge staff-missing-doc-badge--uploaded',
+            'Öğrenci yükledi'
+        );
+        uploadedBadge.dataset.missingDocStudentUploaded = 'true';
+        banner.append(uploadedBadge);
     }
 
     if (reminder?.dueMark != null) {
@@ -296,6 +356,10 @@ export function createMissingDocumentDetailBanner(document, summaryData, options
         );
         line.dataset.missingDocLastMessage = 'true';
         banner.append(line);
+    }
+
+    if (trackedReqDocs.length > 0) {
+        banner.append(createOpenCaseUploadStatusList(document, trackedReqDocs));
     }
 
     return banner;
@@ -521,6 +585,8 @@ export function openMissingDocumentDialog(document, options) {
             section.append(createEl(document, 'p', 'missing-doc-preview-note', 'Henüz eksik evrak mesajı gönderilmedi.'));
             return section;
         }
+        const openCase = state.data?.openCase || null;
+        const openUploadsByCode = readOpenCaseUploadsByCode(openCase);
         const list = createEl(document, 'ul', 'missing-doc-history-list');
         for (const item of items) {
             const li = createEl(document, 'li', 'missing-doc-history-item');
@@ -538,8 +604,16 @@ export function openMissingDocumentDialog(document, options) {
                 `${timeText} · ${staffName} · ${langLabel} · ${docCount} evrak`
             ));
 
+            const isOpenCaseItem = Boolean(openCase?.id && item.caseId === openCase.id);
             const docLabels = Array.isArray(item.documents)
-                ? item.documents.map((doc) => doc?.label).filter(Boolean)
+                ? item.documents.map((doc) => {
+                    if (!doc?.label) return '';
+                    if (isOpenCaseItem && doc.source === 'requirement' && doc.code) {
+                        const uploadedText = formatStudentUploadLabel(openUploadsByCode.get(doc.code)?.uploadedAt);
+                        if (uploadedText) return `${doc.label} (${uploadedText})`;
+                    }
+                    return doc.label;
+                }).filter(Boolean)
                 : [];
             if (typeof item.otherText === 'string' && item.otherText.trim()) {
                 docLabels.push(`Diğer: ${item.otherText.trim()}`);
@@ -597,6 +671,7 @@ export function openMissingDocumentDialog(document, options) {
             return;
         }
 
+        const openUploadsByCode = readOpenCaseUploadsByCode(data.openCase);
         if (data.openCase) {
             const openRow = createEl(document, 'div', 'staff-missing-doc-name-wrap');
             const openBadge = createEl(document, 'span', 'staff-missing-doc-badge staff-missing-doc-badge--open', 'Eksik evrak açık');
@@ -612,6 +687,17 @@ export function openMissingDocumentDialog(document, options) {
                 openRow.append(remBadge);
             }
             body.append(openRow);
+
+            const openReqDocs = listOpenCaseRequirementDocuments(data.openCase);
+            if (openReqDocs.length > 0) {
+                const summaryBox = createEl(document, 'section', 'missing-doc-preview');
+                summaryBox.dataset.missingDocOpenSummary = 'true';
+                summaryBox.append(
+                    createEl(document, 'h4', '', 'Açık eksik evrak yükleme durumu'),
+                    createOpenCaseUploadStatusList(document, openReqDocs)
+                );
+                body.append(summaryBox);
+            }
         }
 
         const phoneWarningText = getPhoneWarningText(data.phoneStatus);
@@ -716,6 +802,17 @@ export function openMissingDocumentDialog(document, options) {
                     updatePreviewElement(previewBox);
                 });
                 label.append(checkbox, createEl(document, 'span', '', labelText));
+                const uploadedText = formatStudentUploadLabel(openUploadsByCode.get(doc.code)?.uploadedAt);
+                if (uploadedText) {
+                    const badge = createEl(
+                        document,
+                        'span',
+                        'staff-missing-doc-badge staff-missing-doc-badge--uploaded',
+                        uploadedText
+                    );
+                    badge.dataset.missingDocUploadedBadge = doc.code;
+                    label.append(badge);
+                }
                 reqList.append(label);
             });
             reqGroup.append(reqList);

@@ -61,19 +61,32 @@ function formatMissingDocumentDeadline(isoDate, locale) {
     }
 }
 
+function deriveDocumentLabelKey(code) {
+    return code === 'passport_identity'
+        ? 'documentPassport'
+        : `document${code.replace(/(?:^|_)([a-z0-9])/g, (_, ch) => ch.toUpperCase())}`;
+}
+
 function resolveMissingDocumentLabel(item, locale, publicMessages) {
     const rawLabel = typeof item?.label === 'string' ? item.label.trim() : '';
     if (locale === 'tr' && rawLabel) return rawLabel;
     if (typeof item?.code === 'string' && item.code.trim()) {
-        const code = item.code.trim();
-        const key = code === 'passport_identity'
-            ? 'documentPassport'
-            : `document${code.replace(/(?:^|_)([a-z0-9])/g, (_, ch) => ch.toUpperCase())}`;
+        const key = deriveDocumentLabelKey(item.code.trim());
         if (typeof publicMessages?.[key] === 'string' && publicMessages[key]) {
             return publicMessages[key];
         }
     }
     return rawLabel || String(item?.code || '');
+}
+
+function resolveMissingDocumentStatus(uploadStatus) {
+    if (uploadStatus === 'uploaded') {
+        return { key: 'missingDocumentsStatusUploaded', tone: 'success', state: 'uploaded' };
+    }
+    if (uploadStatus === 'pending_scan') {
+        return { key: 'missingDocumentsStatusPendingScan', tone: 'pending', state: 'pending_scan' };
+    }
+    return { key: 'missingDocumentsStatusNotUploaded', tone: 'pending', state: 'not_uploaded' };
 }
 
 /**
@@ -88,16 +101,34 @@ export function hasMissingDocumentsPayload(missingDocuments) {
 }
 
 /**
+ * Returns true when the missing-documents payload contains at least one uploadable online requirement document.
+ * @param {unknown} missingDocuments Missing-documents payload.
+ * @returns {boolean}
+ */
+export function hasUploadableMissingDocuments(missingDocuments) {
+    if (!hasMissingDocumentsPayload(missingDocuments)) return false;
+    return missingDocuments.documents.some(
+        (doc) => doc && doc.uploadable === true && typeof doc.code === 'string' && doc.code.trim().length > 0
+    );
+}
+
+/**
  * Renders the student-portal "Eksik evrak" block for both online and physical tracking views.
+ * For authenticated online applications with uploadable requirement documents, mounts the shared
+ * resubmission upload control per uploadable code while keeping Göç / Diğer entries office-only.
  * @param {Document} document Owner document.
- * @param {{ documents: Array<{ label: string, code?: string }>, deadline?: string|null }} missingDocuments Server payload.
+ * @param {{ documents: Array<{ label: string, code?: string, uploadable?: boolean, uploadStatus?: string }>, deadline?: string|null }} missingDocuments Server payload.
  * @param {string} [locale] Active UI language (`tr`, `en`, `ru`, `tk`, `ar`).
+ * @param {object|null} [uploadContext] Owner upload eligibility & callbacks (online owner session only).
  * @returns {HTMLElement}
  */
-export function createMissingDocumentsBlock(document, missingDocuments, locale = 'tr') {
+export function createMissingDocumentsBlock(document, missingDocuments, locale = 'tr', uploadContext = null) {
     const normalizedLocale = Object.hasOwn(MISSING_DOCUMENT_MESSAGES, locale) ? locale : 'tr';
     const msg = MISSING_DOCUMENT_MESSAGES[normalizedLocale] || MISSING_DOCUMENT_MESSAGES.tr;
     const pub = PUBLIC_MESSAGES[normalizedLocale] || PUBLIC_MESSAGES.tr;
+    const mergedMessages = uploadContext?.messages
+        ? { ...readMessages(normalizedLocale), ...uploadContext.messages }
+        : readMessages(normalizedLocale);
 
     const section = document.createElement('section');
     section.className = 'tracking-feedback tracking-missing-documents-block';
@@ -114,13 +145,93 @@ export function createMissingDocumentsBlock(document, missingDocuments, locale =
     section.append(heading, body);
 
     const docs = Array.isArray(missingDocuments?.documents) ? missingDocuments.documents : [];
+    const findUploadableEligibility = (doc) => {
+        if (!doc || doc.uploadable !== true || typeof doc.code !== 'string' || !doc.code.trim()) {
+            return null;
+        }
+        const eligible = uploadContext?.eligibilityByCode?.get(doc.code.trim()) || null;
+        if (!eligible || typeof eligible.api?.createResubmissionUploadIntent !== 'function'
+            || typeof eligible.api?.finalizeResubmissionUpload !== 'function') {
+            return null;
+        }
+        return eligible;
+    };
+    const hasAnyUploadable = docs.some((doc) => Boolean(findUploadableEligibility(doc)));
+
+    if (hasAnyUploadable && msg.missingDocumentsUploadReviewNote) {
+        const reviewNote = createTextElement(
+            document,
+            'p',
+            'tracking-missing-documents-review-note',
+            msg.missingDocumentsUploadReviewNote
+        );
+        reviewNote.dataset.missingDocReviewNote = 'true';
+        reviewNote.style.margin = '0';
+        section.append(reviewNote);
+    }
+
     if (docs.length > 0) {
         const list = document.createElement('ul');
         list.className = 'tracking-missing-documents-list';
-        Object.assign(list.style, { margin: '0', paddingInlineStart: '1.25rem' });
+        Object.assign(list.style, {
+            margin: '0',
+            paddingInlineStart: hasAnyUploadable ? '0' : '1.25rem',
+            ...(hasAnyUploadable ? { listStyle: 'none', display: 'grid', gap: '0.65rem' } : {})
+        });
         docs.forEach((doc) => {
+            const eligible = findUploadableEligibility(doc);
+            if (eligible) {
+                const code = doc.code.trim();
+                const statusMeta = resolveMissingDocumentStatus(doc.uploadStatus);
+                const itemEl = document.createElement('li');
+                itemEl.className = 'tracking-missing-document-item';
+                itemEl.dataset.missingDocItem = code;
+                itemEl.dataset.missingDocUploadable = 'true';
+                itemEl.dataset.missingDocUploadStatus = statusMeta.state;
+
+                const uploadHost = document.createElement('div');
+                uploadHost.className = 'tracking-missing-document-upload';
+                uploadHost.dataset.missingDocUploadCode = code;
+
+                const existingDoc = uploadContext?.documentsByCode?.get(code) || {};
+                const cardRequirement = {
+                    ...existingDoc,
+                    ...eligible,
+                    code,
+                    label_key: eligible.label_key || existingDoc.label_key || deriveDocumentLabelKey(code),
+                    description_key: eligible.description_key || existingDoc.description_key || '',
+                    required: existingDoc.required ?? eligible.required ?? eligible.is_required ?? true
+                };
+                initializeResubmissionUpload(uploadHost, cardRequirement, eligible.api, {
+                    messages: mergedMessages,
+                    initialStatusKey: statusMeta.key,
+                    initialStatusTone: statusMeta.tone,
+                    cardClassName: 'tracking-missing-document-upload-card application-document-card',
+                    statusId: `missing-doc-status-${code}`,
+                    onComplete: uploadContext.onComplete,
+                    onSessionFailure: uploadContext.onSessionFailure,
+                    putStudentDocumentDirect: eligible.api.putStudentDocumentDirect
+                });
+                itemEl.append(uploadHost);
+                list.append(itemEl);
+                return;
+            }
             const label = resolveMissingDocumentLabel(doc, normalizedLocale, pub);
-            if (label) list.append(createTextElement(document, 'li', '', label));
+            if (!label) return;
+            if (hasAnyUploadable) {
+                const itemEl = document.createElement('li');
+                itemEl.className = 'tracking-missing-document-item tracking-missing-document-item--office-only';
+                itemEl.dataset.missingDocUploadable = 'false';
+                itemEl.append(
+                    createTextElement(document, 'span', 'tracking-missing-document-label', label),
+                    document.createTextNode(' — '),
+                    createTextElement(document, 'span', 'tracking-missing-document-office-only', msg.missingDocumentsOfficeOnlyNote)
+                );
+                itemEl.querySelector('.tracking-missing-document-office-only').dataset.missingDocOfficeOnly = 'true';
+                list.append(itemEl);
+                return;
+            }
+            list.append(createTextElement(document, 'li', '', label));
         });
         section.append(list);
     }
@@ -251,7 +362,7 @@ function readApplicationStatusLabel(messages, status) {
     return messages[`applicationStatus_${status}`] || messages.trackingStatusUnknown;
 }
 
-function createApplicationSummary(document, application, messages, locale) {
+function createApplicationSummary(document, application, messages, locale, missingDocUploadContext = null) {
     const section = document.createElement('section');
     const details = document.createElement('dl');
     section.className = 'tracking-summary';
@@ -275,7 +386,7 @@ function createApplicationSummary(document, application, messages, locale) {
     });
     section.append(details);
     if (hasMissingDocumentsPayload(application.missingDocuments)) {
-        section.append(createMissingDocumentsBlock(document, application.missingDocuments, locale));
+        section.append(createMissingDocumentsBlock(document, application.missingDocuments, locale, missingDocUploadContext));
     } else if (application.status === 'sent_to_migration' && application.migration_missing_documents === true) {
         const noticeText = formatMigrationMissingNotice(
             messages.trackingMigrationMissingDocuments,
@@ -393,14 +504,41 @@ function renderTracking(root, state, locale, submitLookup) {
         renderDraft(root, messages);
         return;
     }
-    const summary = createApplicationSummary(document, state.payload.application, messages, locale);
+    const missingDocs = state.kind === 'ready' ? state.payload.application.missingDocuments : null;
+    const missingDocUploadableCodes = new Set(
+        hasUploadableMissingDocuments(missingDocs)
+            ? missingDocs.documents
+                .filter((doc) => doc?.uploadable === true && typeof doc.code === 'string' && doc.code.trim())
+                .map((doc) => doc.code.trim())
+            : []
+    );
+    const missingDocEligibilityByCode = new Map(
+        (state.replacementDocuments || [])
+            .filter((entry) => entry?.code && missingDocUploadableCodes.has(entry.code))
+            .map((entry) => [entry.code, entry])
+    );
+    const missingDocUploadContext = state.kind === 'ready' && missingDocEligibilityByCode.size > 0
+        ? {
+            eligibilityByCode: missingDocEligibilityByCode,
+            documentsByCode: new Map(
+                (state.payload.documents || []).filter((doc) => doc?.code).map((doc) => [doc.code, doc])
+            ),
+            messages,
+            onComplete: state.onReplacementComplete,
+            onSessionFailure: state.onSessionFailure
+        }
+        : null;
+    const lowerReplacementDocuments = (state.replacementDocuments || []).filter(
+        (entry) => entry?.mode !== 'missing_document_case' && !missingDocUploadableCodes.has(entry?.code)
+    );
+    const summary = createApplicationSummary(document, state.payload.application, messages, locale, missingDocUploadContext);
     const applicationPdf = state.kind === 'ready' && state.payload.application.status !== 'draft'
         && typeof state.readPdfApplication === 'function'
         ? createApplicationPdfDownloadControl(document, state.payload.application, messages, '', {
             resolveApplication: state.readPdfApplication
         }) : null;
     const documentList = createDocumentList(document, state.payload.documents, messages, state.kind === 'ready',
-        state.replacementDocuments, state.onReplacementComplete, state.onSessionFailure, state.replacementCompleted,
+        lowerReplacementDocuments, state.onReplacementComplete, state.onSessionFailure, state.replacementCompleted,
         state.kind === 'publicReady');
     if (state.replacementSuccess) {
         const successNotice = document.createElement('div');
@@ -524,7 +662,9 @@ async function attachMatchingOwnerSession(state, api, referenceNumber, render) {
     state.readPdfApplication = typeof api.readCurrentApplication === 'function'
         ? () => readOwnerApplicationPdfData(api, ownerPayload.application.reference_number)
         : null;
-    if (ownerPayload.application.status !== 'resubmission_required'
+    const shouldLoadEligibility = ownerPayload.application.status === 'resubmission_required'
+        || hasUploadableMissingDocuments(ownerPayload.application.missingDocuments);
+    if (!shouldLoadEligibility
         || typeof api.readCurrentResubmissionEligibility !== 'function') return;
     const eligibility = await api.readCurrentResubmissionEligibility();
     state.replacementDocuments = (eligibility.documents || []).map((requirement) => ({ ...requirement, api }));
@@ -537,7 +677,9 @@ async function attachMatchingOwnerSession(state, api, referenceNumber, render) {
         state.payload = await api.readCurrentApplicationTracking();
         state.replacementDocuments = [];
         state.replacementSuccess = true;
-        if (state.payload.application.status === 'resubmission_required') {
+        const shouldRefreshEligibility = state.payload.application.status === 'resubmission_required'
+            || hasUploadableMissingDocuments(state.payload.application.missingDocuments);
+        if (shouldRefreshEligibility) {
             const refreshed = await api.readCurrentResubmissionEligibility();
             state.replacementDocuments = (refreshed.documents || []).map((requirement) => ({ ...requirement, api }));
         }
