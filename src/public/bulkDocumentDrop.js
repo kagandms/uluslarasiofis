@@ -1,0 +1,1045 @@
+import { detectDocumentKind } from '../shared/documentKindDetector.js';
+import {
+    MAX_COMBINED_PDF_PAGES,
+    groupDetectedPages,
+    groupPagesByAssignedSlot,
+    resolveRequirementSlotMatch,
+    splitPdfBySlotAssignments
+} from './bulkPdfSplit.js';
+import { readBulkDocumentDropMessages } from './i18n/bulk-document-drop-messages.js';
+
+const ACCEPTED_FILE_EXTENSIONS = '.pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp';
+const SUPPORTED_MEDIA_TYPES = Object.freeze(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
+const SUPPORTED_EXTENSION_PATTERN = /\.(?:pdf|jpe?g|png|webp)$/i;
+const DEFAULT_MAX_SLOT_BYTES = 10 * 1024 * 1024;
+const SUPPORTED_LOCALES = Object.freeze(['tr', 'en', 'ru', 'tk', 'ar']);
+
+function isSupportedDocumentFile(file) {
+    if (SUPPORTED_MEDIA_TYPES.includes(file?.type)) return true;
+    return !file?.type && SUPPORTED_EXTENSION_PATTERN.test(file?.name || '');
+}
+
+function resolveLocale(locale, document) {
+    const candidate = String(locale || document?.documentElement?.lang || 'tr').trim().toLowerCase();
+    return SUPPORTED_LOCALES.includes(candidate) ? candidate : 'tr';
+}
+
+function formatTemplate(template, values = {}) {
+    return Object.entries(values).reduce(
+        (out, [key, value]) => out.replaceAll(`{${key}}`, String(value)),
+        String(template || '')
+    );
+}
+
+function formatFileSize(bytes, locale) {
+    if (!Number.isFinite(bytes) || bytes < 0) return '';
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024)).toLocaleString(locale)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+async function safeReadFileContent(readFileText, file) {
+    if (typeof readFileText !== 'function') {
+        return { text: '' };
+    }
+    try {
+        const result = await readFileText(file);
+        if (typeof result === 'string') {
+            return { text: result };
+        }
+        if (result && typeof result === 'object') {
+            const pageTexts = Array.isArray(result.pageTexts)
+                ? result.pageTexts.map((entry) => (typeof entry === 'string' ? entry : ''))
+                : undefined;
+            const joinedText = typeof result.text === 'string'
+                ? result.text
+                : (pageTexts ? pageTexts.filter(Boolean).join('\n') : '');
+            return {
+                text: joinedText,
+                mrzText: typeof result.mrzText === 'string' ? result.mrzText : '',
+                pageCount: typeof result.pageCount === 'number' ? result.pageCount : undefined,
+                pageTexts,
+                truncated: Boolean(result.truncated)
+            };
+        }
+        return { text: '' };
+    } catch {
+        return { text: '' };
+    }
+}
+
+function abortThumbnailTasks(items) {
+    for (const item of items) {
+        if (item?.kind === 'combined-pdf' && item.thumbnailAbortController) {
+            item.thumbnailAbortController.abort();
+            item.thumbnailAbortController = null;
+        }
+    }
+}
+
+/**
+ * Mounts the standalone bulk drag-and-drop document matcher component into `element`.
+ * Nothing is uploaded by the component itself; confirmed assignments are handed off via `onAssign(code, files)`.
+ *
+ * @param {HTMLElement} element Target container element.
+ * @param {object} [options]
+ * @param {Array<{ code: string, label: string, maxByteSize?: number, max_byte_size?: number, acceptedMediaTypes?: string[], accepted_media_types?: string[] }>} [options.requirements] Available document slots for this application.
+ * @param {(file: File) => Promise<string|{ text: string, mrzText?: string, pageCount?: number, pageTexts?: string[], truncated?: boolean }>} [options.readFileText] Extracts text from a file.
+ * @param {(file: File, pageNumbers: number[], callOptions?: object) => Promise<Map<number, string>>} [options.renderThumbnails] Lazily renders ~120px page thumbnails for combined PDFs.
+ * @param {(code: string, files: File[]) => void|object|Promise<void|object>} [options.onAssign] Callback invoked per assigned code on confirmation; may return `{ uploadedFiles?, skippedFiles?, failedFiles?, errorMessage? }`.
+ * @param {string} [options.locale] UI locale (`tr`, `en`, `ru`, `tk`, `ar`).
+ * @returns {{ destroy: () => void, addFiles: (files: FileList|File[]) => Promise<void>, getItems: () => Array<object> }}
+ */
+export function mountBulkDocumentDrop(element, { requirements = [], readFileText, renderThumbnails, onAssign, locale } = {}) {
+    if (!element || typeof element.append !== 'function') {
+        throw new TypeError('element must be a DOM element');
+    }
+
+    const doc = element.ownerDocument;
+    const activeLocale = resolveLocale(locale, doc);
+    const messages = readBulkDocumentDropMessages(activeLocale);
+    const normalizedRequirements = (Array.isArray(requirements) ? requirements : [])
+        .filter((req) => req && typeof req.code === 'string' && req.code.trim())
+        .map((req) => ({
+            code: req.code,
+            label: typeof req.label === 'string' && req.label.trim() ? req.label : req.code,
+            maxByteSize: Number.isSafeInteger(req.maxByteSize)
+                ? req.maxByteSize
+                : (Number.isSafeInteger(req.max_byte_size) ? req.max_byte_size : null),
+            acceptedMediaTypes: Array.isArray(req.acceptedMediaTypes)
+                ? req.acceptedMediaTypes
+                : (Array.isArray(req.accepted_media_types) ? req.accepted_media_types : null)
+        }));
+    const requirementCodes = new Set(normalizedRequirements.map((req) => req.code));
+    const requirementByCode = new Map(normalizedRequirements.map((req) => [req.code, req]));
+    const slotLabelsByCode = new Map(normalizedRequirements.map((req) => [req.code, req.label]));
+
+    const instanceId = `bulk-drop-${Math.random().toString(36).slice(2, 8)}`;
+    const state = {
+        items: [],
+        nextItemNumber: 1,
+        isProcessing: false,
+        isConfirming: false,
+        statusText: '',
+        statusSuccess: false,
+        errorText: '',
+        destroyed: false
+    };
+
+    const root = doc.createElement('section');
+    root.className = 'bulk-drop';
+    root.dataset.bulkDocumentDrop = 'true';
+    root.lang = activeLocale;
+    root.dir = activeLocale === 'ar' ? 'rtl' : 'ltr';
+    root.setAttribute('aria-label', messages.regionLabel);
+
+    const dropZone = doc.createElement('div');
+    dropZone.className = 'bulk-drop-zone';
+    dropZone.dataset.dropZone = 'true';
+
+    const title = doc.createElement('h3');
+    title.className = 'bulk-drop-title';
+    title.id = `${instanceId}-title`;
+    title.textContent = messages.dropZoneTitle;
+
+    const hint = doc.createElement('p');
+    hint.className = 'bulk-drop-hint';
+    hint.id = `${instanceId}-hint`;
+    hint.textContent = messages.dropZoneHint;
+
+    const fileInput = doc.createElement('input');
+    fileInput.type = 'file';
+    fileInput.multiple = true;
+    fileInput.accept = ACCEPTED_FILE_EXTENSIONS;
+    fileInput.className = 'bulk-drop-file-input';
+    fileInput.id = `${instanceId}-input`;
+    fileInput.setAttribute('aria-labelledby', `${instanceId}-title`);
+    fileInput.setAttribute('aria-describedby', `${instanceId}-hint`);
+
+    const pickButton = doc.createElement('button');
+    pickButton.type = 'button';
+    pickButton.className = 'bulk-drop-button bulk-drop-button-secondary';
+    pickButton.dataset.action = 'pick-files';
+    pickButton.textContent = messages.pickFilesAction;
+
+    dropZone.append(title, hint, fileInput, pickButton);
+
+    const statusNode = doc.createElement('p');
+    statusNode.className = 'bulk-drop-status';
+    statusNode.setAttribute('role', 'status');
+    statusNode.setAttribute('aria-live', 'polite');
+    statusNode.hidden = true;
+
+    const errorNode = doc.createElement('p');
+    errorNode.className = 'bulk-drop-error';
+    errorNode.setAttribute('role', 'alert');
+    errorNode.hidden = true;
+
+    const groupsContainer = doc.createElement('div');
+    groupsContainer.className = 'bulk-drop-groups';
+
+    const actionsBar = doc.createElement('div');
+    actionsBar.className = 'bulk-drop-actions';
+    actionsBar.hidden = true;
+
+    const clearButton = doc.createElement('button');
+    clearButton.type = 'button';
+    clearButton.className = 'bulk-drop-button bulk-drop-button-ghost';
+    clearButton.dataset.action = 'clear-all';
+    clearButton.textContent = messages.clearAllAction;
+
+    const confirmButton = doc.createElement('button');
+    confirmButton.type = 'button';
+    confirmButton.className = 'bulk-drop-button bulk-drop-button-primary';
+    confirmButton.dataset.action = 'confirm-assignments';
+
+    actionsBar.append(clearButton, confirmButton);
+    root.append(dropZone, statusNode, errorNode, groupsContainer, actionsBar);
+    element.replaceChildren(root);
+
+    function appendRequirementOptions(select, emptyLabel, selectedValue) {
+        const emptyOption = doc.createElement('option');
+        emptyOption.value = '';
+        emptyOption.textContent = emptyLabel;
+        select.append(emptyOption);
+
+        for (const req of normalizedRequirements) {
+            const option = doc.createElement('option');
+            option.value = req.code;
+            option.textContent = req.label;
+            select.append(option);
+        }
+        select.value = selectedValue || '';
+    }
+
+    function createRemoveButton(item) {
+        const removeBtn = doc.createElement('button');
+        removeBtn.type = 'button';
+        removeBtn.className = 'bulk-drop-button bulk-drop-button-ghost';
+        removeBtn.dataset.action = 'remove-file';
+        removeBtn.dataset.fileId = item.id;
+        removeBtn.disabled = state.isConfirming;
+        removeBtn.setAttribute('aria-label', formatTemplate(messages.removeFileAria, { file: item.file?.name || '' }));
+        removeBtn.textContent = messages.removeFileAction;
+        return removeBtn;
+    }
+
+    function createThumbnailElement(item, page) {
+        if (page.thumbnailUrl) {
+            const img = doc.createElement('img');
+            img.className = 'bulk-drop-page-thumb';
+            img.src = page.thumbnailUrl;
+            img.alt = formatTemplate(messages.pageThumbnailAlt, {
+                file: item.file?.name || 'PDF',
+                page: page.pageNumber
+            });
+            img.width = 120;
+            img.loading = 'lazy';
+            return img;
+        }
+        const placeholder = doc.createElement('div');
+        placeholder.className = 'bulk-drop-page-thumb-placeholder';
+        placeholder.setAttribute('aria-hidden', 'true');
+        const num = doc.createElement('span');
+        num.textContent = String(page.pageNumber);
+        placeholder.append(num);
+        return placeholder;
+    }
+
+    function createItemRow(item) {
+        const li = doc.createElement('li');
+        li.className = 'bulk-drop-item';
+        li.dataset.fileId = item.id;
+
+        const meta = doc.createElement('div');
+        meta.className = 'bulk-drop-file-meta';
+
+        const name = doc.createElement('span');
+        name.className = 'bulk-drop-file-name';
+        name.textContent = item.file?.name || 'file';
+
+        const details = doc.createElement('div');
+        details.className = 'bulk-drop-file-details';
+        const sizeText = formatFileSize(item.file?.size, activeLocale);
+        if (sizeText) {
+            const sizeSpan = doc.createElement('span');
+            sizeSpan.textContent = sizeText;
+            details.append(sizeSpan);
+        }
+        if (item.suggestedCode && item.assignedCode === item.suggestedCode) {
+            const badge = doc.createElement('span');
+            badge.className = 'bulk-drop-badge';
+            badge.textContent = messages.suggestedBadge;
+            details.append(badge);
+        }
+        meta.append(name, details);
+
+        const selectWrap = doc.createElement('div');
+        selectWrap.className = 'bulk-drop-select-wrap';
+        const selectId = `${instanceId}-select-${item.id}`;
+        const label = doc.createElement('label');
+        label.className = 'bulk-drop-select-label';
+        label.htmlFor = selectId;
+        label.textContent = formatTemplate(messages.requirementSelectLabel, { file: item.file?.name || '' });
+
+        const select = doc.createElement('select');
+        select.className = 'bulk-drop-select';
+        select.id = selectId;
+        select.dataset.bulkSelect = 'true';
+        select.dataset.fileId = item.id;
+        select.disabled = state.isConfirming;
+        appendRequirementOptions(select, messages.unmatchedOption, item.assignedCode);
+        selectWrap.append(label, select);
+
+        li.append(meta, selectWrap, createRemoveButton(item));
+        return li;
+    }
+
+    function createCombinedItemRow(item) {
+        const li = doc.createElement('li');
+        li.className = 'bulk-drop-item bulk-drop-item-combined';
+        li.dataset.fileId = item.id;
+        li.dataset.combinedPdf = 'true';
+
+        const header = doc.createElement('div');
+        header.className = 'bulk-drop-combined-header';
+
+        const meta = doc.createElement('div');
+        meta.className = 'bulk-drop-file-meta';
+
+        const combinedTitle = doc.createElement('span');
+        combinedTitle.className = 'bulk-drop-combined-title';
+        combinedTitle.textContent = formatTemplate(messages.combinedPdfTitle, {
+            count: item.totalPageCount || item.pages.length
+        });
+
+        const fileName = doc.createElement('span');
+        fileName.className = 'bulk-drop-file-name';
+        fileName.textContent = item.file?.name || 'combined.pdf';
+
+        const details = doc.createElement('div');
+        details.className = 'bulk-drop-file-details';
+        const sizeText = formatFileSize(item.file?.size, activeLocale);
+        if (sizeText) {
+            const sizeSpan = doc.createElement('span');
+            sizeSpan.textContent = sizeText;
+            details.append(sizeSpan);
+        }
+        const assignedPagesCount = item.pages.filter((page) => page.assignedCode !== '').length;
+        const summarySpan = doc.createElement('span');
+        summarySpan.className = 'bulk-drop-combined-summary';
+        summarySpan.textContent = formatTemplate(messages.combinedPagesAssignedSummary, {
+            assigned: assignedPagesCount,
+            total: item.pages.length
+        });
+        details.append(summarySpan);
+        meta.append(combinedTitle, fileName, details);
+
+        const pagesBodyId = `${instanceId}-pages-${item.id}`;
+        const controls = doc.createElement('div');
+        controls.className = 'bulk-drop-combined-controls';
+
+        const toggleBtn = doc.createElement('button');
+        toggleBtn.type = 'button';
+        toggleBtn.className = 'bulk-drop-button bulk-drop-button-secondary';
+        toggleBtn.dataset.action = 'toggle-combined';
+        toggleBtn.dataset.fileId = item.id;
+        toggleBtn.setAttribute('aria-expanded', item.expanded ? 'true' : 'false');
+        toggleBtn.setAttribute('aria-controls', pagesBodyId);
+        toggleBtn.textContent = item.expanded ? messages.collapsePagesAction : messages.expandPagesAction;
+
+        controls.append(toggleBtn, createRemoveButton(item));
+        header.append(meta, controls);
+        li.append(header);
+
+        if (item.truncated) {
+            const warning = doc.createElement('p');
+            warning.className = 'bulk-drop-combined-warning';
+            warning.setAttribute('role', 'status');
+            warning.textContent = formatTemplate(messages.pdfPageLimitWarning, {
+                file: item.file?.name || 'PDF',
+                total: item.totalPageCount,
+                limit: item.analyzedPageCount
+            });
+            li.append(warning);
+        }
+
+        const body = doc.createElement('div');
+        body.className = 'bulk-drop-combined-body';
+        body.id = pagesBodyId;
+        body.hidden = !item.expanded;
+
+        const toolbar = doc.createElement('div');
+        toolbar.className = 'bulk-drop-combined-toolbar';
+        const assignAllId = `${instanceId}-assign-all-${item.id}`;
+        const assignAllLabel = doc.createElement('label');
+        assignAllLabel.className = 'bulk-drop-combined-toolbar-label';
+        assignAllLabel.htmlFor = assignAllId;
+        assignAllLabel.textContent = messages.assignAllPagesLabel;
+
+        const assignedCodes = new Set(item.pages.map((page) => page.assignedCode));
+        const uniformCode = assignedCodes.size === 1 ? item.pages[0]?.assignedCode || '' : '';
+
+        const assignAllSelect = doc.createElement('select');
+        assignAllSelect.className = 'bulk-drop-select bulk-drop-assign-all-select';
+        assignAllSelect.id = assignAllId;
+        assignAllSelect.dataset.assignAllSelect = 'true';
+        assignAllSelect.dataset.fileId = item.id;
+        assignAllSelect.disabled = state.isConfirming;
+        appendRequirementOptions(assignAllSelect, messages.assignAllPagesOption, uniformCode);
+        toolbar.append(assignAllLabel, assignAllSelect);
+
+        const pageList = doc.createElement('ul');
+        pageList.className = 'bulk-drop-page-list';
+
+        for (const page of item.pages) {
+            const pageLi = doc.createElement('li');
+            pageLi.className = 'bulk-drop-page-card';
+            pageLi.dataset.pageNumber = String(page.pageNumber);
+
+            const thumbWrap = doc.createElement('div');
+            thumbWrap.className = 'bulk-drop-page-thumb-wrap';
+            thumbWrap.append(createThumbnailElement(item, page));
+
+            const pageBody = doc.createElement('div');
+            pageBody.className = 'bulk-drop-page-body';
+
+            const pageHeader = doc.createElement('div');
+            pageHeader.className = 'bulk-drop-page-header';
+            const pageNumSpan = doc.createElement('span');
+            pageNumSpan.className = 'bulk-drop-page-number';
+            pageNumSpan.textContent = formatTemplate(messages.pageNumberLabel, { page: page.pageNumber });
+            pageHeader.append(pageNumSpan);
+
+            if (page.assignedCode && page.assignedCode === page.defaultCode) {
+                const badge = doc.createElement('span');
+                badge.className = page.isForwardFilled
+                    ? 'bulk-drop-badge bulk-drop-badge-continued'
+                    : 'bulk-drop-badge';
+                badge.textContent = page.isForwardFilled ? messages.continuedBadge : messages.suggestedBadge;
+                pageHeader.append(badge);
+            }
+
+            const selectWrap = doc.createElement('div');
+            selectWrap.className = 'bulk-drop-select-wrap';
+            const pageSelectId = `${instanceId}-page-${item.id}-${page.pageNumber}`;
+            const pageLabel = doc.createElement('label');
+            pageLabel.className = 'bulk-drop-select-label';
+            pageLabel.htmlFor = pageSelectId;
+            pageLabel.textContent = formatTemplate(messages.pageSelectLabel, {
+                file: item.file?.name || 'PDF',
+                page: page.pageNumber
+            });
+
+            const pageSelect = doc.createElement('select');
+            pageSelect.className = 'bulk-drop-select bulk-drop-page-select';
+            pageSelect.id = pageSelectId;
+            pageSelect.dataset.pageSelect = 'true';
+            pageSelect.dataset.fileId = item.id;
+            pageSelect.dataset.pageNumber = String(page.pageNumber);
+            pageSelect.disabled = state.isConfirming;
+            appendRequirementOptions(pageSelect, messages.skipPageOption, page.assignedCode);
+            selectWrap.append(pageLabel, pageSelect);
+
+            pageBody.append(pageHeader, selectWrap);
+            pageLi.append(thumbWrap, pageBody);
+            pageList.append(pageLi);
+        }
+
+        body.append(toolbar, pageList);
+        li.append(body);
+        return li;
+    }
+
+    function createGroupSection(groupKey, headingText, items) {
+        const section = doc.createElement('section');
+        section.className = groupKey === 'unmatched'
+            ? 'bulk-drop-group bulk-drop-group-unmatched'
+            : (groupKey === 'combined' ? 'bulk-drop-group bulk-drop-group-combined' : 'bulk-drop-group');
+        section.dataset.group = groupKey;
+        const heading = doc.createElement('h4');
+        heading.className = 'bulk-drop-group-heading';
+        heading.textContent = headingText;
+        const list = doc.createElement('ul');
+        list.className = 'bulk-drop-list';
+        items.forEach((item) => {
+            list.append(item.kind === 'combined-pdf' ? createCombinedItemRow(item) : createItemRow(item));
+        });
+        section.append(heading, list);
+        return section;
+    }
+
+    function countPendingConfirmTargets() {
+        const singleCount = state.items.filter((item) => item.kind === 'file' && item.assignedCode !== '').length;
+        let combinedSlotCount = 0;
+        for (const item of state.items) {
+            if (item.kind !== 'combined-pdf') continue;
+            combinedSlotCount += groupPagesByAssignedSlot(item.pages).length;
+        }
+        return singleCount + combinedSlotCount;
+    }
+
+    function render({ preserveFocusSelector = null } = {}) {
+        if (state.destroyed) return;
+
+        statusNode.hidden = !state.statusText;
+        statusNode.textContent = state.statusText;
+        statusNode.classList.toggle('is-success', state.statusSuccess);
+
+        errorNode.hidden = !state.errorText;
+        errorNode.textContent = state.errorText;
+
+        const combinedItems = state.items.filter((item) => item.kind === 'combined-pdf');
+        const singleItems = state.items.filter((item) => item.kind === 'file');
+        const matchedItems = singleItems.filter((item) => item.assignedCode !== '');
+        const unmatchedItems = singleItems.filter((item) => item.assignedCode === '');
+
+        const groupElements = [];
+        if (combinedItems.length > 0) {
+            groupElements.push(createGroupSection('combined', messages.combinedGroupHeading, combinedItems));
+        }
+        if (matchedItems.length > 0) {
+            groupElements.push(createGroupSection('matched', messages.matchedGroupHeading, matchedItems));
+        }
+        if (unmatchedItems.length > 0) {
+            groupElements.push(createGroupSection('unmatched', messages.unmatchedGroupHeading, unmatchedItems));
+        }
+        groupsContainer.replaceChildren(...groupElements);
+
+        const pendingConfirmCount = countPendingConfirmTargets();
+        actionsBar.hidden = state.items.length === 0;
+        clearButton.disabled = state.isConfirming || state.isProcessing || state.items.length === 0;
+        confirmButton.disabled = state.isConfirming || state.isProcessing || pendingConfirmCount === 0;
+        confirmButton.textContent = pendingConfirmCount > 0
+            ? formatTemplate(messages.confirmAction, { count: pendingConfirmCount })
+            : messages.confirmEmptyAction;
+
+        pickButton.disabled = state.isConfirming;
+        fileInput.disabled = state.isConfirming;
+
+        if (preserveFocusSelector) {
+            const target = groupsContainer.querySelector(preserveFocusSelector);
+            target?.focus?.({ preventScroll: true });
+        }
+    }
+
+    function updateSummaryStatus() {
+        if (state.items.length === 0) {
+            state.statusText = '';
+            state.statusSuccess = false;
+            return;
+        }
+        const singleItems = state.items.filter((item) => item.kind === 'file');
+        const combinedItems = state.items.filter((item) => item.kind === 'combined-pdf');
+        const matchedCount = singleItems.filter((item) => item.assignedCode !== '').length;
+        const unmatchedCount = singleItems.length - matchedCount;
+        if (combinedItems.length === 0) {
+            state.statusText = formatTemplate(messages.resultsSummary, {
+                matched: matchedCount,
+                unmatched: unmatchedCount
+            });
+        } else {
+            const assignedPages = combinedItems.reduce(
+                (sum, item) => sum + item.pages.filter((page) => page.assignedCode !== '').length,
+                0
+            );
+            state.statusText = formatTemplate(messages.resultsSummaryWithCombined, {
+                matched: matchedCount,
+                unmatched: unmatchedCount,
+                combined: combinedItems.length,
+                assignedPages
+            });
+        }
+        state.statusSuccess = false;
+    }
+
+    function scheduleCombinedThumbnails(item) {
+        if (typeof renderThumbnails !== 'function' || state.destroyed || item.kind !== 'combined-pdf') {
+            return;
+        }
+        if (!item.expanded || item.thumbnailStatus !== 'idle') {
+            return;
+        }
+        const missingPageNumbers = item.pages
+            .filter((page) => !page.thumbnailUrl)
+            .map((page) => page.pageNumber);
+        if (missingPageNumbers.length === 0) {
+            item.thumbnailStatus = 'done';
+            return;
+        }
+
+        item.thumbnailStatus = 'loading';
+        const abortController = new AbortController();
+        item.thumbnailAbortController = abortController;
+
+        Promise.resolve()
+            .then(() => renderThumbnails(item.file, missingPageNumbers, {
+                document: doc,
+                signal: abortController.signal,
+                onThumbnail: (pageNumber, dataUrl) => {
+                    if (state.destroyed || abortController.signal.aborted || !dataUrl) return;
+                    const page = item.pages.find((entry) => entry.pageNumber === pageNumber);
+                    if (!page) return;
+                    page.thumbnailUrl = dataUrl;
+                    const thumbWrap = groupsContainer.querySelector(
+                        `[data-file-id="${item.id}"] [data-page-number="${pageNumber}"] .bulk-drop-page-thumb-wrap`
+                    );
+                    if (thumbWrap) {
+                        thumbWrap.replaceChildren(createThumbnailElement(item, page));
+                    }
+                }
+            }))
+            .catch(() => {
+                // Keep page number placeholders if thumbnail rendering fails.
+            })
+            .finally(() => {
+                if (item.thumbnailAbortController === abortController) {
+                    item.thumbnailAbortController = null;
+                }
+                if (!abortController.signal.aborted) {
+                    item.thumbnailStatus = 'done';
+                } else if (item.thumbnailStatus === 'loading') {
+                    item.thumbnailStatus = 'idle';
+                }
+            });
+    }
+
+    async function addFiles(fileList) {
+        const allFiles = Array.from(fileList || []).filter(Boolean);
+        // Drag-and-drop bypasses the picker's accept list, so unsupported files (e.g. .md, .docx) are filtered here.
+        const files = allFiles.filter(isSupportedDocumentFile);
+        const rejected = allFiles.filter((file) => !isSupportedDocumentFile(file));
+        if (state.destroyed) return;
+        if (files.length === 0) {
+            if (rejected.length > 0) {
+                state.errorText = formatTemplate(messages.unsupportedFiles, { names: rejected.map((file) => file.name).join(', ') });
+                render();
+            }
+            return;
+        }
+
+        const errorMessages = [];
+        if (rejected.length > 0) {
+            errorMessages.push(formatTemplate(messages.unsupportedFiles, { names: rejected.map((file) => file.name).join(', ') }));
+        }
+        state.errorText = errorMessages.join(' ');
+        state.statusSuccess = false;
+        state.isProcessing = true;
+        state.statusText = formatTemplate(messages.processingStatus, { count: files.length });
+        render();
+
+        const analyzed = [];
+        for (const file of files) {
+            if (state.destroyed) return;
+            const content = await safeReadFileContent(readFileText, file);
+            if (state.destroyed) return;
+
+            if (Array.isArray(content.pageTexts) && content.pageTexts.length > 1) {
+                const perPageDetections = content.pageTexts.map((pageText) => detectDocumentKind({
+                    text: pageText,
+                    fileName: '',
+                    pageCount: 1
+                }));
+                const grouped = groupDetectedPages(perPageDetections, { requirementCodes });
+                const totalPageCount = typeof content.pageCount === 'number'
+                    ? content.pageCount
+                    : content.pageTexts.length;
+                const isTruncated = Boolean(content.truncated) || totalPageCount > MAX_COMBINED_PDF_PAGES;
+
+                if (grouped.isCombined) {
+                    analyzed.push({
+                        id: `item-${state.nextItemNumber++}`,
+                        kind: 'combined-pdf',
+                        file,
+                        totalPageCount,
+                        analyzedPageCount: grouped.pages.length,
+                        truncated: isTruncated,
+                        expanded: true,
+                        pages: grouped.pages.map((page) => ({ ...page, thumbnailUrl: '' })),
+                        thumbnailStatus: 'idle',
+                        thumbnailAbortController: null
+                    });
+                    continue;
+                }
+
+                if (isTruncated) {
+                    errorMessages.push(formatTemplate(messages.pdfPageLimitWarning, {
+                        file: file.name || 'PDF',
+                        total: totalPageCount,
+                        limit: content.pageTexts.length
+                    }));
+                }
+                analyzed.push({
+                    id: `item-${state.nextItemNumber++}`,
+                    kind: 'file',
+                    file,
+                    suggestedCode: grouped.singleSlot,
+                    assignedCode: grouped.singleSlot || '',
+                    confidence: grouped.singleConfidence
+                });
+                continue;
+            }
+
+            const detection = detectDocumentKind({
+                text: content.text,
+                fileName: file.name || '',
+                mrzText: content.mrzText,
+                pageCount: content.pageCount
+            });
+            const suggestedCode = resolveRequirementSlotMatch(detection, requirementCodes);
+            analyzed.push({
+                id: `item-${state.nextItemNumber++}`,
+                kind: 'file',
+                file,
+                suggestedCode,
+                assignedCode: suggestedCode || '',
+                confidence: detection.confidence
+            });
+        }
+
+        state.items.push(...analyzed);
+        state.isProcessing = false;
+        state.errorText = errorMessages.join(' ');
+        updateSummaryStatus();
+        render();
+
+        for (const item of analyzed) {
+            if (item.kind === 'combined-pdf') {
+                scheduleCombinedThumbnails(item);
+            }
+        }
+    }
+
+    async function handleConfirm() {
+        if (state.isConfirming || state.isProcessing) return;
+        const assignedSingleItems = state.items.filter((item) => item.kind === 'file' && item.assignedCode !== '');
+        const combinedItemsWithPages = state.items.filter(
+            (item) => item.kind === 'combined-pdf' && item.pages.some((page) => page.assignedCode !== '')
+        );
+        if (assignedSingleItems.length === 0 && combinedItemsWithPages.length === 0) return;
+
+        state.errorText = '';
+        state.isConfirming = true;
+        state.statusText = messages.confirmingStatus;
+        state.statusSuccess = false;
+        render();
+
+        const grouped = new Map();
+        for (const req of normalizedRequirements) {
+            grouped.set(req.code, []);
+        }
+        for (const item of assignedSingleItems) {
+            if (!grouped.has(item.assignedCode)) grouped.set(item.assignedCode, []);
+            grouped.get(item.assignedCode).push({
+                kind: 'file',
+                id: item.id,
+                file: item.file
+            });
+        }
+
+        const errorMessages = [];
+        let hasIncompleteAssignment = false;
+        const FileCtor = doc?.defaultView?.File || globalThis.File;
+
+        for (const combinedItem of combinedItemsWithPages) {
+            const slotGroups = groupPagesByAssignedSlot(combinedItem.pages);
+            if (slotGroups.length === 0) continue;
+            try {
+                const splitResults = await splitPdfBySlotAssignments(combinedItem.file, slotGroups, {
+                    originalName: combinedItem.file?.name,
+                    slotLabelsByCode,
+                    FileConstructor: FileCtor
+                });
+                if (state.destroyed) return;
+                for (const splitResult of splitResults) {
+                    const req = requirementByCode.get(splitResult.code);
+                    const maxByteSize = req?.maxByteSize ?? DEFAULT_MAX_SLOT_BYTES;
+                    if (splitResult.byteLength > maxByteSize) {
+                        errorMessages.push(formatTemplate(messages.splitFileTooLarge, {
+                            slot: req?.label || splitResult.code,
+                            size: formatFileSize(splitResult.byteLength, activeLocale),
+                            limit: formatFileSize(maxByteSize, activeLocale)
+                        }));
+                        hasIncompleteAssignment = true;
+                        continue;
+                    }
+                    if (!grouped.has(splitResult.code)) grouped.set(splitResult.code, []);
+                    grouped.get(splitResult.code).push({
+                        kind: 'split-page-group',
+                        combinedItemId: combinedItem.id,
+                        pageNumbers: splitResult.pageNumbers,
+                        file: splitResult.file
+                    });
+                }
+            } catch {
+                if (state.destroyed) return;
+                errorMessages.push(formatTemplate(messages.splitPdfError, { file: combinedItem.file?.name || 'PDF' }));
+                hasIncompleteAssignment = true;
+            }
+        }
+
+        const uploadedItemIds = new Set();
+        const uploadedPagesByCombinedId = new Map();
+        let uploadedSplitFileCount = 0;
+
+        function markEntryUploaded(entry) {
+            if (entry.kind === 'file') {
+                uploadedItemIds.add(entry.id);
+                return;
+            }
+            uploadedSplitFileCount += 1;
+            if (!uploadedPagesByCombinedId.has(entry.combinedItemId)) {
+                uploadedPagesByCombinedId.set(entry.combinedItemId, new Set());
+            }
+            const pageSet = uploadedPagesByCombinedId.get(entry.combinedItemId);
+            for (const pageNumber of entry.pageNumbers) {
+                pageSet.add(pageNumber);
+            }
+        }
+
+        try {
+            if (typeof onAssign === 'function') {
+                for (const [code, entriesForCode] of grouped.entries()) {
+                    if (entriesForCode.length === 0) continue;
+                    const result = await onAssign(code, entriesForCode.map((entry) => entry.file));
+                    if (state.destroyed) return;
+                    const hasDetailedResult = result && typeof result === 'object'
+                        && (Array.isArray(result.uploadedFiles) || Array.isArray(result.skippedFiles) || Array.isArray(result.failedFiles));
+                    if (hasDetailedResult) {
+                        const remainingUploaded = [...(result.uploadedFiles || [])];
+                        for (const entry of entriesForCode) {
+                            const matchIndex = remainingUploaded.indexOf(entry.file);
+                            if (matchIndex !== -1) {
+                                remainingUploaded.splice(matchIndex, 1);
+                                markEntryUploaded(entry);
+                            }
+                        }
+                        if (typeof result.errorMessage === 'string' && result.errorMessage.trim()) {
+                            errorMessages.push(result.errorMessage.trim());
+                            hasIncompleteAssignment = true;
+                        } else if ((result.failedFiles?.length > 0) || (result.skippedFiles?.length > 0)) {
+                            hasIncompleteAssignment = true;
+                        }
+                    } else {
+                        for (const entry of entriesForCode) {
+                            markEntryUploaded(entry);
+                        }
+                    }
+                }
+            } else {
+                for (const entriesForCode of grouped.values()) {
+                    for (const entry of entriesForCode) {
+                        markEntryUploaded(entry);
+                    }
+                }
+            }
+            if (state.destroyed) return;
+            reconcileUploadedItems(uploadedItemIds, uploadedPagesByCombinedId);
+            const uploadedCount = uploadedItemIds.size + uploadedSplitFileCount;
+            if (hasIncompleteAssignment) {
+                state.errorText = errorMessages.length > 0 ? errorMessages.join(' ') : messages.confirmError;
+                if (uploadedCount > 0) {
+                    state.statusText = formatTemplate(messages.confirmSuccess, { count: uploadedCount });
+                    state.statusSuccess = true;
+                } else {
+                    updateSummaryStatus();
+                }
+            } else {
+                state.statusText = formatTemplate(messages.confirmSuccess, { count: uploadedCount });
+                state.statusSuccess = true;
+            }
+        } catch {
+            if (state.destroyed) return;
+            reconcileUploadedItems(uploadedItemIds, uploadedPagesByCombinedId);
+            state.errorText = messages.confirmError;
+            updateSummaryStatus();
+        } finally {
+            if (!state.destroyed) {
+                state.isConfirming = false;
+                render();
+            }
+        }
+    }
+
+    function reconcileUploadedItems(uploadedItemIds, uploadedPagesByCombinedId) {
+        const nextItems = [];
+        for (const item of state.items) {
+            if (item.kind === 'file') {
+                if (!uploadedItemIds.has(item.id)) nextItems.push(item);
+                continue;
+            }
+            const uploadedPages = uploadedPagesByCombinedId.get(item.id);
+            if (!uploadedPages || uploadedPages.size === 0) {
+                nextItems.push(item);
+                continue;
+            }
+            item.pages = item.pages.filter((page) => !uploadedPages.has(page.pageNumber));
+            const hasRemainingAssignedPages = item.pages.some((page) => page.assignedCode !== '');
+            if (hasRemainingAssignedPages) {
+                nextItems.push(item);
+            } else {
+                item.thumbnailAbortController?.abort();
+                item.thumbnailAbortController = null;
+            }
+        }
+        state.items = nextItems;
+    }
+
+    const onPickClick = () => {
+        if (!state.isConfirming) fileInput.click();
+    };
+    const onInputChange = () => {
+        const files = Array.from(fileInput.files || []);
+        fileInput.value = '';
+        if (files.length > 0) addFiles(files);
+    };
+    const onDragEnterOrOver = (event) => {
+        event.preventDefault();
+        dropZone.classList.add('is-dragover');
+    };
+    const onDragLeave = (event) => {
+        if (!event.relatedTarget || !dropZone.contains(event.relatedTarget)) {
+            dropZone.classList.remove('is-dragover');
+        }
+    };
+    const onDrop = (event) => {
+        event.preventDefault();
+        dropZone.classList.remove('is-dragover');
+        const files = event.dataTransfer?.files;
+        if (files && files.length > 0) addFiles(files);
+    };
+    const onGroupsChange = (event) => {
+        const singleSelect = event.target.closest?.('[data-bulk-select]');
+        if (singleSelect) {
+            const item = state.items.find((entry) => entry.kind === 'file' && entry.id === singleSelect.dataset.fileId);
+            if (!item) return;
+            const nextCode = singleSelect.value;
+            item.assignedCode = nextCode && requirementCodes.has(nextCode) ? nextCode : '';
+            state.errorText = '';
+            updateSummaryStatus();
+            const shouldPreserveFocus = doc.activeElement === singleSelect;
+            render({
+                preserveFocusSelector: shouldPreserveFocus
+                    ? `[data-bulk-select][data-file-id="${item.id}"]`
+                    : null
+            });
+            return;
+        }
+
+        const pageSelect = event.target.closest?.('[data-page-select]');
+        if (pageSelect) {
+            const item = state.items.find((entry) => entry.kind === 'combined-pdf' && entry.id === pageSelect.dataset.fileId);
+            const pageNumber = Number(pageSelect.dataset.pageNumber);
+            const page = item?.pages.find((entry) => entry.pageNumber === pageNumber);
+            if (!page) return;
+            const nextCode = pageSelect.value;
+            page.assignedCode = nextCode && requirementCodes.has(nextCode) ? nextCode : '';
+            state.errorText = '';
+            updateSummaryStatus();
+            const shouldPreserveFocus = doc.activeElement === pageSelect;
+            render({
+                preserveFocusSelector: shouldPreserveFocus
+                    ? `[data-page-select][data-file-id="${item.id}"][data-page-number="${pageNumber}"]`
+                    : null
+            });
+            return;
+        }
+
+        const assignAllSelect = event.target.closest?.('[data-assign-all-select]');
+        if (assignAllSelect) {
+            const item = state.items.find((entry) => entry.kind === 'combined-pdf' && entry.id === assignAllSelect.dataset.fileId);
+            if (!item) return;
+            const nextCode = assignAllSelect.value;
+            const resolved = nextCode && requirementCodes.has(nextCode) ? nextCode : '';
+            for (const page of item.pages) {
+                page.assignedCode = resolved;
+                page.isForwardFilled = false;
+            }
+            state.errorText = '';
+            updateSummaryStatus();
+            const shouldPreserveFocus = doc.activeElement === assignAllSelect;
+            render({
+                preserveFocusSelector: shouldPreserveFocus
+                    ? `[data-assign-all-select][data-file-id="${item.id}"]`
+                    : null
+            });
+        }
+    };
+    const onGroupsClick = (event) => {
+        const removeBtn = event.target.closest?.('[data-action="remove-file"]');
+        if (removeBtn) {
+            const targetItem = state.items.find((entry) => entry.id === removeBtn.dataset.fileId);
+            if (targetItem?.kind === 'combined-pdf') {
+                targetItem.thumbnailAbortController?.abort();
+            }
+            state.items = state.items.filter((entry) => entry.id !== removeBtn.dataset.fileId);
+            state.errorText = '';
+            updateSummaryStatus();
+            render();
+            return;
+        }
+
+        const toggleBtn = event.target.closest?.('[data-action="toggle-combined"]');
+        if (toggleBtn) {
+            const item = state.items.find((entry) => entry.kind === 'combined-pdf' && entry.id === toggleBtn.dataset.fileId);
+            if (!item) return;
+            item.expanded = !item.expanded;
+            const shouldPreserveFocus = doc.activeElement === toggleBtn;
+            render({
+                preserveFocusSelector: shouldPreserveFocus
+                    ? `[data-action="toggle-combined"][data-file-id="${item.id}"]`
+                    : null
+            });
+            if (item.expanded) {
+                scheduleCombinedThumbnails(item);
+            }
+        }
+    };
+    const onClearClick = () => {
+        abortThumbnailTasks(state.items);
+        state.items = [];
+        state.errorText = '';
+        state.statusText = '';
+        state.statusSuccess = false;
+        render();
+    };
+
+    pickButton.addEventListener('click', onPickClick);
+    fileInput.addEventListener('change', onInputChange);
+    dropZone.addEventListener('dragenter', onDragEnterOrOver);
+    dropZone.addEventListener('dragover', onDragEnterOrOver);
+    dropZone.addEventListener('dragleave', onDragLeave);
+    dropZone.addEventListener('drop', onDrop);
+    groupsContainer.addEventListener('change', onGroupsChange);
+    groupsContainer.addEventListener('click', onGroupsClick);
+    clearButton.addEventListener('click', onClearClick);
+    confirmButton.addEventListener('click', handleConfirm);
+
+    render();
+
+    return {
+        addFiles,
+        getItems() {
+            return state.items.map((item) => (
+                item.kind === 'combined-pdf'
+                    ? { ...item, pages: item.pages.map((page) => ({ ...page })) }
+                    : { ...item }
+            ));
+        },
+        destroy() {
+            state.destroyed = true;
+            abortThumbnailTasks(state.items);
+            pickButton.removeEventListener('click', onPickClick);
+            fileInput.removeEventListener('change', onInputChange);
+            dropZone.removeEventListener('dragenter', onDragEnterOrOver);
+            dropZone.removeEventListener('dragover', onDragEnterOrOver);
+            dropZone.removeEventListener('dragleave', onDragLeave);
+            dropZone.removeEventListener('drop', onDrop);
+            groupsContainer.removeEventListener('change', onGroupsChange);
+            groupsContainer.removeEventListener('click', onGroupsClick);
+            clearButton.removeEventListener('click', onClearClick);
+            confirmButton.removeEventListener('click', handleConfirm);
+            element.replaceChildren();
+        }
+    };
+}

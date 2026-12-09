@@ -133,6 +133,8 @@ test('physical intake list keeps order, paging, filters and per-row receipt colu
     }
     assert.deepEqual((await list({ q: 'S-i2' })).items.map((row) => row.id), ['i2']);
     assert.deepEqual((await list({ statuses: ['approved_for_processing'] })).items, []);
+    // The sqlite_master readiness probe is cached per binding, so repeated list calls run it at most once.
+    assert.ok(captured.filter((text) => /\bFROM\s+sqlite_master\b/i.test(text)).length <= 1);
 });
 
 test('the acknowledgement lookup seeks the partial index instead of scanning all audit events of the application', () => {

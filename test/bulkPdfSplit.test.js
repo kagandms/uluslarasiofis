@@ -1,0 +1,177 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { PDFDocument } from 'pdf-lib';
+import {
+    buildSplitPdfFileName,
+    groupDetectedPages,
+    groupPagesByAssignedSlot,
+    splitPdfBySlotAssignments
+} from '../src/public/bulkPdfSplit.js';
+
+async function makeNumberedPdfBytes(pageSizes) {
+    const pdf = await PDFDocument.create();
+    for (const [width, height] of pageSizes) {
+        pdf.addPage([width, height]);
+    }
+    return pdf.save();
+}
+
+test('groupDetectedPages keeps single-page and same-kind multi-page PDFs collapsed', () => {
+    const reqCodes = new Set(['passport', 'student_certificate', 'health_insurance']);
+
+    const single = groupDetectedPages([{ kind: 'passport', confidence: 0.95 }], { requirementCodes: reqCodes });
+    assert.equal(single.isCombined, false);
+    assert.equal(single.singleSlot, 'passport');
+
+    const singleUnreadable = groupDetectedPages([{ kind: null, confidence: 0 }], { requirementCodes: reqCodes });
+    assert.equal(singleUnreadable.isCombined, false);
+    assert.equal(singleUnreadable.singleSlot, null);
+
+    const sameKindMulti = groupDetectedPages([
+        { kind: 'student_certificate', confidence: 0.92 },
+        { kind: 'student_certificate', confidence: 0.88 },
+        { kind: 'student_certificate', confidence: 0.9 }
+    ], { requirementCodes: reqCodes });
+    assert.equal(sameKindMulti.isCombined, false);
+    assert.equal(sameKindMulti.singleKind, 'student_certificate');
+    assert.equal(sameKindMulti.singleSlot, 'student_certificate');
+
+    // Passport + visa collapse when application only has the merged passport slot
+    const passportAndVisaCollapsed = groupDetectedPages([
+        { kind: 'passport', confidence: 0.96 },
+        { kind: 'visa', confidence: 0.91 }
+    ], { requirementCodes: reqCodes });
+    assert.equal(passportAndVisaCollapsed.isCombined, false);
+    assert.equal(passportAndVisaCollapsed.singleSlot, 'passport');
+
+    // Passport + visa stay separate when visa has its own slot
+    const reqWithVisa = new Set(['passport', 'visa', 'student_certificate']);
+    const passportAndVisaSeparate = groupDetectedPages([
+        { kind: 'passport', confidence: 0.96 },
+        { kind: 'visa', confidence: 0.91 }
+    ], { requirementCodes: reqWithVisa });
+    assert.equal(passportAndVisaSeparate.isCombined, true);
+    assert.deepEqual(passportAndVisaSeparate.pages.map((p) => p.assignedCode), ['passport', 'visa']);
+});
+
+test('groupDetectedPages applies forward-fill for unreadable pages after a detection and leaves leading unreadable pages empty', () => {
+    const reqCodes = new Set(['passport', 'student_certificate', 'health_insurance']);
+    const result = groupDetectedPages([
+        { kind: null, confidence: 0 },                      // p1: before any detection -> ''
+        { kind: 'passport', confidence: 0.45 },             // p2: low confidence -> ''
+        { kind: 'passport', confidence: 0.95 },             // p3: confident -> passport
+        { kind: null, confidence: 0 },                      // p4: forward-fill -> passport
+        { kind: null, confidence: 0 },                      // p5: forward-fill -> passport
+        { kind: 'dormitory_tax_certificate', confidence: 0.92 }, // p6: confident kind NOT in reqCodes -> '', resets forward-fill
+        { kind: null, confidence: 0 },                      // p7: stays '' (does not inherit passport across p6)
+        { kind: 'health_insurance', confidence: 0.89 },     // p8: confident -> health_insurance
+        { kind: null, confidence: 0 }                       // p9: forward-fill -> health_insurance
+    ], { requirementCodes: reqCodes });
+
+    assert.equal(result.isCombined, true);
+    assert.deepEqual(
+        result.pages.map((p) => ({
+            pageNumber: p.pageNumber,
+            assignedCode: p.assignedCode,
+            isForwardFilled: p.isForwardFilled
+        })),
+        [
+            { pageNumber: 1, assignedCode: '', isForwardFilled: false },
+            { pageNumber: 2, assignedCode: '', isForwardFilled: false },
+            { pageNumber: 3, assignedCode: 'passport', isForwardFilled: false },
+            { pageNumber: 4, assignedCode: 'passport', isForwardFilled: true },
+            { pageNumber: 5, assignedCode: 'passport', isForwardFilled: true },
+            { pageNumber: 6, assignedCode: '', isForwardFilled: false },
+            { pageNumber: 7, assignedCode: '', isForwardFilled: false },
+            { pageNumber: 8, assignedCode: 'health_insurance', isForwardFilled: false },
+            { pageNumber: 9, assignedCode: 'health_insurance', isForwardFilled: true }
+        ]
+    );
+});
+
+test('groupDetectedPages shows one scanned document (readable first page, text-less rest) as a single file', () => {
+    const result = groupDetectedPages([
+        { kind: 'health_insurance', confidence: 0.9 },
+        { kind: 'health_insurance', confidence: 0.85 },
+        { kind: null, confidence: 0 },
+        { kind: null, confidence: 0 }
+    ], { requirementCodes: new Set(['health_insurance', 'student_certificate']) });
+
+    assert.equal(result.isCombined, false);
+    assert.equal(result.singleSlot, 'health_insurance');
+    assert.equal(result.singleKind, 'health_insurance');
+    assert.equal(result.singleConfidence, 0.85);
+});
+
+test('groupDetectedPages keeps all-unreadable multi-page PDFs as combined so user can assign pages manually', () => {
+    const result = groupDetectedPages([
+        { kind: null, confidence: 0 },
+        { kind: null, confidence: 0 },
+        { kind: null, confidence: 0 }
+    ], { requirementCodes: new Set(['passport']) });
+
+    assert.equal(result.isCombined, true);
+    assert.deepEqual(result.pages.map((p) => p.assignedCode), ['', '', '']);
+});
+
+test('groupPagesByAssignedSlot ignores unassigned pages and keeps ascending page order', () => {
+    const groups = groupPagesByAssignedSlot([
+        { pageNumber: 4, assignedCode: 'passport' },
+        { pageNumber: 2, assignedCode: '' },
+        { pageNumber: 1, assignedCode: 'passport' },
+        { pageNumber: 3, assignedCode: 'student_certificate' }
+    ]);
+    assert.deepEqual(groups, [
+        { code: 'passport', pageNumbers: [1, 4] },
+        { code: 'student_certificate', pageNumbers: [3] }
+    ]);
+});
+
+test('buildSplitPdfFileName builds clean "<originalName>-<slotLabel>.pdf" names', () => {
+    assert.equal(
+        buildSplitPdfFileName('tum-evraklar.PDF', 'Pasaport ve Vize'),
+        'tum-evraklar-Pasaport-ve-Vize.pdf'
+    );
+    assert.equal(
+        buildSplitPdfFileName('a/b:c?.pdf', 'Öğrenci belgesi'),
+        // Turkish letters are folded: the upload API would otherwise turn them into "_".
+        'a-b-c-Ogrenci-belgesi.pdf'
+    );
+    assert.equal(buildSplitPdfFileName('çşğüöı.pdf', 'İkamet izni harç belgesi'), 'csguoi-Ikamet-izni-harc-belgesi.pdf');
+});
+
+test('splitPdfBySlotAssignments produces valid PDFs with exact page counts and original order via pdf-lib', async () => {
+    const sourceBytes = await makeNumberedPdfBytes([
+        [100, 200], // page 1
+        [200, 300], // page 2
+        [300, 400], // page 3 (unassigned / ignored)
+        [400, 500]  // page 4
+    ]);
+
+    const outputs = await splitPdfBySlotAssignments(
+        sourceBytes,
+        [
+            { code: 'passport', pageNumbers: [4, 1], label: 'Pasaport ve Vize' },
+            { code: 'student_certificate', pageNumbers: [2], label: 'Öğrenci belgesi' }
+        ],
+        { originalName: 'birlesik-dosya.pdf' }
+    );
+
+    assert.equal(outputs.length, 2);
+
+    assert.equal(outputs[0].code, 'passport');
+    assert.equal(outputs[0].file.name, 'birlesik-dosya-Pasaport-ve-Vize.pdf');
+    assert.equal(outputs[0].file.type, 'application/pdf');
+    assert.deepEqual(outputs[0].pageNumbers, [1, 4]);
+    const passportPdf = await PDFDocument.load(await outputs[0].file.arrayBuffer());
+    assert.equal(passportPdf.getPageCount(), 2);
+    assert.deepEqual(passportPdf.getPage(0).getSize(), { width: 100, height: 200 });
+    assert.deepEqual(passportPdf.getPage(1).getSize(), { width: 400, height: 500 });
+
+    assert.equal(outputs[1].code, 'student_certificate');
+    assert.equal(outputs[1].file.name, 'birlesik-dosya-Ogrenci-belgesi.pdf');
+    assert.deepEqual(outputs[1].pageNumbers, [2]);
+    const studentPdf = await PDFDocument.load(await outputs[1].file.arrayBuffer());
+    assert.equal(studentPdf.getPageCount(), 1);
+    assert.deepEqual(studentPdf.getPage(0).getSize(), { width: 200, height: 300 });
+});

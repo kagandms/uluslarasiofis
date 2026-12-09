@@ -218,7 +218,9 @@ a { color: inherit; }
     .application-step-grid > button { justify-self: start; }
 }
 .application-privacy-notice-content { max-height: min(60vh, 42rem); overflow: auto; padding: 1rem; border: 1px solid #d8dce2; border-radius: 0.75rem; background: #fff; color: #343943; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
-.application-progress { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.5rem; margin: 0; padding: 0; list-style: none; }
+.application-step-bar { display: grid; gap: 0.45rem; }
+.application-progress { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.5rem; margin: 0; padding: 0; list-style: none; }
+.application-progress-estimate { margin: 0; color: #59616d; font-size: 0.85rem; font-weight: 600; }
 .application-progress li { padding: 0.7rem 0.45rem; border-bottom: 3px solid #e5e7eb; color: #68707c; font-size: 0.82rem; transition: border-color 180ms ease, color 180ms ease, background-color 180ms ease; }
 .application-progress li.is-current { border-color: var(--public-burgundy); color: var(--public-burgundy); font-weight: 700; background: var(--public-burgundy-soft); border-radius: 0.35rem 0.35rem 0 0; }
 .application-progress li.is-complete { border-color: #3d7b58; color: #315f45; }
@@ -243,9 +245,18 @@ a { color: inherit; }
 .declaration-label { display: flex; align-items: flex-start; gap: 0.75rem; min-height: 2.75rem; padding: 0.5rem 0; cursor: pointer; color: #343943; font-weight: 550; font-size: 0.92rem; line-height: 1.5; }
 .application-fieldset { display: grid; gap: 0.7rem; margin: 0; padding: 1rem; border: 1px solid #d8dce2; border-radius: 0.75rem; }
 .application-fieldset legend { padding-inline: 0.35rem; font-weight: 700; }
-.fingerprint-fields label, .address-evidence-fields label { display: flex; align-items: center; gap: 0.6rem; min-height: 2.6rem; cursor: pointer; }
-.fingerprint-fields input[type="radio"], .address-evidence-fields input[type="radio"] { width: 1.2rem; height: 1.2rem; accent-color: var(--public-burgundy); flex-shrink: 0; }
-.fingerprint-fields input[type="radio"]:focus-visible, .address-evidence-fields input[type="radio"]:focus-visible { outline: 2px solid var(--public-burgundy); outline-offset: 2px; }
+.application-choice-cards { display: grid; gap: 0.75rem; }
+.choice-card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: 0.65rem; }
+.choice-card { display: flex; align-items: center; gap: 0.75rem; min-height: 3.25rem; padding: 0.8rem 1rem; border: 1.5px solid #cbd0d8; border-radius: 0.75rem; background: #fff; color: #242833; font-weight: 600; line-height: 1.4; cursor: pointer; transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease, transform 150ms ease; }
+.choice-card:hover { border-color: var(--public-burgundy); background: var(--public-burgundy-soft); }
+.choice-card:has(input:checked) { border-color: var(--public-burgundy); background: var(--public-burgundy-soft); color: #4d0c1c; box-shadow: 0 0 0 1px var(--public-burgundy), 0 4px 12px var(--public-burgundy-shadow); }
+.choice-card:has(input:focus-visible) { outline: 3px solid var(--public-burgundy); outline-offset: 2px; }
+.choice-card:has(input:disabled) { cursor: not-allowed; opacity: 0.7; }
+.choice-card input[type="radio"] { width: 1.25rem; height: 1.25rem; margin: 0; accent-color: var(--public-burgundy); flex-shrink: 0; cursor: pointer; }
+.choice-card input[type="radio"]:focus-visible { outline: 2px solid var(--public-burgundy); outline-offset: 2px; }
+.choice-card-label { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.fingerprint-fields label:not(.choice-card), .address-evidence-fields label:not(.choice-card) { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem 0.6rem; min-height: 2.6rem; cursor: pointer; }
+[data-bulk-document-drop]:empty { display: none; }
 .fingerprint-fields > p, .application-review-section > p:last-child { margin: 0; padding: 0.8rem; border-radius: 0.55rem; background: #fff5e5; color: #60430e; line-height: 1.55; }
 .application-button { display: inline-flex; align-items: center; justify-content: center; min-height: 2.75rem; padding: 0.65rem 1rem; border: 0; border-radius: 0.55rem; font: inherit; font-weight: 700; cursor: pointer; transition: background-color 140ms ease, color 140ms ease, transform 140ms ease; }
 .application-button-primary { background: var(--public-burgundy); color: #fff; }
@@ -444,8 +455,9 @@ html[lang="ar"] .public-hero h1, html[lang="ar"] .application-panel h1 { line-he
 
 html[dir="rtl"] .public-brand { direction: rtl; }
 html[dir="rtl"] .public-card a { direction: rtl; }
-html[dir="rtl"] .application-progress, html[dir="rtl"] .application-document-card,
-html[dir="rtl"] .application-upload-control, html[dir="rtl"] .application-review-section { direction: rtl; }
+html[dir="rtl"] .application-step-bar, html[dir="rtl"] .application-progress, html[dir="rtl"] .application-choice-cards,
+html[dir="rtl"] .application-document-card, html[dir="rtl"] .application-upload-control,
+html[dir="rtl"] .application-review-section { direction: rtl; text-align: start; }
 html[dir="rtl"] .application-document-card progress { direction: ltr; }
 html[dir="rtl"] .application-review-section dl { direction: rtl; }
 html[dir="rtl"] .notification-preference-group { direction: rtl; }
@@ -866,8 +878,12 @@ body:not([data-page="home"]) .public-section,
 }
 
 .application-transition-fields h3,
-.application-transition-fields p {
+.application-transition-fields p,
+.application-transition-fields > .application-fieldset {
     grid-column: 1 / -1;
+}
+.application-transition-fields h3,
+.application-transition-fields p {
     margin: 0;
 }
 
@@ -1816,4 +1832,11 @@ html[dir="rtl"] .inquiry-section {
     line-height: 1.55;
     text-align: left;
     overflow-wrap: anywhere;
+}
+
+/* Wizard "Devam et": as wide and tall as the "Geri" bar below it (owner feedback 2026-12-09). */
+#application-step-form > button[type="submit"].application-button-primary {
+    width: 100%;
+    min-height: 3.25rem;
+    font-size: 1.05rem;
 }

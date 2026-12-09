@@ -7,6 +7,7 @@ import { initHomeChatbotGate, initHomeQuestions, renderPublicDocumentOverview } 
 import { initHomeResumeForm } from './homeResumeForm.js';
 import { initHomeRecoveryForm } from './homeRecoveryForm.js';
 import { PILOT_UX_MESSAGES } from './i18n/pilotUxMessages.js';
+import { MISSING_DOCUMENT_MESSAGES } from './i18n/missing-document-messages.js';
 import { initLiveClock } from '../ui/liveClock.js';
 import { openPublicGuideModal } from './publicGuideModal.js';
 import { initializePrivacyNoticeModal, OFFICIAL_NOTICE_URL } from './privacyNoticeModal.js';
@@ -27,9 +28,11 @@ function readSavedLocale() {
 
 function getMessage(locale, key) {
     return PILOT_UX_MESSAGES[locale]?.[key]
+        ?? MISSING_DOCUMENT_MESSAGES[locale]?.[key]
         ?? SESSION3_MESSAGES[locale]?.[key]
         ?? PUBLIC_MESSAGES[locale]?.[key]
         ?? PILOT_UX_MESSAGES[FALLBACK_LOCALE][key]
+        ?? MISSING_DOCUMENT_MESSAGES[FALLBACK_LOCALE]?.[key]
         ?? SESSION3_MESSAGES[FALLBACK_LOCALE][key]
         ?? PUBLIC_MESSAGES[FALLBACK_LOCALE][key]
         ?? key;

@@ -20,6 +20,12 @@ export function createNationalityField(document, { value, locale, messages }) {
     wrapper.className = 'nationality-field application-form-field';
     label.htmlFor = 'field-nationality';
     label.textContent = messages.nationality;
+    // Same visual required marker as the other required wizard fields; screen readers use aria-required.
+    const requiredMark = document.createElement('span');
+    requiredMark.className = 'field-required-mark';
+    requiredMark.setAttribute('aria-hidden', 'true');
+    requiredMark.textContent = ' *';
+    label.append(requiredMark);
     input.id = 'field-nationality';
     input.name = 'nationality';
     input.type = 'text';

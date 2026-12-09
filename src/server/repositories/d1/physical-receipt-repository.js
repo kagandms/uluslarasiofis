@@ -1,4 +1,5 @@
 import { RECEIPT_RETENTION_MS, RECEIPT_TEMPLATE_VERSION, buildReceiptSnapshot } from '../../domain/physical-tracking-policy.js';
+import { hasMissingDocumentCasesTable } from './missingDocumentsReader.js';
 
 function buildAudit(database, input) {
     return database.prepare(`INSERT INTO audit_events(id,event_type,actor_type,actor_staff_id,request_id,safe_metadata_json,created_at)
@@ -56,14 +57,30 @@ async function mutateMetadata(database, input) {
 }
 
 async function closeProcessing(database, input) {
-    const result = await database.batch([
+    const statements = [
         database.prepare(`UPDATE physical_intakes SET processing_closed_at=?,processing_closed_by_staff_id=?,processing_closure_reason=?,
             lock_version=lock_version+1,updated_at=?${input.isReopening ? ",legacy_status=CASE WHEN legacy_status='completed' THEN NULL ELSE legacy_status END" : ""} WHERE id=? AND lock_version=? AND deleted_at IS NULL
             AND ${input.isReopening ? "(processing_closed_at IS NOT NULL OR legacy_status='completed')" : "processing_closed_at IS NULL"}`)
             .bind(input.isReopening ? null : input.now, input.isReopening ? null : input.staffId,
                 input.isReopening ? null : input.reason, input.now, input.intakeId, input.version),
         buildAudit(database, { ...input, eventType: input.isReopening ? 'physical_intake.reopened' : 'physical_intake.closed' })
-    ]);
+    ];
+    // The table arrives with migration 0051; closing a file must keep working if code ships first.
+    if (!input.isReopening && await hasMissingDocumentCasesTable(database)) {
+        const nextVersion = input.version + 1;
+        statements.push(
+            database.prepare(`
+                UPDATE missing_document_cases
+                SET closed_at = ?, closed_by_staff_id = ?, close_reason = 'record_closed'
+                WHERE record_kind = 'physical' AND record_id = ? AND closed_at IS NULL
+                  AND EXISTS (
+                    SELECT 1 FROM physical_intakes
+                    WHERE id = ? AND processing_closed_at IS NOT NULL AND lock_version = ?
+                  )
+            `).bind(input.now, input.staffId, input.intakeId, input.intakeId, nextVersion)
+        );
+    }
+    const result = await database.batch(statements);
     return result[0].meta.changes === 1;
 }
 

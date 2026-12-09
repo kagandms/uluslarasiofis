@@ -224,6 +224,25 @@ export function listPublicDocumentOverview() {
 }
 
 /**
+ * Lists all active standard document policies applicable to an application type (`initial`, `renewal`, or `transition`),
+ * independent of per-applicant questionnaire answers (used for physical intakes where answers are not stored).
+ * @param {string} applicationType Effective application type.
+ * @returns {Array<object>} Active policies sorted by display_order.
+ */
+export function listStandardDocumentPoliciesForType(applicationType) {
+    const normalizedType = APPLICATION_TYPES.includes(applicationType) ? applicationType : 'initial';
+    return POLICIES
+        .filter((policy) => policy.active && policy.application_types.includes(normalizedType))
+        .sort((left, right) => left.display_order - right.display_order)
+        .map((policy) => Object.freeze({
+            code: policy.code,
+            label_key: policy.label_key,
+            required: policy.required,
+            display_order: policy.display_order
+        }));
+}
+
+/**
  * Resolves a known stable document code to its same-code target for draft type switching.
  * @param {string} code Existing requirement code on a draft document record.
  * @returns {string|null} Explicit target code, or null for an unknown historical code.

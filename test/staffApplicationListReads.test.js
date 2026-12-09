@@ -2,13 +2,25 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createApplicationRepository } from '../src/server/repositories/d1/applicationRepository.js';
 
+const isSchemaReadinessProbe = (text) => /\bFROM\s+sqlite_master\b/i.test(text);
+
 function createRecordingDatabase(pageRows, total) {
     const sql = [];
     const texts = [];
     const bindings = [];
+    const schemaProbes = [];
     return {
-        sql, texts, bindings,
+        sql, texts, bindings, schemaProbes,
         prepare(text) {
+            if (isSchemaReadinessProbe(text)) {
+                schemaProbes.push(text);
+                const probeStatement = {
+                    bind: () => probeStatement,
+                    all: async () => ({ results: [{ name: 'missing_document_cases' }] }),
+                    first: async () => ({ name: 'missing_document_cases' })
+                };
+                return probeStatement;
+            }
             texts.push(text);
             // The pre-review progress aggregate also contains COUNT(*), so it is matched first.
             sql.push(text.includes('COUNT(pre_review_level)') ? 'progress' : text.includes('COUNT(*)') ? 'count' : 'page');
@@ -44,6 +56,8 @@ test('a full page runs COUNT once and reuses it for the same filter within the c
     assert.deepEqual(database.sql, ['progress', 'page', 'count', 'progress', 'page']);
     assert.equal((await repository.queryStaffApplications({ ...query, offset: 2 })).totalItems, 7);
     assert.equal(database.sql.filter((entry) => entry === 'count').length, 1);
+    // The sqlite_master readiness probe is cached per binding, so it runs at most once across repeated list calls.
+    assert.ok(database.schemaProbes.length <= 1);
 });
 
 test('COUNT skips the students join unless a search term needs it', async () => {

@@ -1,6 +1,7 @@
 import { formatApplicationTimestamp } from '../shared/application-timestamps.js';
 import { createRecordNoteButton, loadTableRecordNotes } from './record-note.js';
 import { formatDeadlineWithRemaining } from './yoksisExcelImport.js';
+import { formatIstanbulDateTime } from './missingDocumentDialog.js';
 
 const HEADERS = ['Öğrenci No', 'Ad Soyad', 'Başvuru Türü', 'Durum', 'Gönderim Tarihi', 'Son Güncelleme', ''];
 /* Sütun başlıklarına göre masaüstü genişlik ve kaydırma CSS sınıflarını eşler. */
@@ -237,6 +238,57 @@ export function createStatusWithMigrationBadge(document, statusLabel, migrationO
     return wrap;
 }
 
+/**
+ * Renders the student's name with an optional missing-document reminder or open-case badge.
+ * Returns the plain string when neither reminder nor open-case flag is present.
+ * @param {Document} document Owner document.
+ * @param {string} studentName Student full name.
+ * @param {{ missingDocumentReminder?: { dueMark?: number, daysSince?: number, lastMessageAt?: string }|null, missingDocumentOpen?: boolean }|null|undefined} item Queue row.
+ * @returns {string|HTMLSpanElement}
+ */
+export function createStudentNameWithMissingDocBadge(document, studentName, item) {
+    const displayName = studentName || '—';
+    const reminder = item?.missingDocumentReminder;
+    const isOpen = item?.missingDocumentOpen === true;
+    if (!reminder && !isOpen) {
+        return displayName;
+    }
+
+    const wrap = document.createElement('span');
+    wrap.className = 'staff-missing-doc-name-wrap';
+
+    const nameEl = document.createElement('span');
+    nameEl.className = 'staff-missing-doc-student-name';
+    nameEl.textContent = displayName;
+    wrap.append(nameEl);
+
+    const badge = document.createElement('span');
+    if (reminder && reminder.dueMark != null) {
+        const labelText = `Hatırlat · ${reminder.dueMark}. gün`;
+        const formattedLast = reminder.lastMessageAt ? formatIstanbulDateTime(reminder.lastMessageAt) : '';
+        badge.className = 'staff-missing-doc-badge staff-missing-doc-badge--reminder';
+        badge.dataset.missingDocBadge = 'reminder';
+        badge.textContent = labelText;
+        badge.title = formattedLast && formattedLast !== '—'
+            ? `Son mesaj: ${formattedLast}`
+            : 'Eksik evrak hatırlatması';
+        badge.setAttribute(
+            'aria-label',
+            formattedLast && formattedLast !== '—'
+                ? `${labelText} (Son mesaj: ${formattedLast})`
+                : labelText
+        );
+    } else {
+        badge.className = 'staff-missing-doc-badge staff-missing-doc-badge--open';
+        badge.dataset.missingDocBadge = 'open';
+        badge.textContent = 'Eksik evrak';
+        badge.title = 'Eksik evrak açık';
+        badge.setAttribute('aria-label', 'Eksik evrak açık');
+    }
+    wrap.append(badge);
+    return wrap;
+}
+
 function resolveHeaders(options) {
     if (options.headers) return options.headers;
     return options.noteKind ? ['', ...HEADERS] : HEADERS;
@@ -276,7 +328,8 @@ function createRow(document, item, options, index, noteEntries) {
         if (numberClass) number.className = numberClass;
         row.append(number);
     }
-    const values = options.values ? options.values(item) : [item.student_number || '—', [item.first_name, item.last_name].filter(Boolean).join(' ') || '—',
+    const values = options.values ? options.values(item) : [item.student_number || '—',
+        createStudentNameWithMissingDocBadge(document, [item.first_name, item.last_name].filter(Boolean).join(' ') || '—', item),
         item.application_type === 'transition' ? 'Geçiş başvurusu' : item.application_type === 'renewal' ? 'Uzatma' : 'İlk başvuru',
         createStatusWithPreReviewBadge(document, options.statusLabel(item.status), item),
         formatQueueDate(item.submitted_at), formatQueueDate(item.updated_at)];

@@ -48,6 +48,7 @@ import { readCloudflareUsage } from './services/cloudflare-usage-metrics.js';
 import { handleStaffWorkHours } from './routes/staffWorkHoursRoutes.js';
 import { handleStaffAssistant } from './routes/staffAssistantRoutes.js';
 import { handleStaffYoksisDocumentAudit } from './routes/staffYoksisDocumentAuditRoutes.js';
+import { handleStaffMissingDocuments } from './routes/staffMissingDocumentsRoutes.js';
 import { handleStaffRecordNotes } from './routes/staffRecordNoteRoutes.js';
 import { createPublicInquiry } from './routes/inquiryRoutes.js';
 import { handlePublicChat } from './routes/chatbotRoutes.js';
@@ -214,6 +215,9 @@ async function routeApi(request, environment, requestId, cache) {
     if (pathname === '/api/staff/application-ratings') return readStaffApplicationRatings(request, environment);
     if (pathname === '/api/staff/record-notes' || pathname.startsWith('/api/staff/record-notes/')) {
         return handleStaffRecordNotes(request, environment, requestId);
+    }
+    if (pathname === '/api/staff/missing-documents' || pathname.startsWith('/api/staff/missing-documents/')) {
+        return handleStaffMissingDocuments(request, environment, requestId);
     }
     if (pathname === '/api/staff/inquiries' || pathname.startsWith('/api/staff/inquiries/')) {
         return handleStaffInquiries(request, environment, requestId);

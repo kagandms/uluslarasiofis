@@ -180,6 +180,30 @@ async function readFileBytes(api, applicationId, file) {
 }
 
 /**
+ * Computes `detectedKind` from already-extracted text when confidence reaches the threshold.
+ * Host and student Yerleşim Yeri certificates share the same e-Devlet template, so an
+ * `address_residence_certificate` match on `host_residence_certificate` is not treated as a mismatch.
+ */
+function applyDetectedKind(docInput, fileName = '') {
+    if (typeof docInput.extractedText !== 'string' || !docInput.extractedText.trim()) {
+        delete docInput.detectedKind;
+        return;
+    }
+    const detection = detectDocumentKind({
+        text: docInput.extractedText,
+        fileName,
+        pageCount: docInput.pageCount
+    });
+    const isSharedResidenceCertificateTemplate = docInput.code === 'host_residence_certificate'
+        && detection.kind === 'address_residence_certificate';
+    if (detection.kind && detection.confidence >= DETECTION_CONFIDENCE_THRESHOLD && !isSharedResidenceCertificateTemplate) {
+        docInput.detectedKind = detection.kind;
+    } else {
+        delete docInput.detectedKind;
+    }
+}
+
+/**
  * Builds the pure rule-engine application context from a staff application record.
  */
 function buildApplicationContext(application) {
@@ -309,8 +333,10 @@ async function inspectPdf({ doc, bytes, sha256, pdfjsLib, createCanvas, applicat
             const page1Check = evaluateDocumentPreReview({ code: doc.code, extractedText: firstPageText }, applicationContext);
             if (page1Check.flags.length === 0) extractedText = firstPageText;
         }
+        const docInput = { code: doc.code, sha256, pageCount, blankPageCount, metadataText, extractedText };
+        applyDetectedKind(docInput, doc.filename || '');
         return {
-            docInput: { code: doc.code, sha256, pageCount, blankPageCount, metadataText, extractedText },
+            docInput,
             textLength,
             firstPageBlank
         };
@@ -435,7 +461,10 @@ async function runOcrPass({ candidates, total, pdfjsLib, ocrFetch, onProgress, c
         onProgress({ stage: 'ocr', code: candidate.doc.code, index: candidate.index, total });
         const ocrText = await ocrFirstPage({ candidate, pdfjsLib, ocrFetch, createCanvas });
         used += 1;
-        if (typeof ocrText === 'string' && ocrText.trim()) candidate.docInput.extractedText = ocrText;
+        if (typeof ocrText === 'string' && ocrText.trim()) {
+            candidate.docInput.extractedText = ocrText;
+            applyDetectedKind(candidate.docInput, candidate.doc.filename || '');
+        }
         await yieldToMainThread();
     }
     return used;
@@ -453,8 +482,8 @@ function evaluateCollected(application, docInputs, ocrPagesUsed) {
 /**
  * Reads an application's current documents exactly like Stage 1 of Ön Kontrol (browser-side text only, no OCR, no save)
  * and reports, per document, only its slot code, whether readable text was found and the confident detected kind.
- * Detection runs only here, for the document-kind measurement: Ön Kontrol itself does not use it yet, so its flags
- * are unchanged until the measurement shows the detector is reliable. No document text leaves this function.
+ * Detection is recomputed here without the filename hint so the measurement reflects content only.
+ * No document text leaves this function.
  *
  * @param {object} input Same application/documents/api/pdfjsLib inputs as runApplicationPreReview.
  * @returns {Promise<Array<{ code: string, hasText: boolean, detectedKind: string|null }>>}

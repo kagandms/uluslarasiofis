@@ -1,8 +1,8 @@
 const BASE_PATH = '/api/staff/physical-intakes';
 
-async function request(path, options = {}) {
+async function requestUrl(url, options = {}) {
     try {
-        const response = await fetch(`${BASE_PATH}${path}`, { credentials: 'same-origin', ...options });
+        const response = await fetch(url, { credentials: 'same-origin', ...options });
         const payload = await response.json().catch(() => ({}));
         if (!response.ok) throw Object.assign(new Error(payload.error?.message || 'İşlem tamamlanamadı.'), {
             code: payload.error?.code, status: response.status, matches: payload.matches
@@ -13,6 +13,10 @@ async function request(path, options = {}) {
         if (error.status) throw error;
         throw Object.assign(new Error('Bağlantı kurulamadı. Tekrar deneyin.'), { code: 'NETWORK_ERROR' });
     }
+}
+
+function request(path, options = {}) {
+    return requestUrl(`${BASE_PATH}${path}`, options);
 }
 
 function sendJson(path, options) {
@@ -43,6 +47,7 @@ export function createPhysicalIntakeClient() {
             return request('/register', { method: 'POST', headers: { 'X-Registration-Id': options.id }, body });
         },
         detail: id => request(`/${encodeURIComponent(id)}`),
+        readMissingDocuments: id => requestUrl(`/api/staff/missing-documents?recordKind=physical&recordId=${encodeURIComponent(id)}`),
         change: (id, options) => sendJson(`/${encodeURIComponent(id)}/${options.action}`, {
             method: options.action === 'status' ? 'PATCH' : 'POST', body: options.body
         }),

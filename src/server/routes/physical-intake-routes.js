@@ -17,19 +17,33 @@ function requireKeys(body, allowed) {
 async function readDetail(repository, id) {
     const intake = await repository.find(id);
     if (!intake) throw new ApiError(404, 'PHYSICAL_NOT_FOUND', 'Fiziksel teslim kaydı bulunamadı.');
-    const files = (await repository.files(id)).results;
+    const [filesResult, receipts, hasOpenMissingDocuments] = await Promise.all([
+        repository.files(id),
+        repository.receipts(id),
+        repository.hasOpenMissingCase(id)
+    ]);
+    const files = filesResult.results;
     const currentPdf = files.find(file => file.id === intake.current_pdf_id) || null;
-    const receipts = await repository.receipts(id);
-    return { intake, files, receipts: receipts.results, current_pdf: currentPdf, allowed_transitions: listPhysicalTransitions(intake) };
+    return {
+        intake,
+        files,
+        receipts: receipts.results,
+        current_pdf: currentPdf,
+        allowed_transitions: listPhysicalTransitions(intake, { hasOpenMissingDocuments })
+    };
 }
 
 function readQuery(body) {
-    requireKeys(body, ['q', 'status', 'page', 'page_size', 'from_date', 'to_date', 'has_note']);
+    requireKeys(body, ['q', 'status', 'page', 'page_size', 'from_date', 'to_date', 'has_note', 'reminder']);
     const q = body.q ?? '';
     const status = body.status ?? 'all';
     const hasNote = body.has_note === undefined ? 'all' : body.has_note;
     if (typeof hasNote !== 'string' || !['all', 'yes', 'no'].includes(hasNote)) {
         throw new ApiError(400, 'VALIDATION_ERROR', 'Not filtresini kontrol edip tekrar deneyin.');
+    }
+    const reminder = body.reminder === undefined ? 'all' : body.reminder;
+    if (typeof reminder !== 'string' || !['all', 'due'].includes(reminder)) {
+        throw new ApiError(400, 'VALIDATION_ERROR', 'Hatırlatma filtresini kontrol edip tekrar deneyin.');
     }
     const page = body.page ?? 1;
     const pageSize = body.page_size ?? 25;
@@ -42,10 +56,14 @@ function readQuery(body) {
         || (fromDate && toDate && fromDate > toDate)) {
         throw new ApiError(400, 'VALIDATION_ERROR', 'Arama ve sayfalama alanlarını kontrol edin.');
     }
+    const nowMs = Date.now();
     return {
         q: q.trim(), statuses: PHYSICAL_STATUS_FILTERS[status],
         migrationMissingDocuments: status === 'migration_missing_documents',
-        hasNote: hasNote === 'all' ? null : hasNote, fromDate, toDate, page, pageSize
+        hasNote: hasNote === 'all' ? null : hasNote,
+        reminder,
+        nowMs,
+        fromDate, toDate, page, pageSize
     };
 }
 
@@ -79,6 +97,13 @@ async function updateReceiptStatus(request, context) {
     const body = await readJsonBody(request);
     requireKeys(body, ['lock_version', 'status', 'rejection_reason']);
     const version = requirePhysicalVersion(body.lock_version);
+    if (body.status === 'sent_to_migration' && await context.repository.hasOpenMissingCase(context.intake.id)) {
+        throw new ApiError(
+            409,
+            'MISSING_DOCUMENTS_OPEN',
+            'Açık eksik evrak kaydı varken kayıt Göç İdaresine gönderilemez. Önce evrakların teslim alındığını işaretleyin.'
+        );
+    }
     if (!listPhysicalTransitions(context.intake).includes(body.status)) {
         throw new ApiError(409, 'PHYSICAL_STATUS_INVALID', 'Durum değişikliği için kaydı kontrol edin.');
     }
@@ -96,7 +121,16 @@ async function updateReceiptStatus(request, context) {
     } catch (error) {
         throw translateWriteError(error);
     }
-    if (!changed) throw new ApiError(409, 'PHYSICAL_UPDATE_CONFLICT', 'Kayıt değişti. Yenileyip tekrar deneyin.');
+    if (!changed) {
+        if (body.status === 'sent_to_migration' && await context.repository.hasOpenMissingCase(context.intake.id)) {
+            throw new ApiError(
+                409,
+                'MISSING_DOCUMENTS_OPEN',
+                'Açık eksik evrak kaydı varken kayıt Göç İdaresine gönderilemez. Önce evrakların teslim alındığını işaretleyin.'
+            );
+        }
+        throw new ApiError(409, 'PHYSICAL_UPDATE_CONFLICT', 'Kayıt değişti. Yenileyip tekrar deneyin.');
+    }
     return readDetail(context.repository, context.intake.id);
 }
 

@@ -254,3 +254,12 @@ test('an e-İkamet form listing address and other required documents is still th
     });
     assert.equal(certificate.kind, 'address_residence_certificate');
 });
+
+test('an insurer cover page "Sağlık Sigortası Poliçeleri Listesi" with a YSS policy number is health insurance', () => {
+    const cover = detectDocumentKind({
+        text: 'SAĞLIK SİGORTASI POLİÇELERİ LİSTESİ YSS Poliçe No: 000000000000 THH Poliçe No: 000000000001 '
+            + 'Başlangıç Tarihi Bitiş Tarihi Sigorta Süresi 365 Gün SİGORTALI ADI SOYADI UYRUK YKN/Pasaport'
+    });
+    assert.equal(cover.kind, 'health_insurance');
+    assert.equal(detectDocumentKind({ text: 'YABANCILARA ÖZEL SAĞLIK SİGORTASI POLİÇESİ Poliçe No 1' }).kind, 'health_insurance');
+});

@@ -238,8 +238,13 @@ export async function uploadLocalStudentDocument(request, environment, intentId)
     }
     const session = await requireApplicationSession(request, environment);
     const { application, repositories, requirements } = await readCurrentStudentRequirements(session, environment);
-    requireDraftApplication(application);
-    const intent = await repositories.documents.findStudentUploadIntent(application.id, intentId);
+    const isDraft = application.status === 'draft';
+    const intent = isDraft
+        ? await repositories.documents.findStudentUploadIntent(application.id, intentId)
+        : await repositories.resubmissionUploads.findIntent(application.id, intentId);
+    if (!isDraft && !intent) {
+        requireDraftApplication(application);
+    }
     if (!intent || !isEligibleRequirement(requirements, intent.code)) {
         throw new ApiError(404, 'DOCUMENT_REQUIREMENT_NOT_FOUND', 'Belge yüklemesi bu başvuru için bulunamadı.');
     }
@@ -247,7 +252,11 @@ export async function uploadLocalStudentDocument(request, environment, intentId)
         throw new ApiError(409, 'UPLOAD_INTENT_UNAVAILABLE', 'Belge yükleme bağlantısı artık kullanılamıyor.');
     }
     if (new Date(intent.expires_at).valueOf() <= Date.now()) {
-        await repositories.documents.expireStudentUploadIntent(application.id, intent.id);
+        if (isDraft) {
+            await repositories.documents.expireStudentUploadIntent(application.id, intent.id);
+        } else {
+            await repositories.resubmissionUploads.expireIntent(application.id, intent.id, new Date().toISOString());
+        }
         throw new ApiError(409, 'UPLOAD_INTENT_EXPIRED', 'Belge yükleme süresi doldu. Yeni bir yükleme başlatın.');
     }
 

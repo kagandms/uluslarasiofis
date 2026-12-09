@@ -1,4 +1,8 @@
 import { ApiError } from '../domain/errors.js';
+import {
+    hasMissingDocumentCasesTable,
+    hasMissingDocumentMessagesTable
+} from '../repositories/d1/missingDocumentsReader.js';
 
 const PRINT_JOB_DELETE_CHUNK_SIZE = 50;
 
@@ -70,7 +74,9 @@ function buildPurgeStatements(database, {
     actorStaffId,
     requestId,
     intakeIdSha256,
-    now
+    now,
+    hasMissingDocMessages = true,
+    hasMissingDocCases = true
 }) {
     const existsGuard = 'EXISTS (SELECT 1 FROM physical_intakes WHERE id = ? AND (? IS NULL OR lock_version = ?))';
     const guardBindings = [intakeId, expectedVersion, expectedVersion];
@@ -143,6 +149,22 @@ function buildPurgeStatements(database, {
             WHERE record_kind = 'physical' AND record_id = ? AND ${existsGuard}
         `).bind(intakeId, ...guardBindings)
     );
+    if (hasMissingDocMessages) {
+        statements.push(
+            database.prepare(`
+                DELETE FROM missing_document_messages
+                WHERE record_kind = 'physical' AND record_id = ? AND ${existsGuard}
+            `).bind(intakeId, ...guardBindings)
+        );
+    }
+    if (hasMissingDocCases) {
+        statements.push(
+            database.prepare(`
+                DELETE FROM missing_document_cases
+                WHERE record_kind = 'physical' AND record_id = ? AND ${existsGuard}
+            `).bind(intakeId, ...guardBindings)
+        );
+    }
 
     const deleteIntakeIndex = statements.length;
     statements.push(
@@ -224,6 +246,10 @@ export async function purgePhysicalIntakeById({
         : `physical-purge-${crypto.randomUUID()}`;
     const actorStaffId = typeof staff?.id === 'string' && staff.id.trim() ? staff.id.trim() : null;
 
+    const [hasMissingDocMessages, hasMissingDocCases] = await Promise.all([
+        hasMissingDocumentMessagesTable(database),
+        hasMissingDocumentCasesTable(database)
+    ]);
     const { statements, deleteIntakeIndex } = buildPurgeStatements(database, {
         intakeId,
         expectedVersion,
@@ -231,7 +257,9 @@ export async function purgePhysicalIntakeById({
         actorStaffId,
         requestId: safeRequestId,
         intakeIdSha256,
-        now
+        now,
+        hasMissingDocMessages,
+        hasMissingDocCases
     });
 
     let results;
