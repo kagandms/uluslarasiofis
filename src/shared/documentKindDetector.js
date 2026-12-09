@@ -1148,6 +1148,17 @@ export function detectDocumentKind({ text = '', fileName = '', mrzText = '', pag
         return { kind: null, confidence: 0, signals: [] };
     }
 
+    // The e-İkamet form embeds insurance, address and required-document sections that score as other kinds. Measured on
+    // real uploads (2026-12-08) none of 38 text-layer forms was answered. Its title together with the Göç barcode
+    // (GCGM) or the e-İkamet registration number is unique to the form, so that combination is decisive.
+    const eIkametForm = candidates.find((candidate) => candidate.kind === 'residence_application_form');
+    if (eIkametForm
+        && eIkametForm.signals.includes('title:residence_application_form')
+        && (eIkametForm.signals.includes('pattern:gcgm') || eIkametForm.signals.includes('pattern:application_number'))
+        && eIkametForm.score >= DETECTION_CONFIDENCE_THRESHOLD) {
+        return { kind: 'residence_application_form', confidence: eIkametForm.score, signals: [...eIkametForm.signals, 'decisive:e_ikamet_form'] };
+    }
+
     candidates.sort((a, b) => b.score - a.score);
     const best = candidates[0];
     const runnerUp = candidates[1];

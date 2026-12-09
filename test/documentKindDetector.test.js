@@ -239,3 +239,18 @@ test('an e-İkamet form with its health-insurance section is the form, not healt
     assert.equal(form.kind, 'residence_application_form');
     assert.ok(form.confidence >= DETECTION_CONFIDENCE_THRESHOLD);
 });
+
+test('an e-İkamet form listing address and other required documents is still the form (title + GCGM is decisive)', () => {
+    const form = detectDocumentKind({
+        text: 'GÖÇ İDARESİ BAŞKANLIĞI İKAMET İZNİ BAŞVURU FORMU GCGM03-92026041234567 Kayıt Numarası 2026-04-0644400 '
+            + 'İstenen belgeler: Öğrenci Belgesi, Yerleşim Yeri ve Diğer Adres Belgesi (e-Devlet, Nüfus ve Vatandaşlık İşleri), '
+            + 'Kira Sözleşmesi (noter onaylı, kiraya veren ve kiracı), Elektrik Faturası, Ulusal Elektronik Tebligat Sistemi adresi, '
+            + 'Yabancılar Sağlık Sigortası poliçesi'
+    });
+    assert.equal(form.kind, 'residence_application_form');
+    // Without the form title, the same address wording is not turned into a form.
+    const certificate = detectDocumentKind({
+        text: 'YERLEŞİM YERİ VE DİĞER ADRES BELGESİ Nüfus ve Vatandaşlık İşleri Genel Müdürlüğü e-Devlet barkodlu belge'
+    });
+    assert.equal(certificate.kind, 'address_residence_certificate');
+});
