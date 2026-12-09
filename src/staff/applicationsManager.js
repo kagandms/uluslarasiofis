@@ -15,9 +15,11 @@ import { createApplicationQueueFilters, PRE_REVIEW_FILTER_OPTIONS, splitNoteStat
 import { createPreReviewBadge, createStatusWithMigrationBadge, createStatusWithPreReviewBadge } from './application-queue-table.js';
 import { getSharedPdfWorker, runTwoStageApplicationPreReview } from './preReviewRunner.js';
 import { describeGocnetPreparationError, readRegistrationNumberFromForm, resolveRegistrationNumber } from './gocnet-transfer.js';
+import { currentIstanbulYear } from '../shared/istanbulYear.js';
 import { requestGocnetCorrection } from './gocnet-correction-dialog.js';
 import { createRecordNoteButton, loadTableRecordNotes } from './record-note.js';
 import { confirmPermanentDelete, formatPermanentDeleteError } from './permanentDeleteDialog.js';
+import { createDocumentKindMeasurementPanel } from './documentKindMeasurement.js';
 import {
     appendEditableDetailItem,
     createApplicationFieldEditController,
@@ -666,6 +668,7 @@ function renderQueue(root, state, handlers) {
     const batchBar = handlers.canRunBatchPreReview && state.result?.items?.length > 0
         ? createBatchPreReviewBar(document, state, handlers) : null;
     if (batchBar) panel.append(batchBar);
+    if (handlers.documentKindMeasurementPanel) panel.append(handlers.documentKindMeasurementPanel);
     if (state.query.status === 'migration' && handlers.onBulkMigrationExport) {
         panel.append(createMigrationBulkExportAction(document, state, handlers.onBulkMigrationExport));
         if (state.bulkExportReport) panel.append(createMigrationBulkExportReport(document, state.bulkExportReport));
@@ -1547,6 +1550,16 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
     const canRunPreReview = typeof api?.createArchiveManifest === 'function' && typeof api?.readArchiveFile === 'function'
         && typeof api?.savePreReview === 'function';
     const canRunBatchPreReview = typeof api?.getApplication === 'function' && canRunPreReview;
+    // Created once so a running measurement survives queue re-renders.
+    const documentKindMeasurementPanel = canRunBatchPreReview && typeof api?.queryApplications === 'function'
+        ? createDocumentKindMeasurementPanel(document, {
+            api,
+            loadPdfJs: async () => {
+                if (!document.defaultView.pdfjsLib?.getDocument) await import('./pdfjs-bootstrap.js');
+                return document.defaultView.pdfjsLib;
+            }
+        })
+        : null;
     const batchItemDelayMs = Number.isFinite(services?.batchPreReviewItemDelayMs)
         ? services.batchPreReviewItemDelayMs
         : BATCH_PRE_REVIEW_ITEM_DELAY_MS;
@@ -1612,6 +1625,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             onSpreadsheetTransfer: transferApplicationToSpreadsheet, onGocnetTransfer: checkGocnetTransfer,
             onBulkMigrationExport: exportMigrationApplications,
             canRunBatchPreReview,
+            documentKindMeasurementPanel,
             onRunBatchPreReview: runBatchPreReviewManually, onStopBatchPreReview: stopBatchPreReview,
             onClosePreview: closePreview,
             onRetryPreview: () => openPreview(state.preview?.document, previewApplicationId),
@@ -2196,7 +2210,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
                 const corrected = await requestGocnetCorrection({
                     code: 'REGISTRATION_NUMBER_CONFIRMATION_REQUIRED',
                     message: corrections.registrationNumberCorrection
-                        ? 'Geçerli bir kayıt numarası girin (2026-XX-XXXXXXX).'
+                        ? `Geçerli bir kayıt numarası girin (${currentIstanbulYear()}-XX-XXXXXXX).`
                         : 'Başvuru kayıt numarası formdan okunamadı; numarayı girin.',
                     candidates: []
                 }, corrections);

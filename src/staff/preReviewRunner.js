@@ -1,4 +1,5 @@
 import { evaluateApplicationPreReview, evaluateDocumentPreReview } from '../shared/documentPreReviewRules.js';
+import { DETECTION_CONFIDENCE_THRESHOLD, detectDocumentKind } from '../shared/documentKindDetector.js';
 import { buildPdfJsDocumentOptions } from '../shared/pdfjs-options.js';
 import { isCanvasMostlyBlank } from '../services/pdfMergerService.js';
 
@@ -447,6 +448,41 @@ function evaluateCollected(application, docInputs, ocrPagesUsed) {
         by_code: result.byCode,
         ocr_pages_used: ocrPagesUsed
     };
+}
+
+/**
+ * Reads an application's current documents exactly like Stage 1 of Ön Kontrol (browser-side text only, no OCR, no save)
+ * and reports, per document, only its slot code, whether readable text was found and the confident detected kind.
+ * Detection runs only here, for the document-kind measurement: Ön Kontrol itself does not use it yet, so its flags
+ * are unchanged until the measurement shows the detector is reliable. No document text leaves this function.
+ *
+ * @param {object} input Same application/documents/api/pdfjsLib inputs as runApplicationPreReview.
+ * @returns {Promise<Array<{ code: string, hasText: boolean, detectedKind: string|null }>>}
+ */
+export async function collectDocumentKindObservations({
+    application,
+    documents,
+    api,
+    pdfjsLib,
+    createCanvas = createDocumentCanvas
+} = {}) {
+    assertPreReviewInput({ application, documents, maxOcrPages: 0 });
+    const { docInputs } = await collectApplicationDocuments({
+        application, documents, api, pdfjsLib, onProgress: () => {}, createCanvas, maxOcrPages: 0
+    });
+    return docInputs.map((docInput) => {
+        const text = typeof docInput.extractedText === 'string' ? docInput.extractedText : '';
+        if (!text.trim()) return { code: docInput.code, hasText: false, detectedKind: null };
+        const detection = detectDocumentKind({ text, pageCount: docInput.pageCount });
+        // Host and student Yerleşim Yeri certificates share one e-Devlet template, so that match is not a mismatch.
+        const sharedTemplate = docInput.code === 'host_residence_certificate' && detection.kind === 'address_residence_certificate';
+        const confident = detection.kind && detection.confidence >= DETECTION_CONFIDENCE_THRESHOLD;
+        return {
+            code: docInput.code,
+            hasText: true,
+            detectedKind: confident ? (sharedTemplate ? docInput.code : detection.kind) : null
+        };
+    });
 }
 
 /**

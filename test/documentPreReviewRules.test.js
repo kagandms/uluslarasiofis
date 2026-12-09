@@ -366,7 +366,11 @@ test('health insurance wording is accepted via ikamet, 6/6/2014, 9 sayılı, gen
         'GULF SİGORTA YABANCILAR SAĞLIK SİGORTASI (ÖZEL) POLİÇESİ',
         'Yabancılar İçin Sağlık Sigortası Poliçesi',
         'Yabancı Sağlık Sigortası',
-        'Foreigners Health Insurance Policy'
+        'Foreigners Health Insurance Policy',
+        // Real policy reported by the office on 2026-12-09 (insurer wording with the dative suffix).
+        'YABANCILARA ÖZEL SAĞLIK SİGORTASI POLİÇESİ Müşteri No Poliçe No',
+        // Its OCR'd summary page only shows the YSS (Yabancı Sağlık Sigortası) policy number.
+        'SAĞLIK SİGORTASI POLİÇELERİ LİSTESİ YSS Poliçe No: 000000000000 THH Poliçe No: 000000000001'
     ]) {
         assert.equal(evaluateDocumentPreReview({ code: 'health_insurance', pageCount: 5, extractedText: text }, ctx).level, 'clean', text);
     }

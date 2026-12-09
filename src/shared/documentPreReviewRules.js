@@ -92,6 +92,9 @@ const CIRCULAR_WORDING_TERMS = Object.freeze([
     'foreigners health',
     'foreign health'
 ].map(foldTurkish));
+// Insurers word the title with any suffix ("YABANCILARA ÖZEL SAĞLIK SİGORTASI POLİÇESİ", "yabancılar için özel sağlık"),
+// and an OCR of only the summary page may show just "YSS Poliçe No" (Yabancı Sağlık Sigortası). Matched on folded text.
+const FOREIGNERS_HEALTH_POLICY_PATTERN = /\byabanci[a-z]*\s+(?:icin\s+)?(?:ozel\s+)?saglik\b|\byss\s*police/;
 const RECEIPT_PAID_TERMS = Object.freeze(['odeme alindisi', 'payment receipt', 'toplam odenen', 'tahsilat', 'odendi'].map(foldTurkish));
 // Whole-word match: 'unpaid' (Ödenmemiş) must not count as a paid marker.
 const RECEIPT_PAID_WORD_PATTERN = /\bpaid\b/;
@@ -330,7 +333,8 @@ function checkHealthInsurance(doc, env, flags) {
         const text = doc.extractedText;
         const folded = foldTurkish(text);
         const hasWording = CIRCULAR_WORDING_TERMS.some((term) => folded.includes(term))
-            || HEALTH_CIRCULAR_DATE_PATTERN.test(text);
+            || HEALTH_CIRCULAR_DATE_PATTERN.test(text)
+            || FOREIGNERS_HEALTH_POLICY_PATTERN.test(folded);
         if (!hasWording) {
             flags.push(makeFlag('health_insurance_wording', RISK_LEVELS.WARNING, MESSAGES.insuranceWordingMissing));
         }
