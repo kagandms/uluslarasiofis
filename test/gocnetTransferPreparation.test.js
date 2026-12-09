@@ -32,12 +32,28 @@ test('reads the manifest-pinned current documents in order and rejects a missing
     );
 });
 
+// Fixed clocks keep these assertions independent of the day the suite runs.
+const IN_2026 = new Date('2026-12-08T12:00:00+03:00');
+const IN_2027 = new Date('2027-01-01T00:30:00+03:00');
+
 test('requires one labeled registration candidate unless a staff correction is supplied', () => {
-    assert.equal(resolveRegistrationNumber(['2026-04-0644400']), '2026-04-0644400');
-    assert.equal(resolveRegistrationNumber(['2026-04-0644400', '2026-04-0644401']), null);
-    assert.equal(resolveRegistrationNumber(['2026-04-0644400', '2026-04-0644401'], '2026-04-0000001'), '2026-04-0000001');
-    assert.equal(resolveRegistrationNumber(['2026-04-0644400', '2026-04-0644401'], '2027-04-0000001'), null);
-    assert.equal(resolveRegistrationNumber(['2026-04-0644400'], '2026/04/0000001'), null);
+    assert.equal(resolveRegistrationNumber(['2026-04-0644400'], '', '', IN_2026), '2026-04-0644400');
+    assert.equal(resolveRegistrationNumber(['2026-04-0644400', '2026-04-0644401'], '', '', IN_2026), null);
+    assert.equal(resolveRegistrationNumber(['2026-04-0644400', '2026-04-0644401'], '2026-04-0000001', '', IN_2026), '2026-04-0000001');
+    assert.equal(resolveRegistrationNumber(['2026-04-0644400', '2026-04-0644401'], '2027-04-0000001', '', IN_2026), null);
+    assert.equal(resolveRegistrationNumber(['2026-04-0644400'], '2026/04/0000001', '', IN_2026), null);
+});
+
+test('from 1 January 2027 (Istanbul time) 2027 numbers are accepted and late-2026 numbers stay valid', () => {
+    assert.equal(resolveRegistrationNumber(['2027-01-0000001'], '', '', IN_2027), '2027-01-0000001');
+    assert.equal(resolveRegistrationNumber(['2026-12-0644400'], '', '', IN_2027), '2026-12-0644400');
+    assert.equal(resolveRegistrationNumber([], '2027-04-0000001', '', IN_2027), '2027-04-0000001');
+    // Future years and years before 2026 remain look-alikes.
+    assert.equal(resolveRegistrationNumber(['2028-01-0000001'], '', '', IN_2027), null);
+    assert.equal(resolveRegistrationNumber(['2025-33-1015530'], '', '', IN_2027), null);
+    // 31 December 21:30 UTC is already 1 January in Istanbul.
+    assert.equal(resolveRegistrationNumber(['2027-01-0000001'], '', '', new Date('2026-12-31T21:30:00Z')), '2027-01-0000001');
+    assert.equal(resolveRegistrationNumber(['2027-01-0000001'], '', '', new Date('2026-12-31T20:30:00Z')), null);
 });
 
 test('accepts valid Turkish mobile input and returns the ten-digit national number', () => {
@@ -99,11 +115,11 @@ test('auto-picks the registration number only when the barcode caption confirms 
     assert.equal(resolveRegistrationNumber(['2026-33-1015530', '2026-10-12313909'], '', 'GCGM03-92026331015530 GCGM03-92026101231390'), '2026-33-1015530');
 });
 
-test('drops candidates that are not 2026-XX-XXXXXXX so look-alike dates never need a choice', () => {
-    assert.equal(resolveRegistrationNumber(['2026-33-1015530', '2026-10-12313909']), '2026-33-1015530');
-    assert.equal(resolveRegistrationNumber(['2026-10-12313909']), null);
-    assert.equal(resolveRegistrationNumber(['2025-33-1015530']), null);
-    assert.equal(resolveRegistrationNumber(['2026-33-101553']), null);
+test('drops candidates that are not YYYY-XX-XXXXXXX of an accepted year so look-alike dates never need a choice', () => {
+    assert.equal(resolveRegistrationNumber(['2026-33-1015530', '2026-10-12313909'], '', '', IN_2026), '2026-33-1015530');
+    assert.equal(resolveRegistrationNumber(['2026-10-12313909'], '', '', IN_2026), null);
+    assert.equal(resolveRegistrationNumber(['2025-33-1015530'], '', '', IN_2026), null);
+    assert.equal(resolveRegistrationNumber(['2026-33-101553'], '', '', IN_2026), null);
 });
 
 test('shows our own preparation error text but keeps API and abort failures generic', () => {

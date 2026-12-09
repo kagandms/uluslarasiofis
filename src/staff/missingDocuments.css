@@ -492,14 +492,3 @@ body.dark-mode .missing-doc-receive-confirm {
         flex: 1 1 auto;
     }
 }
-
-/* Evrak tanıma ölçümü (staff queue, collapsed by default) */
-.doc-kind-measurement { margin: 8px 0 12px; padding: 8px 12px; border: 1px solid var(--border-color, #ddd); border-radius: 8px; }
-.doc-kind-measurement > summary { cursor: pointer; font-weight: 600; }
-.doc-kind-measurement-intro { font-size: 0.85rem; color: var(--text-secondary, #555); margin: 8px 0; }
-.doc-kind-measurement-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
-.doc-kind-measurement-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; margin-top: 8px; }
-.doc-kind-measurement-table th, .doc-kind-measurement-table td { padding: 4px 8px; border-bottom: 1px solid var(--border-color, #eee); text-align: left; }
-.doc-kind-measurement-total td { font-weight: 700; }
-.doc-kind-measurement-wrong { color: #b42318; font-weight: 600; }
-.doc-kind-measurement [hidden] { display: none !important; }

@@ -3,6 +3,7 @@ import { requireStaff } from '../auth/staffAuth.js';
 import { readJsonBody } from '../http/requestBody.js';
 import { callAppsScript, UpstreamServiceError } from '../services/appsScriptProxy.js';
 import { requireMethod, requireSameOrigin } from './shared.js';
+import { currentIstanbulYear } from '../../shared/istanbulYear.js';
 
 const MUTATIONS = Object.freeze({
     '/api/add-tebligat': { action: 'add', requiresNumber: false },
@@ -63,7 +64,7 @@ export async function handleTebligatRequest(request, environment, pathname) {
     if (pathname === '/api/get-all-tebligat') return callSafe('getAll', {}, environment);
     if (pathname !== '/api/search-tebligat') throw new ApiError(404, 'NOT_FOUND', 'İstenen kaynak bulunamadı.');
     const query = url.searchParams.get('q');
-    const year = url.searchParams.get('year') || '2026';
+    const year = url.searchParams.get('year') || String(currentIstanbulYear());
     if (!query || query.trim().length < 2 || query.length > 100) throw new ApiError(400, 'VALIDATION_ERROR', 'En az iki karakterli bir arama girin.');
     if (!/^\d{4}$/.test(year)) throw new ApiError(400, 'VALIDATION_ERROR', 'Geçerli bir yıl seçin.');
     return callSafe('search', { q: query.trim(), year }, environment);

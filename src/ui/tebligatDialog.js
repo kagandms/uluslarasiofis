@@ -1,8 +1,10 @@
 import { formatEIkametNumber, toIstanbulIsoDate } from '../shared/tebligatPage.js';
 import { requestExtensionAction } from '../staff/extension-request.js';
+import { currentIstanbulYear } from '../shared/istanbulYear.js';
 
 const E_IKAMET_NUMBER_PATTERN = /^20\d{2}-\d{2}-\d{7}$/u;
-const E_IKAMET_FORMAT_ERROR = 'E-İKAMET başvuru numarasını 2026-00-0000000 biçiminde girin.';
+const eIkametFormatExample = () => `${currentIstanbulYear()}-00-0000000`;
+const eIkametFormatError = () => `E-İKAMET başvuru numarasını ${eIkametFormatExample()} biçiminde girin.`;
 const YOKSIS_DIGITS_PATTERN = /^\d{1,12}$/u;
 
 function caretIndexForDigitCount(formatted, digitCount) {
@@ -141,7 +143,7 @@ export function openTebligatDialog(document, record = {}, opener = null, options
     eIkametInput.inputMode = 'numeric';
     eIkametInput.setAttribute('inputmode', 'numeric');
     eIkametInput.maxLength = 15;
-    eIkametInput.placeholder = '2026-00-0000000';
+    eIkametInput.placeholder = eIkametFormatExample();
     eIkametInput.dir = 'ltr';
     Object.assign(eIkametInput.style, {
         boxSizing: 'border-box',
@@ -315,7 +317,7 @@ export function openTebligatDialog(document, record = {}, opener = null, options
 
         const applicationNumber = eIkametInput.value.trim();
         if (!E_IKAMET_NUMBER_PATTERN.test(applicationNumber)) {
-            showError(E_IKAMET_FORMAT_ERROR, eIkametInput);
+            showError(eIkametFormatError(), eIkametInput);
             return;
         }
 
@@ -376,7 +378,7 @@ export function openTebligatDialog(document, record = {}, opener = null, options
             return;
         }
         if (!E_IKAMET_NUMBER_PATTERN.test(eIkametNo)) {
-            showError(E_IKAMET_FORMAT_ERROR, eIkametInput);
+            showError(eIkametFormatError(), eIkametInput);
             return;
         }
 

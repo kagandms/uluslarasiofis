@@ -482,7 +482,8 @@ function evaluateCollected(application, docInputs, ocrPagesUsed) {
 /**
  * Reads an application's current documents exactly like Stage 1 of Ön Kontrol (browser-side text only, no OCR, no save)
  * and reports, per document, only its slot code, whether readable text was found and the confident detected kind.
- * Used by the document-kind measurement; no document text leaves this function.
+ * Detection is recomputed here without the filename hint so the measurement reflects content only.
+ * No document text leaves this function.
  *
  * @param {object} input Same application/documents/api/pdfjsLib inputs as runApplicationPreReview.
  * @returns {Promise<Array<{ code: string, hasText: boolean, detectedKind: string|null }>>}
@@ -498,11 +499,19 @@ export async function collectDocumentKindObservations({
     const { docInputs } = await collectApplicationDocuments({
         application, documents, api, pdfjsLib, onProgress: () => {}, createCanvas, maxOcrPages: 0
     });
-    return docInputs.map((docInput) => ({
-        code: docInput.code,
-        hasText: typeof docInput.extractedText === 'string' && docInput.extractedText.trim().length > 0,
-        detectedKind: typeof docInput.detectedKind === 'string' ? docInput.detectedKind : null
-    }));
+    return docInputs.map((docInput) => {
+        const text = typeof docInput.extractedText === 'string' ? docInput.extractedText : '';
+        if (!text.trim()) return { code: docInput.code, hasText: false, detectedKind: null };
+        const detection = detectDocumentKind({ text, pageCount: docInput.pageCount });
+        // Host and student Yerleşim Yeri certificates share one e-Devlet template, so that match is not a mismatch.
+        const sharedTemplate = docInput.code === 'host_residence_certificate' && detection.kind === 'address_residence_certificate';
+        const confident = detection.kind && detection.confidence >= DETECTION_CONFIDENCE_THRESHOLD;
+        return {
+            code: docInput.code,
+            hasText: true,
+            detectedKind: confident ? (sharedTemplate ? docInput.code : detection.kind) : null
+        };
+    });
 }
 
 /**

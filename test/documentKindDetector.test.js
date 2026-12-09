@@ -94,10 +94,16 @@ test('detects passports via TD3 MRZ, dedicated mrzText, or PASSPORT + MRZ tokens
     });
     assert.equal(pasaportWithMrzTokens.kind, 'passport');
 
+    // Real uploads (measured 2026-12-08) showed dorm letters, undertakings and insurance policies with the word
+    // "pasaport" and bio fields; without a machine-readable line the detector must not answer "passport".
     const bioFieldsWithoutMrz = detectDocumentKind({
         text: 'PASSPORT PASAPORT Surname Soyadı: YILMAZ Given Name Adı: AYSE Nationality Uyruğu: SYR Date of Expiry Geçerlilik Tarihi: 2030'
     });
-    assert.equal(bioFieldsWithoutMrz.kind, 'passport');
+    assert.equal(bioFieldsWithoutMrz.kind, null);
+    const dormLetterWithPassportNo = detectDocumentKind({
+        text: 'YURT KONAKLAMA YAZISI Öğrencimiz Adı Soyadı: AYŞE YILMAZ Pasaport No: U1234567 Uyruğu: Türkmenistan Doğum Tarihi: 01.01.2004'
+    });
+    assert.notEqual(dormLetterWithPassportNo.kind, 'passport');
 
     // Multi-page PDF containing both passport bio page and visa page must stay 'passport'
     const passportPlusVisa = detectDocumentKind({
@@ -221,4 +227,30 @@ test('evaluateDetector computes per-code total, correct, wrong, and unknown coun
         student_certificate: { total: 3, correct: 1, wrong: 1, unknown: 1 },
         passport: { total: 1, correct: 1, wrong: 0, unknown: 0 }
     });
+});
+
+test('an e-İkamet form with its health-insurance section is the form, not health insurance (measured on real forms)', () => {
+    const form = detectDocumentKind({
+        text: 'T.C. İÇİŞLERİ BAKANLIĞI GÖÇ İDARESİ BAŞKANLIĞI İKAMET İZNİ BAŞVURU FORMU Kayıt Numarası 2026-04-0644400 '
+            + 'GCGM03-92026041234567 Talep Edilen İkamet İzni Öğrenci İkamet İzni Uzatma Başvurusu '
+            + 'Sağlık Sigortası Bilgileri Yabancılar Sağlık Sigortası Poliçe No 123456 Sigorta Şirketi Örnek Sigorta '
+            + '9 sayılı genelge kapsamında'
+    });
+    assert.equal(form.kind, 'residence_application_form');
+    assert.ok(form.confidence >= DETECTION_CONFIDENCE_THRESHOLD);
+});
+
+test('an e-İkamet form listing address and other required documents is still the form (title + GCGM is decisive)', () => {
+    const form = detectDocumentKind({
+        text: 'GÖÇ İDARESİ BAŞKANLIĞI İKAMET İZNİ BAŞVURU FORMU GCGM03-92026041234567 Kayıt Numarası 2026-04-0644400 '
+            + 'İstenen belgeler: Öğrenci Belgesi, Yerleşim Yeri ve Diğer Adres Belgesi (e-Devlet, Nüfus ve Vatandaşlık İşleri), '
+            + 'Kira Sözleşmesi (noter onaylı, kiraya veren ve kiracı), Elektrik Faturası, Ulusal Elektronik Tebligat Sistemi adresi, '
+            + 'Yabancılar Sağlık Sigortası poliçesi'
+    });
+    assert.equal(form.kind, 'residence_application_form');
+    // Without the form title, the same address wording is not turned into a form.
+    const certificate = detectDocumentKind({
+        text: 'YERLEŞİM YERİ VE DİĞER ADRES BELGESİ Nüfus ve Vatandaşlık İşleri Genel Müdürlüğü e-Devlet barkodlu belge'
+    });
+    assert.equal(certificate.kind, 'address_residence_certificate');
 });

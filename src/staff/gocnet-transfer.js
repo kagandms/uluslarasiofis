@@ -4,11 +4,20 @@ import { extractApplicationNumberCandidates, extractFromCoordinates } from '../u
 import { loadPdfJs } from '../services/pdfjs-loader.js';
 import { mergeDocumentsToPdf } from '../services/pdfMergerService.js';
 import { createStudentFilename } from '../shared/studentFilename.js';
+import { acceptedRegistrationYears } from '../shared/istanbulYear.js';
 import { readApplicationDocumentFiles } from './application-document-files.js';
 
 const MAX_PDF_BYTES = 9 * 1024 * 1024;
-// Every office registration number is 2026-XX-XXXXXXX (fixed year, two-digit code, seven-digit serial).
-const REGISTRATION_NUMBER_PATTERN = /^2026-\d{2}-\d{7}$/;
+// An office registration number is YYYY-XX-XXXXXXX (year, two-digit code, seven-digit serial). Only years from
+// 2026 up to the current Istanbul year are accepted, so look-alike numbers from older years are still dropped while
+// 2027 numbers become valid on 1 January 2027.
+const REGISTRATION_NUMBER_SHAPE = /^(\d{4})-\d{2}-\d{7}$/;
+
+/** Whether a value is a registration number of an accepted year. @param {string} value @param {Date} [now] */
+export function isAcceptedRegistrationNumber(value, now = new Date()) {
+    const match = REGISTRATION_NUMBER_SHAPE.exec(String(value || ''));
+    return Boolean(match) && acceptedRegistrationYears(now).includes(Number(match[1]));
+}
 
 const BARCODE_CAPTION = /GCGM\s*\d{2}\s*-\s*\d?\s*(20\d{2})\s*(\d{2})\s*(\d{5,8})/gi;
 
@@ -26,13 +35,13 @@ export function describeGocnetPreparationError(error) {
     return message && message.length <= 200 ? `GöçNet ön kontrolü yapılamadı: ${message}` : generic;
 }
 
-export function filterRegistrationCandidates(candidates) {
-    return [...new Set(candidates)].filter((candidate) => REGISTRATION_NUMBER_PATTERN.test(candidate));
+export function filterRegistrationCandidates(candidates, now = new Date()) {
+    return [...new Set(candidates)].filter((candidate) => isAcceptedRegistrationNumber(candidate, now));
 }
 
-export function resolveRegistrationNumber(rawCandidates, correction = '', formText = '') {
-    if (correction) return REGISTRATION_NUMBER_PATTERN.test(correction) ? correction : null;
-    const candidates = filterRegistrationCandidates(rawCandidates);
+export function resolveRegistrationNumber(rawCandidates, correction = '', formText = '', now = new Date()) {
+    if (correction) return isAcceptedRegistrationNumber(correction, now) ? correction : null;
+    const candidates = filterRegistrationCandidates(rawCandidates, now);
     if (candidates.length === 1) return candidates[0];
     const barcodeNumbers = readBarcodeCaptionNumbers(formText);
     const confirmed = candidates.filter((candidate) => barcodeNumbers.has(candidate));

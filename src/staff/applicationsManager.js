@@ -15,6 +15,7 @@ import { createApplicationQueueFilters, PRE_REVIEW_FILTER_OPTIONS, splitNoteStat
 import { createPreReviewBadge, createStatusWithMigrationBadge, createStatusWithPreReviewBadge, createStudentNameWithMissingDocBadge } from './application-queue-table.js';
 import { getSharedPdfWorker, runTwoStageApplicationPreReview } from './preReviewRunner.js';
 import { describeGocnetPreparationError, readRegistrationNumberFromForm, resolveRegistrationNumber } from './gocnet-transfer.js';
+import { currentIstanbulYear } from '../shared/istanbulYear.js';
 import { requestGocnetCorrection } from './gocnet-correction-dialog.js';
 import { createRecordNoteButton, loadTableRecordNotes } from './record-note.js';
 import { confirmPermanentDelete, formatPermanentDeleteError } from './permanentDeleteDialog.js';
@@ -2241,7 +2242,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
                 const corrected = await requestGocnetCorrection({
                     code: 'REGISTRATION_NUMBER_CONFIRMATION_REQUIRED',
                     message: corrections.registrationNumberCorrection
-                        ? 'Geçerli bir kayıt numarası girin (2026-XX-XXXXXXX).'
+                        ? `Geçerli bir kayıt numarası girin (${currentIstanbulYear()}-XX-XXXXXXX).`
                         : 'Başvuru kayıt numarası formdan okunamadı; numarayı girin.',
                     candidates: []
                 }, corrections);

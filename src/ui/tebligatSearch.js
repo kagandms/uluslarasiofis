@@ -1,4 +1,29 @@
 import { createTebligatResultCard } from './tebligatResultRenderer.js';
+import { currentIstanbulYear } from '../shared/istanbulYear.js';
+
+/** Oldest year the Tebliğ archive offers in the year list. */
+const FIRST_TEBLIGAT_YEAR = 2024;
+
+/**
+ * Fills the Tebliğ year list from the current Istanbul year down to FIRST_TEBLIGAT_YEAR, newest first and selected,
+ * so a new year appears on 1 January without a code change.
+ * @param {HTMLSelectElement} select Year select element.
+ * @param {Date} [now] Current time (tests inject a fixed date).
+ */
+export function populateTebligatYearOptions(select, now = new Date()) {
+    const document = select.ownerDocument;
+    const current = Math.max(FIRST_TEBLIGAT_YEAR, currentIstanbulYear(now));
+    const options = [];
+    for (let year = current; year >= FIRST_TEBLIGAT_YEAR; year -= 1) {
+        const option = document.createElement('option');
+        option.value = String(year);
+        option.textContent = String(year);
+        option.selected = year === current;
+        options.push(option);
+    }
+    select.replaceChildren(...options);
+    select.value = String(current);
+}
 
 const CLOUD_SYNC_TIMEOUT_MS = 90_000;
 const CLOUD_SYNC_PROGRESS_INTERVAL_MS = 1_000;
@@ -506,6 +531,7 @@ export function initTebligatSearch() {
     const clearBtn = document.getElementById('tebligat-search-clear');
 
     if (!toggleBtn || !searchBody || !searchInput || !searchResults) return;
+    if (yearSelect) populateTebligatYearOptions(yearSelect);
 
     toggleBtn.addEventListener('click', () => {
         const isHidden = searchBody.style.display === 'none';
@@ -529,7 +555,7 @@ export function initTebligatSearch() {
         }
     });
 
-    const selectedYear = () => yearSelect?.value || '2026';
+    const selectedYear = () => yearSelect?.value || String(currentIstanbulYear());
 
     // --- CLOUD SYNC CACHE MANTIĞI ---
     const btnSyncCloud = document.getElementById('btn-sync-cloud');
