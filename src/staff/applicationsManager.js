@@ -2943,6 +2943,18 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             }
         });
     }
+    // A queue row goes stale when the scanner or a student upload touches the record after the list loaded
+    // (seen live 2026-12-09). Reload the list so the next click carries the current version; never auto-retry.
+    function readQueueTransitionError(error) {
+        if (error?.code === 'MISSING_DOCUMENTS_OPEN') return MISSING_DOCUMENTS_OPEN_ERROR;
+        if (error?.code === 'APPLICATION_STATE_CONFLICT') return 'Bu kayıt az önce güncellendi (ör. yeni belge yüklendi veya tarandı). Liste yenilendi; işlemi tekrar deneyin.';
+        return error?.message || 'Başvuru durumu güncellenemedi.';
+    }
+    async function reloadQueueAfterStaleRow(error) {
+        if (error?.code !== 'APPLICATION_STATE_CONFLICT') return;
+        state.actionPending = null;
+        try { await loadQueue(); } catch { /* the error message already tells staff to retry */ }
+    }
     async function sendToMigration(item) {
         if (state.actionPending) return;
         state.actionPending = 'send-to-migration';
@@ -2955,9 +2967,8 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             state.actionPending = null;
             await loadQueue();
         } catch (error) {
-            state.archiveError = error?.code === 'MISSING_DOCUMENTS_OPEN'
-                ? MISSING_DOCUMENTS_OPEN_ERROR
-                : (error?.message || 'Başvuru durumu güncellenemedi.');
+            state.archiveError = readQueueTransitionError(error);
+            await reloadQueueAfterStaleRow(error);
         } finally {
             state.actionPending = null;
             render();
@@ -2979,9 +2990,8 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             state.actionPending = null;
             await loadQueue();
         } catch (error) {
-            state.archiveError = error?.code === 'MISSING_DOCUMENTS_OPEN'
-                ? MISSING_DOCUMENTS_OPEN_ERROR
-                : (error?.message || 'Başvuru durumu güncellenemedi.');
+            state.archiveError = readQueueTransitionError(error);
+            await reloadQueueAfterStaleRow(error);
         } finally {
             state.actionPending = null;
             render();

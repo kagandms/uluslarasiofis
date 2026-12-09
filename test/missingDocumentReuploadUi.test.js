@@ -235,7 +235,7 @@ test('uploading a missing document in under_review refreshes status to pending_s
         await flush();
 
         const blockBefore = root.querySelector('[data-missing-documents-block="true"]');
-        assert.equal(blockBefore.querySelector('.document-upload-status')?.textContent, 'Yüklenmedi');
+        assert.equal(blockBefore.querySelector('.document-upload-status')?.textContent, 'Yeni dosya bekleniyor');
 
         const input = blockBefore.querySelector('input[type="file"]');
         Object.defineProperty(input, 'files', { configurable: true, value: [{ name: 'passport-new.pdf', type: 'application/pdf', size: 120 }] });

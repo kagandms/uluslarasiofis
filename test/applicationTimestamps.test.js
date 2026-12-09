@@ -34,3 +34,11 @@ test('application PDF uses UTC for SQLite creation times without shifting date-o
     assert.match(fields.find(field => field.label === 'Başvuru Tarihi').value, /18:40/u);
     assert.match(fields.find(field => field.label === 'Doğum tarihi').value, /1 Oca 2000/u);
 });
+
+test('languages the runtime has no date data for get numeric Istanbul dates, never another language', async () => {
+    const { formatApplicationTimestamp, hasIntlDateLocale } = await import('../src/shared/application-timestamps.js');
+    // Some browsers lack Turkmen data and fell back to Russian month names (2026-12-09); "zz" is never supported.
+    assert.equal(hasIntlDateLocale('zz'), false);
+    assert.equal(formatApplicationTimestamp('2026-12-09 17:46:00', 'zz'), '09.12.2026 20:46');
+    assert.equal(hasIntlDateLocale('tr'), true);
+});

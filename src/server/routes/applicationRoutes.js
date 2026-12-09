@@ -547,7 +547,7 @@ export async function acceptCurrentApplicationDeclaration(request, environment, 
  * @returns {Promise<object>} Student-safe application with the persisted acknowledgement state.
  * @throws {ApiError} When origin, session, draft state, contact details, or acknowledgement version is invalid.
  */
-export async function acceptCurrentContactAcknowledgement(request, environment, requestId) {
+export async function acceptCurrentContactAcknowledgement(request, environment, requestId, executionContext = null) {
     requireMethod(request, 'POST');
     requireSameOrigin(request);
     const session = await requireApplicationSession(request, environment);
@@ -584,11 +584,15 @@ export async function acceptCurrentContactAcknowledgement(request, environment, 
     });
     if (!application) throw new ApiError(409, 'APPLICATION_NOT_EDITABLE', 'Bu başvuru artık düzenlenemiyor.');
     // İsteğe bağlı arayüz dilini yalnızca taslak e-postası için ilet; dil sunucuda saklanmaz.
-    await sendDraftReferenceMail(environment, {
+    const mailTask = sendDraftReferenceMail(environment, {
         applicationId: session.application_id,
         portalUrl: resolveMailPortalUrl(environment, request.url),
         language: normalizeMailLanguage(body.language)
     });
+    // The mail (Apps Script, up to 5 s, plus up to 20 queued retries) used to hold the first "Devam et" open
+    // (owner report 2026-12-09). It never throws, so it finishes after the response when the runtime allows.
+    if (typeof executionContext?.waitUntil === 'function') executionContext.waitUntil(mailTask);
+    else await mailTask;
     return { application: createApplicationDto(application, environment) };
 }
 
