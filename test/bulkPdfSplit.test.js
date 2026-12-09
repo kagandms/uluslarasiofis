@@ -120,8 +120,10 @@ test('buildSplitPdfFileName builds clean "<originalName>-<slotLabel>.pdf" names'
     );
     assert.equal(
         buildSplitPdfFileName('a/b:c?.pdf', 'Öğrenci belgesi'),
-        'a-b-c-Öğrenci-belgesi.pdf'
+        // Turkish letters are folded: the upload API would otherwise turn them into "_".
+        'a-b-c-Ogrenci-belgesi.pdf'
     );
+    assert.equal(buildSplitPdfFileName('çşğüöı.pdf', 'İkamet izni harç belgesi'), 'csguoi-Ikamet-izni-harc-belgesi.pdf');
 });
 
 test('splitPdfBySlotAssignments produces valid PDFs with exact page counts and original order via pdf-lib', async () => {
@@ -153,7 +155,7 @@ test('splitPdfBySlotAssignments produces valid PDFs with exact page counts and o
     assert.deepEqual(passportPdf.getPage(1).getSize(), { width: 400, height: 500 });
 
     assert.equal(outputs[1].code, 'student_certificate');
-    assert.equal(outputs[1].file.name, 'birlesik-dosya-Öğrenci-belgesi.pdf');
+    assert.equal(outputs[1].file.name, 'birlesik-dosya-Ogrenci-belgesi.pdf');
     assert.deepEqual(outputs[1].pageNumbers, [2]);
     const studentPdf = await PDFDocument.load(await outputs[1].file.arrayBuffer());
     assert.equal(studentPdf.getPageCount(), 1);

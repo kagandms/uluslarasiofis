@@ -597,7 +597,7 @@ test('wizard splits a combined multi-page PDF per slot, uploads each through per
 
     assert.deepEqual(uploadedCalls, [
         { code: 'passport', fileName: 'tek-pdf-Pasaport-ve-Vize.pdf', pageCount: 2 },
-        { code: 'student_certificate', fileName: 'tek-pdf-Öğrenci-belgesi.pdf', pageCount: 1 }
+        { code: 'student_certificate', fileName: 'tek-pdf-Ogrenci-belgesi.pdf', pageCount: 1 }
     ]);
     assert.equal(state.uploads.passport.state, 'complete');
     assert.equal(state.uploads.student_certificate.state, 'complete');
@@ -649,7 +649,7 @@ test('wizard blocks oversized generated split PDF before calling upload intent',
     root.querySelector('[data-action="confirm-assignments"]').click();
     await settle(24);
 
-    assert.deepEqual(uploadedCalls, [{ code: 'student_certificate', fileName: 'boyut-Öğrenci-belgesi.pdf' }]);
+    assert.deepEqual(uploadedCalls, [{ code: 'student_certificate', fileName: 'boyut-Ogrenci-belgesi.pdf' }]);
     const alert = root.querySelector('.bulk-drop-error');
     assert.equal(alert.hidden, false);
     assert.match(alert.textContent, /Pasaport ve Vize/);

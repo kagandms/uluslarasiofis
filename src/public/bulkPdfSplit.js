@@ -205,8 +205,15 @@ export function groupPagesByAssignedSlot(pages) {
     return [...bySlot.entries()].map(([code, pageNumbers]) => ({ code, pageNumbers }));
 }
 
+// The upload API replaces non-ASCII filename characters with "_" ("Öğrenci" became "__renci"), so Turkish letters are
+// folded to ASCII first; other scripts drop their diacritics where possible.
+const TURKISH_ASCII = Object.freeze({ ç: 'c', Ç: 'C', ğ: 'g', Ğ: 'G', ı: 'i', İ: 'I', ö: 'o', Ö: 'O', ş: 's', Ş: 'S', ü: 'u', Ü: 'U' });
+
 function sanitizeFilenameSegment(value, fallback, maxLength = 60) {
     const cleaned = String(value || '')
+        .replace(/[çÇğĞıİöÖşŞüÜ]/gu, (char) => TURKISH_ASCII[char])
+        .normalize('NFKD')
+        .replace(/[̀-ͯ]/gu, '')
         .replace(/[\\/:*?"<>|\u0000-\u001f]+/gu, '-')
         .replace(/\s+/gu, '-')
         .replace(/-+/gu, '-')

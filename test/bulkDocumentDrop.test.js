@@ -322,7 +322,7 @@ test('treats multi-page PDF with different or unreadable pages as a combined PDF
     assert.deepEqual(passportSplitPdf.getPage(0).getSize(), { width: 220, height: 200 });
 
     assert.equal(assignedCalls[1].code, 'student_certificate');
-    assert.deepEqual(assignedCalls[1].files.map((f) => f.name), ['tum-evraklar-Öğrenci-belgesi.pdf']);
+    assert.deepEqual(assignedCalls[1].files.map((f) => f.name), ['tum-evraklar-Ogrenci-belgesi.pdf']);
     const certSplitPdf = await PDFDocument.load(await assignedCalls[1].files[0].arrayBuffer());
     assert.equal(certSplitPdf.getPageCount(), 1);
     assert.deepEqual(certSplitPdf.getPage(0).getSize(), { width: 440, height: 200 });
@@ -360,7 +360,7 @@ test('"Tüm sayfaları tek kutuya ata" assigns all pages of a combined PDF at on
     await new Promise((resolve) => setTimeout(resolve, 30));
 
     assert.deepEqual(assignedCalls, [
-        { code: 'address_rental_contract', count: 1, name: 'tarama-Kira-sözleşmesi.pdf' }
+        { code: 'address_rental_contract', count: 1, name: 'tarama-Kira-sozlesmesi.pdf' }
     ]);
     controller.destroy();
 });

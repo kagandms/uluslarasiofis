@@ -422,6 +422,9 @@ function scoreHealthInsurance(ctx) {
         'yabancilar icin ozel saglik sigortasi',
         'ozel saglik sigortasi policesi',
         'saglik sigortasi policesi',
+        // Insurers' cover page of a real policy (2026-12-09): "SAĞLIK SİGORTASI POLİÇELERİ LİSTESİ ... YSS Poliçe No".
+        'saglik sigortasi policeleri',
+        'yabancilara ozel saglik sigortasi',
         'foreigners health insurance',
         'foreign health insurance',
         'health insurance policy'
