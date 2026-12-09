@@ -12,7 +12,7 @@ import { createDocumentCard, createDocumentPreviewLink, openRequirementDocumentC
 import { createApplicationPdfDownloadControl } from '../ui/applicationPdfDownloadControl.js';
 import { createApplicationRatingSection } from './applicationRating.js';
 import { mountBulkDocumentDrop } from './bulkDocumentDrop.js';
-import { createBulkDocumentTextReader } from './bulkDocumentText.js';
+import { createBulkDocumentTextReader, createBulkDocumentThumbnailReader } from './bulkDocumentText.js';
 
 export { createDocumentPreviewLink };
 
@@ -1525,7 +1525,9 @@ function destroyBulkDocumentDrop(state) {
 function buildBulkDropRequirements(requirements, messages) {
     return (Array.isArray(requirements) ? requirements : []).map((requirement) => ({
         code: requirement.code,
-        label: messages[requirement.label_key] || requirement.label || requirement.code
+        label: messages[requirement.label_key] || requirement.label || requirement.code,
+        maxByteSize: requirement.max_byte_size,
+        acceptedMediaTypes: requirement.accepted_media_types
     }));
 }
 
@@ -1549,6 +1551,25 @@ async function handleBulkAssign(root, state, api, code, files, locale, messages)
     const isSingleOnly = isSingleFileOnlyRequirement(requirement);
     const filesToUpload = isSingleOnly && files.length > 1 ? [files[0]] : files;
     const skippedFiles = isSingleOnly && files.length > 1 ? files.slice(1) : [];
+    const hasPdfForImageOnlySlot = Array.isArray(requirement.accepted_media_types)
+        && requirement.accepted_media_types.length > 0
+        && !requirement.accepted_media_types.includes('application/pdf')
+        && filesToUpload.some((file) => file?.type === 'application/pdf');
+    if (hasPdfForImageOnlySlot) {
+        return {
+            uploadedFiles: [],
+            failedFiles: files,
+            errorMessage: messages.invalidFileType || undefined
+        };
+    }
+    if (Number.isSafeInteger(requirement.max_byte_size)
+        && filesToUpload.some((file) => Number.isSafeInteger(file?.size) && file.size > requirement.max_byte_size)) {
+        return {
+            uploadedFiles: [],
+            failedFiles: files,
+            errorMessage: messages.fileTooLarge || undefined
+        };
+    }
     const task = await uploadRequirementFiles(root, state, api, code, filesToUpload);
     const succeeded = task?.state === 'complete';
     if (skippedFiles.length > 0) {
@@ -1574,12 +1595,28 @@ function createDocumentsStep(document, state) {
     const allowUpload = state.application?.status === 'draft';
     if (allowUpload) {
         const locale = readActiveLocale(document);
+        if (!state.cachedBulkPdfJsLoader && typeof state.loadPdfJs === 'function') {
+            let cachedPromise = null;
+            state.cachedBulkPdfJsLoader = () => {
+                if (!cachedPromise) {
+                    cachedPromise = Promise.resolve().then(() => state.loadPdfJs()).catch((error) => {
+                        cachedPromise = null;
+                        throw error;
+                    });
+                }
+                return cachedPromise;
+            };
+        }
+        const pdfJsOption = state.cachedBulkPdfJsLoader || state.loadPdfJs;
         const readFileText = state.readBulkFileText
-            || (state.readBulkFileText = createBulkDocumentTextReader({ loadPdfJs: state.loadPdfJs }));
+            || (state.readBulkFileText = createBulkDocumentTextReader({ loadPdfJs: pdfJsOption }));
+        const renderThumbnails = state.renderBulkThumbnails
+            || (state.renderBulkThumbnails = createBulkDocumentThumbnailReader({ loadPdfJs: pdfJsOption }));
         state.bulkDropController = mountBulkDocumentDrop(bulkDropMount, {
             requirements: buildBulkDropRequirements(state.requirements, messages),
             locale,
             readFileText,
+            renderThumbnails,
             onAssign: (code, files) => handleBulkAssign(state.root, state, state.api, code, files, locale, messages)
         });
     }

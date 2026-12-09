@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
 import { PDFDocument } from 'pdf-lib';
 import { initializeApplicationWizard } from '../src/public/applicationWizard.js';
-import { createBulkDocumentTextReader } from '../src/public/bulkDocumentText.js';
+import { createBulkDocumentTextReader, createBulkDocumentThumbnailReader } from '../src/public/bulkDocumentText.js';
 import { SUPPORTED_LOCALES } from '../src/public/i18n/messages.js';
 
 const TEST_PRIVACY_NOTICE = Object.freeze({
@@ -122,7 +122,7 @@ function createDraftApplication(overrides = {}) {
 }
 
 function createMockPdfJs(pageMapByFirstByte = new Map()) {
-    const calls = { loadCount: 0, pagesRequested: [], destroyCount: 0 };
+    const calls = { loadCount: 0, pagesRequested: [], destroyCount: 0, pageCleanups: 0, renderedViewports: [] };
     const loadPdfJs = async () => {
         calls.loadCount += 1;
         return {
@@ -138,7 +138,16 @@ function createMockPdfJs(pageMapByFirstByte = new Map()) {
                             async getTextContent() {
                                 return { items };
                             },
-                            cleanup() {}
+                            getViewport({ scale }) {
+                                return { width: 600 * scale, height: 800 * scale };
+                            },
+                            render({ viewport }) {
+                                calls.renderedViewports.push({ pageNumber, width: viewport.width, height: viewport.height });
+                                return { promise: Promise.resolve() };
+                            },
+                            cleanup() {
+                                calls.pageCleanups += 1;
+                            }
                         };
                     },
                     async destroy() {
@@ -152,8 +161,9 @@ function createMockPdfJs(pageMapByFirstByte = new Map()) {
     return { loadPdfJs, calls };
 }
 
-test('createBulkDocumentTextReader extracts up to 3 PDF pages, reconstructs Turkish text, and skips images without loading pdfjs', async (context) => {
+test('createBulkDocumentTextReader extracts per-page PDF text up to 60 pages, reconstructs Turkish text, and skips images without loading pdfjs', async (context) => {
     const { window } = createDom(context);
+    const largePages = Array.from({ length: 65 }, (_, index) => [{ str: `Page ${index + 1}` }]);
     const { loadPdfJs, calls } = createMockPdfJs(new Map([
         [1, [
             [
@@ -163,9 +173,10 @@ test('createBulkDocumentTextReader extracts up to 3 PDF pages, reconstructs Turk
             ],
             [{ str: 'İstanbul Topkapı Üniversitesi Öğrenci Belgesi' }],
             [{ str: 'Aktif Öğrenci 2026-2027' }],
-            [{ str: 'Page 4 must be ignored' }],
-            [{ str: 'Page 5 must be ignored' }]
-        ]]
+            [{ str: 'Page 4 text' }],
+            [{ str: 'Page 5 text' }]
+        ]],
+        [2, largePages]
     ]));
     const readFileText = createBulkDocumentTextReader({ loadPdfJs });
 
@@ -178,15 +189,68 @@ test('createBulkDocumentTextReader extracts up to 3 PDF pages, reconstructs Turk
     assert.deepEqual(txtResult, { text: '' });
     assert.equal(calls.loadCount, 0);
 
-    // 5-page PDF: loads pdfjs lazily and reads only pages 1..3
+    // 5-page PDF: loads pdfjs lazily and returns per-page texts
     const pdfResult = await readFileText(makeFile(window, 'student.pdf', 'application/pdf', new Uint8Array([1, 2, 3])));
     assert.equal(calls.loadCount, 1);
-    assert.deepEqual(calls.pagesRequested, [1, 2, 3]);
+    assert.deepEqual(calls.pagesRequested, [1, 2, 3, 4, 5]);
     assert.equal(calls.destroyCount, 1);
     assert.equal(pdfResult.pageCount, 5);
-    assert.match(pdfResult.text, /YÜKSEKÖĞRETİM KURULU/);
+    assert.equal(pdfResult.truncated, false);
+    assert.equal(pdfResult.pageTexts.length, 5);
+    assert.match(pdfResult.pageTexts[0], /YÜKSEKÖĞRETİM KURULU/);
     assert.match(pdfResult.text, /İstanbul Topkapı Üniversitesi/);
-    assert.doesNotMatch(pdfResult.text, /Page 4/);
+    assert.match(pdfResult.pageTexts[4], /Page 5 text/);
+
+    // 65-page PDF: capped at 60 pages and marked truncated
+    calls.pagesRequested.length = 0;
+    const largeResult = await readFileText(makeFile(window, 'large.pdf', 'application/pdf', new Uint8Array([2, 2, 3])));
+    assert.equal(calls.loadCount, 1);
+    assert.equal(calls.pagesRequested.length, 60);
+    assert.equal(calls.destroyCount, 2);
+    assert.equal(largeResult.pageCount, 65);
+    assert.equal(largeResult.truncated, true);
+    assert.equal(largeResult.pageTexts.length, 60);
+    assert.doesNotMatch(largeResult.text, /Page 61/);
+});
+
+test('createBulkDocumentThumbnailReader renders ~120px thumbnails lazily and releases canvases and pdfjs documents', async (context) => {
+    const { window } = createDom(context);
+    const { loadPdfJs, calls } = createMockPdfJs(new Map([
+        [7, [[{ str: 'p1' }], [{ str: 'p2' }]]]
+    ]));
+    const createdCanvases = [];
+    const fakeDocument = {
+        createElement(tag) {
+            if (tag !== 'canvas') return null;
+            const canvas = {
+                width: 0,
+                height: 0,
+                getContext: () => ({}),
+                toDataURL: () => `data:image/jpeg;base64,w-${canvas.width}`
+            };
+            createdCanvases.push(canvas);
+            return canvas;
+        }
+    };
+
+    const renderThumbnails = createBulkDocumentThumbnailReader({ loadPdfJs });
+    const received = [];
+    const map = await renderThumbnails(makeFile(window, 'scan.pdf', 'application/pdf', new Uint8Array([7, 1])), [1, 2], {
+        document: fakeDocument,
+        onThumbnail: (pageNumber, url) => received.push([pageNumber, url])
+    });
+
+    assert.equal(calls.loadCount, 1);
+    assert.equal(calls.destroyCount, 1);
+    assert.equal(calls.pageCleanups, 2);
+    assert.deepEqual(calls.renderedViewports, [
+        { pageNumber: 1, width: 120, height: 160 },
+        { pageNumber: 2, width: 120, height: 160 }
+    ]);
+    assert.equal(map.get(1), 'data:image/jpeg;base64,w-120');
+    assert.equal(received.length, 2);
+    // Every temporary canvas is zeroed out after use
+    assert.ok(createdCanvases.every((c) => c.width === 0 && c.height === 0));
 });
 
 test('mounts bulk drop only on documents step with localized requirements and destroys it on re-render and step change', async (context) => {
@@ -471,4 +535,122 @@ test('single-file slot uploads only the first assigned file, reports the rest as
         { code: 'passport', fileName: 'direct-passport.pdf' }
     ]);
     assert.equal(state.uploads.passport.state, 'complete');
+});
+
+test('wizard splits a combined multi-page PDF per slot, uploads each through per-slot path, and rejects oversized generated slot PDFs', async (context) => {
+    const { window, root } = createDom(context, 'tr');
+    const application = createDraftApplication({ wizard_step: 2 });
+    const requirements = createSampleRequirements().slice(0, 2); // passport + student_certificate
+    const uploadedCalls = [];
+
+    // Combined 3-page PDF: p1 passport, p2 unreadable (forward-fills to passport), p3 student_certificate.
+    // Real pdf-lib PDF bytes start with '%' (37).
+    const { loadPdfJs, calls } = createMockPdfJs(new Map([
+        [37, [
+            [{ str: 'PASAPORT PASSPORT\nP<TURYILMAZ<<AYSE<<<<<<<<<<<<<<<<<<<<<<<<<<<\nU123456789TUR0001011F3001015<<<<<<<<<<<<<<00' }],
+            [],
+            [{ str: 'YÜKSEKÖĞRETİM KURULU BAŞKANLIĞI ÖĞRENCİ BELGESİ İstanbul Topkapı Üniversitesi Aktif 2026-2027' }]
+        ]]
+    ]));
+
+    const api = {
+        async readApplicationPrivacyNotice() { return TEST_PRIVACY_NOTICE; },
+        async readCurrentApplication() { return { ...application }; },
+        async readCurrentStudentDocumentRequirements() { return { requirements: requirements.map((r) => ({ ...r })) }; },
+        async createStudentDocumentUploadIntent(code, file) {
+            const pageCount = (await PDFDocument.load(await file.arrayBuffer())).getPageCount();
+            uploadedCalls.push({ code, fileName: file.name, pageCount });
+            return { upload: { intent_id: `intent-${code}`, method: 'PUT', url: 'https://r2.invalid', required_headers: {} } };
+        },
+        async putStudentDocumentDirect(_upload, _file, options) {
+            options.onProgress(100);
+            return { ok: true };
+        },
+        async finalizeStudentDocumentUpload(intentId) {
+            const code = intentId.replace('intent-', '');
+            const req = requirements.find((entry) => entry.code === code);
+            if (req) {
+                req.filename = `${code}.pdf`;
+                req.upload_status = 'finalized';
+                req.revision_number = 1;
+                req.revision_status = 'submitted';
+                req.scan_status = 'pending';
+            }
+            return { code, revision_number: 1 };
+        }
+    };
+
+    const state = await initializeApplicationWizard(root, api, { loadPdfJs });
+    const combinedPdf = await makeRealPdfFile(window, 'tek-pdf.pdf', 3);
+    dispatchDrop(window, root.querySelector('[data-drop-zone]'), [combinedPdf]);
+    await settle(16);
+
+    assert.equal(calls.loadCount, 1, 'pdfjs loads once across text extraction and thumbnail attempt');
+    assert.ok(root.querySelector('[data-combined-pdf="true"]'));
+    assert.deepEqual(
+        [...root.querySelectorAll('[data-page-select]')].map((el) => el.value),
+        ['passport', 'passport', 'student_certificate']
+    );
+
+    root.querySelector('[data-action="confirm-assignments"]').click();
+    await settle(24);
+
+    assert.deepEqual(uploadedCalls, [
+        { code: 'passport', fileName: 'tek-pdf-Pasaport-ve-Vize.pdf', pageCount: 2 },
+        { code: 'student_certificate', fileName: 'tek-pdf-Öğrenci-belgesi.pdf', pageCount: 1 }
+    ]);
+    assert.equal(state.uploads.passport.state, 'complete');
+    assert.equal(state.uploads.student_certificate.state, 'complete');
+    assert.equal(root.querySelector('#application-step-form button[type="submit"]').disabled, false);
+});
+
+test('wizard blocks oversized generated split PDF before calling upload intent', async (context) => {
+    const { window, root } = createDom(context, 'tr');
+    const application = createDraftApplication({ wizard_step: 2 });
+    const requirements = createSampleRequirements().slice(0, 2);
+    requirements[0].max_byte_size = 150; // smaller than any valid pdf-lib PDF
+    const uploadedCalls = [];
+
+    const { loadPdfJs } = createMockPdfJs(new Map([
+        [37, [
+            [{ str: 'PASAPORT PASSPORT\nP<TURYILMAZ<<AYSE<<<<<<<<<<<<<<<<<<<<<<<<<<<\nU123456789TUR0001011F3001015<<<<<<<<<<<<<<00' }],
+            [{ str: 'YÜKSEKÖĞRETİM KURULU BAŞKANLIĞI ÖĞRENCİ BELGESİ İstanbul Topkapı Üniversitesi Aktif 2026-2027' }]
+        ]]
+    ]));
+
+    const api = {
+        async readApplicationPrivacyNotice() { return TEST_PRIVACY_NOTICE; },
+        async readCurrentApplication() { return { ...application }; },
+        async readCurrentStudentDocumentRequirements() { return { requirements: requirements.map((r) => ({ ...r })) }; },
+        async createStudentDocumentUploadIntent(code, file) {
+            uploadedCalls.push({ code, fileName: file.name });
+            return { upload: { intent_id: `intent-${code}`, method: 'PUT', url: 'https://r2.invalid', required_headers: {} } };
+        },
+        async putStudentDocumentDirect() { return { ok: true }; },
+        async finalizeStudentDocumentUpload(intentId) {
+            const code = intentId.replace('intent-', '');
+            const req = requirements.find((entry) => entry.code === code);
+            if (req) {
+                req.filename = `${code}.pdf`;
+                req.upload_status = 'finalized';
+                req.revision_number = 1;
+                req.revision_status = 'submitted';
+                req.scan_status = 'pending';
+            }
+            return { code, revision_number: 1 };
+        }
+    };
+
+    await initializeApplicationWizard(root, api, { loadPdfJs });
+    const combinedPdf = await makeRealPdfFile(window, 'boyut.pdf', 2);
+    dispatchDrop(window, root.querySelector('[data-drop-zone]'), [combinedPdf]);
+    await settle(16);
+
+    root.querySelector('[data-action="confirm-assignments"]').click();
+    await settle(24);
+
+    assert.deepEqual(uploadedCalls, [{ code: 'student_certificate', fileName: 'boyut-Öğrenci-belgesi.pdf' }]);
+    const alert = root.querySelector('.bulk-drop-error');
+    assert.equal(alert.hidden, false);
+    assert.match(alert.textContent, /Pasaport ve Vize/);
 });

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { test } from 'node:test';
+import { PDFDocument } from 'pdf-lib';
 import { mountBulkDocumentDrop } from '../src/public/bulkDocumentDrop.js';
 import { BULK_DOCUMENT_DROP_MESSAGES } from '../src/public/i18n/bulk-document-drop-messages.js';
 
@@ -16,6 +17,15 @@ function createDom(context) {
 
 function makeFile(window, name, type = 'application/pdf', size = 2048) {
     return new window.File([new Uint8Array(size)], name, { type });
+}
+
+async function makeMultiPagePdfFile(window, name, pageSizes) {
+    const pdf = await PDFDocument.create();
+    for (const [width, height] of pageSizes) {
+        pdf.addPage([width, height]);
+    }
+    const bytes = await pdf.save();
+    return new window.File([bytes], name, { type: 'application/pdf' });
 }
 
 const SAMPLE_REQUIREMENTS = Object.freeze([
@@ -211,4 +221,250 @@ test('drag-and-drop rejects files other than PDF/JPG/PNG/WEBP and names them in 
     assert.equal(error.hidden, false);
     assert.match(error.textContent, /DENEME-LISTESI\.md, notlar\.docx/);
     controller.destroy();
+});
+
+test('treats multi-page PDF with different or unreadable pages as a combined PDF with forward-fill, lazy thumbnails, and splits on confirm', async (context) => {
+    const { window, mount } = createDom(context);
+    const assignedCalls = [];
+    const thumbnailRequests = [];
+
+    const combinedFile = await makeMultiPagePdfFile(window, 'tum-evraklar.pdf', [
+        [110, 200], // p1: unreadable before any detection -> ''
+        [220, 200], // p2: passport
+        [330, 200], // p3: unreadable after passport -> forward-fills to passport
+        [440, 200]  // p4: student_certificate
+    ]);
+    const separateFile = makeFile(window, 'makbuz.jpg', 'image/jpeg', 512);
+
+    const controller = mountBulkDocumentDrop(mount, {
+        requirements: SAMPLE_REQUIREMENTS,
+        locale: 'tr',
+        readFileText: async (file) => {
+            if (file === combinedFile) {
+                return {
+                    pageCount: 4,
+                    pageTexts: [
+                        '',
+                        'PASAPORT PASSPORT\nP<TURYILMAZ<<AYSE<<<<<<<<<<<<<<<<<<<<<<<<<<<\nU123456789TUR0001011F3001015<<<<<<<<<<<<<<00',
+                        '',
+                        'YÜKSEKÖĞRETİM KURULU BAŞKANLIĞI ÖĞRENCİ BELGESİ İstanbul Topkapı Üniversitesi Aktif 2026-2027'
+                    ]
+                };
+            }
+            return '';
+        },
+        renderThumbnails: async (file, pageNumbers, { onThumbnail }) => {
+            thumbnailRequests.push({ fileName: file.name, pageNumbers });
+            for (const pageNumber of pageNumbers) {
+                onThumbnail(pageNumber, `data:image/jpeg;base64,thumb-${pageNumber}`);
+            }
+            return new Map();
+        },
+        onAssign: async (code, files) => {
+            assignedCalls.push({ code, files });
+        }
+    });
+
+    await controller.addFiles([combinedFile, separateFile]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    // Combined PDF rendered as expandable "Birleşik PDF · 4 sayfa"
+    const combinedItem = mount.querySelector('[data-combined-pdf="true"]');
+    assert.ok(combinedItem);
+    assert.equal(combinedItem.querySelector('.bulk-drop-combined-title').textContent, 'Birleşik PDF · 4 sayfa');
+
+    // Thumbnails rendered lazily and bound to <img> elements
+    assert.deepEqual(thumbnailRequests, [{ fileName: 'tum-evraklar.pdf', pageNumbers: [1, 2, 3, 4] }]);
+    const thumbs = [...combinedItem.querySelectorAll('img.bulk-drop-page-thumb')];
+    assert.equal(thumbs.length, 4);
+    assert.equal(thumbs[0].getAttribute('src'), 'data:image/jpeg;base64,thumb-1');
+
+    // Initial page selections: p1='', p2='passport', p3='passport' (forward-filled), p4='student_certificate'
+    const pageSelects = [...combinedItem.querySelectorAll('[data-page-select]')];
+    assert.deepEqual(pageSelects.map((s) => s.value), ['', 'passport', 'passport', 'student_certificate']);
+    assert.equal(pageSelects[0].options[0].textContent, '— Bu sayfayı kullanma —');
+
+    // Every page select and bulk-assign select has a bound <label>
+    for (const select of mount.querySelectorAll('select')) {
+        assert.ok(mount.querySelector(`label[for="${select.id}"]`), `label missing for ${select.id}`);
+    }
+
+    // Expand / collapse toggle works
+    const toggleBtn = combinedItem.querySelector('[data-action="toggle-combined"]');
+    assert.equal(toggleBtn.getAttribute('aria-expanded'), 'true');
+    toggleBtn.click();
+    assert.equal(mount.querySelector('[data-action="toggle-combined"]').getAttribute('aria-expanded'), 'false');
+    assert.equal(mount.querySelector('.bulk-drop-combined-body').hidden, true);
+    mount.querySelector('[data-action="toggle-combined"]').click();
+    assert.equal(mount.querySelector('.bulk-drop-combined-body').hidden, false);
+
+    // Edit page 3 to unassigned ("— Bu sayfayı kullanma —") and assign separateFile to passport too (mixed drop)
+    const p3Select = mount.querySelector('[data-page-select][data-page-number="3"]');
+    p3Select.value = '';
+    p3Select.dispatchEvent(new window.Event('change', { bubbles: true }));
+
+    const separateSelect = mount.querySelector('[data-bulk-select]');
+    separateSelect.value = 'passport';
+    separateSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
+
+    // Confirm -> builds 1-page passport PDF (p2) + separateFile, and 1-page student_certificate PDF (p4); p1 & p3 ignored
+    mount.querySelector('[data-action="confirm-assignments"]').click();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    assert.equal(assignedCalls.length, 2);
+    assert.equal(assignedCalls[0].code, 'passport');
+    assert.deepEqual(
+        assignedCalls[0].files.map((f) => f.name),
+        ['makbuz.jpg', 'tum-evraklar-Pasaport-ve-Vize.pdf']
+    );
+    const passportSplitPdf = await PDFDocument.load(await assignedCalls[0].files[1].arrayBuffer());
+    assert.equal(passportSplitPdf.getPageCount(), 1);
+    assert.deepEqual(passportSplitPdf.getPage(0).getSize(), { width: 220, height: 200 });
+
+    assert.equal(assignedCalls[1].code, 'student_certificate');
+    assert.deepEqual(assignedCalls[1].files.map((f) => f.name), ['tum-evraklar-Öğrenci-belgesi.pdf']);
+    const certSplitPdf = await PDFDocument.load(await assignedCalls[1].files[0].arrayBuffer());
+    assert.equal(certSplitPdf.getPageCount(), 1);
+    assert.deepEqual(certSplitPdf.getPage(0).getSize(), { width: 440, height: 200 });
+
+    // All assigned parts succeeded -> combined PDF & single item cleared even though p1 & p3 were unassigned
+    assert.equal(mount.querySelectorAll('.bulk-drop-item').length, 0);
+    controller.destroy();
+});
+
+test('"Tüm sayfaları tek kutuya ata" assigns all pages of a combined PDF at once', async (context) => {
+    const { window, mount } = createDom(context);
+    const combinedFile = await makeMultiPagePdfFile(window, 'tarama.pdf', [[100, 100], [100, 100], [100, 100]]);
+    const assignedCalls = [];
+
+    const controller = mountBulkDocumentDrop(mount, {
+        requirements: SAMPLE_REQUIREMENTS,
+        locale: 'tr',
+        readFileText: async () => ({ pageCount: 3, pageTexts: ['', '', ''] }),
+        onAssign: async (code, files) => assignedCalls.push({ code, count: files.length, name: files[0].name })
+    });
+
+    await controller.addFiles([combinedFile]);
+    const assignAll = mount.querySelector('[data-assign-all-select]');
+    assignAll.value = 'address_rental_contract';
+    assignAll.dispatchEvent(new window.Event('change', { bubbles: true }));
+
+    const pageSelects = [...mount.querySelectorAll('[data-page-select]')];
+    assert.deepEqual(pageSelects.map((s) => s.value), [
+        'address_rental_contract',
+        'address_rental_contract',
+        'address_rental_contract'
+    ]);
+
+    mount.querySelector('[data-action="confirm-assignments"]').click();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    assert.deepEqual(assignedCalls, [
+        { code: 'address_rental_contract', count: 1, name: 'tarama-Kira-sözleşmesi.pdf' }
+    ]);
+    controller.destroy();
+});
+
+test('rejects oversized generated PDF for a slot with a clear error without calling onAssign for that slot', async (context) => {
+    const { window, mount } = createDom(context);
+    const assignedCodes = [];
+    const combinedFile = await makeMultiPagePdfFile(window, 'karisik.pdf', [[200, 300], [200, 300]]);
+
+    const controller = mountBulkDocumentDrop(mount, {
+        requirements: [
+            { code: 'passport', label: 'Pasaport ve Vize', maxByteSize: 100 }, // generated PDF > 100 bytes
+            { code: 'student_certificate', label: 'Öğrenci belgesi', maxByteSize: 10 * 1024 * 1024 }
+        ],
+        locale: 'tr',
+        readFileText: async () => ({
+            pageCount: 2,
+            pageTexts: [
+                'PASAPORT PASSPORT\nP<TURYILMAZ<<AYSE<<<<<<<<<<<<<<<<<<<<<<<<<<<\nU123456789TUR0001011F3001015<<<<<<<<<<<<<<00',
+                'YÜKSEKÖĞRETİM KURULU BAŞKANLIĞI ÖĞRENCİ BELGESİ İstanbul Topkapı Üniversitesi Aktif 2026-2027'
+            ]
+        }),
+        onAssign: async (code) => {
+            assignedCodes.push(code);
+        }
+    });
+
+    await controller.addFiles([combinedFile]);
+    mount.querySelector('[data-action="confirm-assignments"]').click();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    // Only student_certificate was uploaded; passport was rejected before onAssign
+    assert.deepEqual(assignedCodes, ['student_certificate']);
+    const alert = mount.querySelector('[role="alert"]');
+    assert.equal(alert.hidden, false);
+    assert.match(alert.textContent, /Pasaport ve Vize/);
+
+    // Only the failed page (page 1) remains in the combined item
+    const remainingPages = [...mount.querySelectorAll('[data-page-select]')].map((el) => Number(el.dataset.pageNumber));
+    assert.deepEqual(remainingPages, [1]);
+    controller.destroy();
+});
+
+test('keeps old single-item behaviour for single-page and same-kind multi-page PDFs and shows warning beyond 60 pages', async (context) => {
+    const { window, mount } = createDom(context);
+    const singlePage = makeFile(window, 'tek.pdf');
+    const sameKindMulti = makeFile(window, 'ayni-tur.pdf');
+    const over60Pages = makeFile(window, 'cok-sayfa.pdf');
+
+    const controller = mountBulkDocumentDrop(mount, {
+        requirements: SAMPLE_REQUIREMENTS,
+        locale: 'tr',
+        readFileText: async (file) => {
+            if (file === singlePage) {
+                return {
+                    pageCount: 1,
+                    pageTexts: ['YÜKSEKÖĞRETİM KURULU BAŞKANLIĞI ÖĞRENCİ BELGESİ İstanbul Topkapı Üniversitesi Aktif 2026-2027']
+                };
+            }
+            if (file === sameKindMulti) {
+                return {
+                    pageCount: 2,
+                    pageTexts: [
+                        'YÜKSEKÖĞRETİM KURULU BAŞKANLIĞI ÖĞRENCİ BELGESİ İstanbul Topkapı Üniversitesi Aktif 2026-2027',
+                        'YÜKSEKÖĞRETİM KURULU BAŞKANLIĞI ÖĞRENCİ BELGESİ İstanbul Topkapı Üniversitesi Aktif 2026-2027'
+                    ]
+                };
+            }
+            return {
+                pageCount: 65,
+                truncated: true,
+                pageTexts: Array.from({ length: 60 }, () => '')
+            };
+        }
+    });
+
+    await controller.addFiles([singlePage, sameKindMulti, over60Pages]);
+
+    // tek.pdf and ayni-tur.pdf collapsed to normal matched single-file rows
+    assert.equal(mount.querySelectorAll('[data-group="matched"] .bulk-drop-item').length, 2);
+    // cok-sayfa.pdf is combined and displays the 60-page analysis cap warning
+    const combined = mount.querySelector('[data-combined-pdf="true"]');
+    assert.ok(combined);
+    assert.equal(combined.querySelectorAll('[data-page-select]').length, 60);
+    const warning = combined.querySelector('.bulk-drop-combined-warning');
+    assert.ok(warning);
+    assert.match(warning.textContent, /65.*60/);
+    controller.destroy();
+});
+
+test('all 5 locales provide combined PDF messages', () => {
+    const requiredKeys = [
+        'combinedPdfTitle',
+        'assignAllPagesLabel',
+        'skipPageOption',
+        'pdfPageLimitWarning',
+        'splitFileTooLarge',
+        'expandPagesAction',
+        'collapsePagesAction'
+    ];
+    for (const locale of ['tr', 'en', 'ru', 'tk', 'ar']) {
+        for (const key of requiredKeys) {
+            assert.equal(typeof BULK_DOCUMENT_DROP_MESSAGES[locale][key], 'string');
+            assert.ok(BULK_DOCUMENT_DROP_MESSAGES[locale][key].length > 0, `missing ${locale}.${key}`);
+        }
+    }
 });
