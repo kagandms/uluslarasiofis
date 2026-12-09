@@ -75,39 +75,55 @@ body.dark-mode .staff-missing-doc-badge--open {
     justify-self: start;
 }
 
-.staff-reminder-filter-chip {
+/* Doubled class: the filter forms' generic `label { display: block }` rule otherwise wins. */
+label.staff-reminder-filter-chip.staff-reminder-filter-chip {
     display: inline-flex;
     align-items: center;
-    gap: 0.45rem;
-    padding: 0.35rem 0.75rem;
+    gap: 0.6rem;
+    min-height: 40px;
+    padding: 0.45rem 1rem 0.45rem 0.8rem;
     border-radius: 999px;
     border: 1px solid var(--card-border);
     background: var(--card-bg);
     color: var(--text-primary);
-    font-size: 0.84rem;
+    font-size: 0.9rem;
     font-weight: 600;
+    line-height: 1.2;
     cursor: pointer;
     user-select: none;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
+.staff-reminder-filter-chip:hover {
+    border-color: var(--accent, #7e1830);
+}
+
+/* Selected state uses the university burgundy instead of the earlier warning yellow. */
 .staff-reminder-filter-chip:has(input:checked) {
-    background: #fef3c7;
-    border-color: #f59e0b;
-    color: #92400e;
+    background: var(--accent, #7e1830);
+    border-color: var(--accent, #7e1830);
+    color: #ffffff;
 }
 
 body.dark-mode .staff-reminder-filter-chip:has(input:checked) {
-    background: rgb(245 158 11 / 18%);
-    border-color: rgb(245 158 11 / 45%);
-    color: #fde68a;
+    background: rgb(var(--accent-rgb, 126 24 48) / 85%);
+    border-color: var(--accent, #7e1830);
+    color: #ffffff;
 }
 
+/* A global checkbox rule made the box overlap the label; keep it a fixed, in-flow element. */
 .staff-reminder-filter-chip input[type="checkbox"] {
-    width: 16px;
-    height: 16px;
+    position: static;
+    flex: 0 0 auto;
+    width: 18px;
+    height: 18px;
     margin: 0;
-    accent-color: var(--accent, #7e1830);
+    accent-color: #ffffff;
     cursor: pointer;
+}
+
+.staff-reminder-filter-chip:not(:has(input:checked)) input[type="checkbox"] {
+    accent-color: var(--accent, #7e1830);
 }
 
 /* Dialog */

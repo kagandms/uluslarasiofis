@@ -393,7 +393,7 @@ test('GET and POST missing-documents build server-side message, preserve Göç q
     assert.ok(postBody.text.includes('20.12.2026'));
     assert.ok(postBody.text.includes(app.referenceNumber));
     assert.equal(postBody.whatsapp.phoneIssue, null);
-    assert.ok(postBody.whatsapp.href.startsWith('https://wa.me/905551234567?text='));
+    assert.ok(postBody.whatsapp.href.startsWith('https://web.whatsapp.com/send?phone=905551234567&text='));
     assert.equal(postBody.case.deadline, '2026-12-20');
     assert.equal(postBody.message.documentCount, 3);
 

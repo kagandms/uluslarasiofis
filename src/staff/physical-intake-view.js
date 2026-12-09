@@ -377,7 +377,7 @@ function renderDetail(document, panel, options) {
             document,
             'Eksik evrak mesajı gönder',
             (event) => { handlers.openMissingDocuments(intake, event?.currentTarget || null); },
-            'btn btn-outline'
+            'btn btn-primary'
         );
         missingDocBtn.dataset.action = 'open-missing-documents-dialog';
         missingDocBtn.disabled = isDeleting;

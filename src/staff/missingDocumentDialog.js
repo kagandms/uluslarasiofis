@@ -4,6 +4,7 @@ import {
 } from '../shared/missingDocumentMessage.js';
 
 const MISSING_DOCUMENTS_BASE = '/api/staff/missing-documents';
+const WHATSAPP_WINDOW_NAME = 'itu-whatsapp-web';
 const MAX_DOCUMENTS_COUNT = 25;
 const MAX_OTHER_TEXT_LENGTH = 500;
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
@@ -237,14 +238,19 @@ export function createMissingDocumentDetailBanner(document, summaryData, options
     const openCase = summaryData?.openCase || null;
     const history = sortHistoryNewestFirst(summaryData?.history);
     const latestMessage = history[0] || summaryData?.lastMessage || null;
-    const isOpen = Boolean(
-        openCase
-        || summaryData?.missingDocumentOpen
-        || options.record?.missingDocumentOpen
-        || options.queueItem?.missingDocumentOpen
-    );
-    const reminder = summaryData?.reminder?.dueMark != null
-        ? summaryData.reminder
+    // A fresh missing-documents summary (it carries `openCase`, null once received) is authoritative; the queue row and
+    // record flags are only a fallback before it loads. Otherwise a stale queue row kept the "Eksik evrak açık" banner
+    // after "Evrak teslim alındı" (seen locally on 2026-12-09).
+    const hasFreshSummary = Boolean(summaryData) && Object.prototype.hasOwnProperty.call(summaryData, 'openCase');
+    const isOpen = hasFreshSummary
+        ? Boolean(openCase)
+        : Boolean(
+            summaryData?.missingDocumentOpen
+            || options.record?.missingDocumentOpen
+            || options.queueItem?.missingDocumentOpen
+        );
+    const reminder = hasFreshSummary
+        ? (summaryData.reminder?.dueMark != null ? summaryData.reminder : null)
         : (options.queueItem?.missingDocumentReminder || options.record?.missingDocumentReminder || null);
 
     if (!isOpen && !latestMessage && !reminder) {
@@ -561,7 +567,7 @@ export function openMissingDocumentDialog(document, options) {
             ? [record.fullName, record.applicationCode].filter(Boolean).join(' · ')
             : '';
 
-        const closeBtn = createEl(document, 'button', 'btn btn-outline', 'Kapat');
+        const closeBtn = createEl(document, 'button', 'btn btn-secondary', 'Kapat');
         closeBtn.type = 'button';
         closeBtn.dataset.action = 'close-missing-documents-dialog';
         closeBtn.disabled = isBusy();
@@ -615,7 +621,7 @@ export function openMissingDocumentDialog(document, options) {
             phoneBanner.dataset.missingDocPhoneWarning = 'true';
             phoneBanner.append(createEl(document, 'span', '', phoneWarningText));
             if (typeof onEditPhone === 'function') {
-                const editPhoneBtn = createEl(document, 'button', 'btn btn-outline', 'Telefonu düzenle');
+                const editPhoneBtn = createEl(document, 'button', 'btn btn-secondary', 'Telefonu düzenle');
                 editPhoneBtn.type = 'button';
                 editPhoneBtn.dataset.action = 'missing-doc-edit-phone';
                 editPhoneBtn.disabled = isBusy();
@@ -823,7 +829,7 @@ export function openMissingDocumentDialog(document, options) {
             sentBox.append(sentPre);
 
             const sentActions = createEl(document, 'div', 'missing-doc-sent-actions');
-            const copyBtn = createEl(document, 'button', 'btn btn-outline', 'Metni kopyala');
+            const copyBtn = createEl(document, 'button', 'btn btn-secondary', 'Metni kopyala');
             copyBtn.type = 'button';
             copyBtn.dataset.action = 'copy-missing-doc-text';
             copyBtn.addEventListener('click', async () => {
@@ -833,7 +839,7 @@ export function openMissingDocumentDialog(document, options) {
             sentActions.append(copyBtn);
 
             if (state.sentResult.whatsappHref) {
-                const waLink = createEl(document, 'a', 'btn btn-outline', 'WhatsApp’ta tekrar aç');
+                const waLink = createEl(document, 'a', 'btn btn-secondary', 'WhatsApp’ta tekrar aç');
                 waLink.href = state.sentResult.whatsappHref;
                 waLink.target = '_blank';
                 waLink.rel = 'noopener noreferrer';
@@ -868,7 +874,7 @@ export function openMissingDocumentDialog(document, options) {
                 'Eksik evraklar teslim alındı olarak işaretlensin mi? Göç’e gönderim engeli kaldırılacaktır.'
             ));
             const confirmActions = createEl(document, 'div', 'missing-doc-receive-confirm-actions');
-            const cancelReceiveBtn = createEl(document, 'button', 'btn btn-outline', 'Vazgeç');
+            const cancelReceiveBtn = createEl(document, 'button', 'btn btn-secondary', 'Vazgeç');
             cancelReceiveBtn.type = 'button';
             cancelReceiveBtn.dataset.action = 'cancel-receive-missing-documents';
             cancelReceiveBtn.disabled = isBusy();
@@ -891,7 +897,7 @@ export function openMissingDocumentDialog(document, options) {
 
         // Footer buttons
         if (data.openCase && !state.confirmingReceive) {
-            const receiveBtn = createEl(document, 'button', 'btn btn-outline', 'Evrak teslim alındı');
+            const receiveBtn = createEl(document, 'button', 'btn btn-secondary', 'Evrak teslim alındı');
             receiveBtn.type = 'button';
             receiveBtn.dataset.action = 'receive-missing-documents';
             receiveBtn.disabled = isBusy();
@@ -999,10 +1005,11 @@ export function openMissingDocumentDialog(document, options) {
             return;
         }
 
-        // Pre-open a blank window synchronously in the click handler to satisfy browser popup blockers.
+        // Pre-open the window synchronously in the click handler to satisfy browser popup blockers. A fixed window name
+        // reuses one WhatsApp Web tab for every message: WhatsApp Web runs in a single tab at a time.
         let popup = null;
         if (typeof win?.open === 'function') {
-            popup = win.open('', '_blank');
+            popup = win.open('', WHATSAPP_WINDOW_NAME);
             if (popup) {
                 try { popup.opener = null; } catch {}
                 try {
@@ -1046,7 +1053,7 @@ export function openMissingDocumentDialog(document, options) {
                         if (popup.location) popup.location.href = waHref;
                     }
                 } else if (typeof win?.open === 'function') {
-                    win.open(waHref, '_blank', 'noopener');
+                    win.open(waHref, WHATSAPP_WINDOW_NAME);
                 }
             } else if (popup && !popup.closed && typeof popup.close === 'function') {
                 try { popup.close(); } catch {}

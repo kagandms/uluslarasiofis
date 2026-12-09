@@ -2,6 +2,13 @@ import { DETECTION_CONFIDENCE_THRESHOLD, detectDocumentKind } from '../shared/do
 import { readBulkDocumentDropMessages } from './i18n/bulk-document-drop-messages.js';
 
 const ACCEPTED_FILE_EXTENSIONS = '.pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp';
+const SUPPORTED_MEDIA_TYPES = Object.freeze(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
+const SUPPORTED_EXTENSION_PATTERN = /\.(?:pdf|jpe?g|png|webp)$/i;
+
+function isSupportedDocumentFile(file) {
+    if (SUPPORTED_MEDIA_TYPES.includes(file?.type)) return true;
+    return !file?.type && SUPPORTED_EXTENSION_PATTERN.test(file?.name || '');
+}
 const SUPPORTED_LOCALES = Object.freeze(['tr', 'en', 'ru', 'tk', 'ar']);
 
 function resolveLocale(locale, document) {
@@ -307,10 +314,22 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
     }
 
     async function addFiles(fileList) {
-        const files = Array.from(fileList || []).filter(Boolean);
-        if (files.length === 0 || state.destroyed) return;
+        const allFiles = Array.from(fileList || []).filter(Boolean);
+        // Drag-and-drop bypasses the picker's accept list, so unsupported files (e.g. .md, .docx) are filtered here.
+        const files = allFiles.filter(isSupportedDocumentFile);
+        const rejected = allFiles.filter((file) => !isSupportedDocumentFile(file));
+        if (state.destroyed) return;
+        if (files.length === 0) {
+            if (rejected.length > 0) {
+                state.errorText = formatTemplate(messages.unsupportedFiles, { names: rejected.map((file) => file.name).join(', ') });
+                render();
+            }
+            return;
+        }
 
-        state.errorText = '';
+        state.errorText = rejected.length > 0
+            ? formatTemplate(messages.unsupportedFiles, { names: rejected.map((file) => file.name).join(', ') })
+            : '';
         state.statusSuccess = false;
         state.isProcessing = true;
         state.statusText = formatTemplate(messages.processingStatus, { count: files.length });

@@ -265,6 +265,36 @@ function updateDateOfBirthValidity(input, messages) {
     return birthDate;
 }
 
+function readUnder18Value(fields) {
+    const derivedUnder18 = deriveUnder18(fields.date_of_birth, fields.residence_application_date);
+    if (derivedUnder18 !== null) return derivedUnder18;
+    if (fields.is_under_18 === true || fields.is_under_18 === 1) return true;
+    if (fields.is_under_18 === false || fields.is_under_18 === 0) return false;
+    return null;
+}
+
+/** Read-only "18 yaşından küçük müsünüz?" answer derived from the birth date, shown under it on step 1. */
+function createUnder18Field(document, fields) {
+    const under18Value = readUnder18Value(fields);
+    const field = createSelectField(document, {
+        key: 'under18Question', name: 'is_under_18', value: under18Value === null ? '' : String(under18Value), required: false,
+        options: [
+            { value: '', key: 'under18AutoPlaceholder', disabled: true },
+            { value: 'true', key: 'yes' },
+            { value: 'false', key: 'no' }
+        ]
+    });
+    field.querySelector('select').disabled = true;
+    return field;
+}
+
+function syncUnder18Field(root, fields) {
+    const select = root.querySelector('select[name="is_under_18"]');
+    if (!select) return;
+    const under18Value = readUnder18Value(fields);
+    select.value = under18Value === null ? '' : String(under18Value);
+}
+
 function deriveUnder18(dateOfBirth, residenceApplicationDate) {
     const normalizedBirthDate = parseDateOfBirthInput(dateOfBirth);
     if (!normalizedBirthDate) return null;
@@ -498,6 +528,7 @@ function createContactStep(document, application, formValues) {
         value: fields.nationality, locale: document.documentElement.lang, messages
     }));
     form.append(createDateOfBirthField(document, fields.date_of_birth, fields.date_of_birth_input, messages));
+    form.append(createUnder18Field(document, fields));
     form.append(createTextField(document, { key: 'email', name: 'student_email', type: 'email', value: fields.student_email, required: true, maxLength: 254 }));
     const phoneField = createPhoneField(document, {
         value: fields.student_phone || '', locale: document.documentElement.lang, messages, country: fields.phone_country || ''
@@ -592,22 +623,17 @@ function createResidenceStep(document, application, formValues) {
             helpKey: 'residenceApplicationDateHelp', value: fields.residence_application_date, messages
         }));
         form.append(policyDateFields);
+        // Near the 18 boundary the answer depends on this date, so its read-only result is shown next to it here.
+        form.append(createUnder18Field(document, fields));
     }
 
-    const derivedUnder18 = deriveUnder18(fields.date_of_birth, fields.residence_application_date);
-    const under18Value = derivedUnder18 !== null ? derivedUnder18
-        : (fields.is_under_18 === true || fields.is_under_18 === 1 ? true
-            : (fields.is_under_18 === false || fields.is_under_18 === 0 ? false : null));
-    const under18Field = createSelectField(document, {
-        key: 'under18Question', name: 'is_under_18', value: under18Value === null ? '' : String(under18Value), required: false,
-        options: [
-            { value: '', key: 'under18AutoPlaceholder', disabled: true },
-            { value: 'true', key: 'yes' },
-            { value: 'false', key: 'no' }
-        ]
-    });
-    under18Field.querySelector('select').disabled = true;
-    form.append(under18Field);
+    const under18Value = readUnder18Value(fields);
+
+    // Fingerprint registration does not depend on where the student lives, so it is asked up front instead of
+    // appearing only after the accommodation questions (owner feedback 2026-12-09).
+    if (isResidenceDateValid) {
+        renderFingerprintSection(form, fields);
+    }
 
     let canRevealNext = isResidenceDateValid;
     if (canRevealNext && fields.application_type === 'transition') {
@@ -625,10 +651,6 @@ function createResidenceStep(document, application, formValues) {
     if (canRevealNext) {
         const effectiveFields = { ...fields, is_under_18: under18Value };
         canRevealNext = appendDocumentQuestions(form, effectiveFields);
-    }
-
-    if (canRevealNext) {
-        renderFingerprintSection(form, fields);
     }
 
     const continueButton = createContinueButton(document, messages);
@@ -1225,9 +1247,7 @@ function createProgress(document, step) {
         item.append(createTranslatedElement(document, 'span', key, messages[key]));
         list.append(item);
     });
-    const estimate = createTranslatedElement(document, 'p', 'wizardEstimatedTime', messages.wizardEstimatedTime);
-    estimate.className = 'application-progress-estimate';
-    container.append(list, estimate);
+    container.append(list);
     return container;
 }
 
@@ -1619,6 +1639,11 @@ function readVisibleFields(root, application = {}) {
         }
         fields[input.name] = input.type === 'checkbox' ? input.checked : input.value;
     });
+    // The read-only age field is only on the identity step; elsewhere the saved birth date still decides the answer.
+    if (fields.is_under_18 === null || fields.is_under_18 === undefined) {
+        const derived = deriveUnder18(fields.date_of_birth, fields.residence_application_date);
+        if (derived !== null) fields.is_under_18 = derived;
+    }
     return fields;
 }
 
@@ -2169,6 +2194,7 @@ function handleWizardInput(root, state, api, event) {
         const messages = readMessages(root.ownerDocument);
         updateDateOfBirthValidity(root.querySelector('[name="date_of_birth"]'), messages);
         state.formValues = readVisibleFields(root, { ...(state.application || {}), ...(state.formValues || {}) });
+        syncUnder18Field(root, state.formValues);
         if (state.application && state.autosave) scheduleCurrentFields(root, state);
         if (!state.application) {
             // Sunucu taslağı yalnızca Devam et düğmesine basıldığında oluşturulur; öncesinde alanlar tarayıcıda tutulur.

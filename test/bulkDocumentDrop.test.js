@@ -193,3 +193,22 @@ test('keeps files intact and announces an alert when onAssign rejects', async (c
     assert.equal(alert.textContent, 'Belgeler aktarılırken bir hata oluştu. Lütfen tekrar deneyin.');
     assert.equal(mount.querySelectorAll('.bulk-drop-item').length, 1);
 });
+
+test('drag-and-drop rejects files other than PDF/JPG/PNG/WEBP and names them in the error', async (context) => {
+    const { window, mount } = createDom(context);
+    const controller = mountBulkDocumentDrop(mount, {
+        requirements: SAMPLE_REQUIREMENTS,
+        locale: 'tr',
+        readFileText: async () => ({ text: '' })
+    });
+    await controller.addFiles([
+        makeFile(window, 'belge.pdf'),
+        makeFile(window, 'DENEME-LISTESI.md', 'text/markdown'),
+        makeFile(window, 'notlar.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+    ]);
+    assert.deepEqual(controller.getItems().map((item) => item.file.name), ['belge.pdf']);
+    const error = mount.querySelector('.bulk-drop-error');
+    assert.equal(error.hidden, false);
+    assert.match(error.textContent, /DENEME-LISTESI\.md, notlar\.docx/);
+    controller.destroy();
+});

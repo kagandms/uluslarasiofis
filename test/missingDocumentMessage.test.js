@@ -123,7 +123,7 @@ test('formatDeadlineDdMmYyyy validates calendar dates and formats DD.MM.YYYY', (
 test('buildWhatsAppHref and inspectWhatsAppPhone enforce international + numbers without guessing country codes', () => {
     const valid = buildWhatsAppHref('+90 555 111 22 33', 'Merhaba');
     assert.deepEqual(valid, {
-        href: 'https://wa.me/905551112233?text=Merhaba',
+        href: 'https://web.whatsapp.com/send?phone=905551112233&text=Merhaba',
         phoneIssue: null
     });
     assert.deepEqual(inspectWhatsAppPhone('+90 555 111 22 33'), { ok: true, issue: null });
@@ -144,7 +144,7 @@ test('buildWhatsAppHref and inspectWhatsAppPhone enforce international + numbers
     // Very long messages stay within safe URL bounds without throwing.
     const huge = buildWhatsAppHref('+905551112233', 'а'.repeat(5000));
     assert.equal(huge.phoneIssue, null);
-    assert.ok(huge.href.startsWith('https://wa.me/905551112233?text='));
+    assert.ok(huge.href.startsWith('https://web.whatsapp.com/send?phone=905551112233&text='));
     assert.ok(huge.href.length <= 8000);
 });
 

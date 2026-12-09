@@ -900,7 +900,10 @@ test('finalized upload status is a success while non-finalized pending status st
 test('under-18 answer is derived from the birth date and cannot be manually changed', async () => {
     const { document, root, state } = await createFingerprintWizard('registered', 'FP-A/42');
     state.application.is_under_18 = null;
-    document.dispatchEvent(new document.defaultView.CustomEvent('public:locale-changed'));
+    // The derived answer is shown on the identity step under the birth date (owner feedback 2026-12-09).
+    assert.equal(root.querySelector('select[name="is_under_18"]'), null, 'not repeated on "Durumun"');
+    root.querySelector('[data-action="previous"]').click();
+    await new Promise((resolve) => setImmediate(resolve));
 
     let select = root.querySelector('select[name="is_under_18"]');
     const question = select.closest('label').querySelector('span');
@@ -919,14 +922,12 @@ test('under-18 answer is derived from the birth date and cannot be manually chan
         { value: 'true', textContent: 'Evet' }, { value: 'false', textContent: 'Hayır' }
     ]);
 
-    root.querySelector('[data-action="previous"]').click();
-    await new Promise((resolve) => setImmediate(resolve));
     const birthDate = root.querySelector('[name="date_of_birth"]');
     birthDate.value = '04.10.2010';
     birthDate.dispatchEvent(new document.defaultView.Event('input', { bubbles: true }));
-    await submitWizard(root);
     select = root.querySelector('select[name="is_under_18"]');
-    assert.equal(select.value, 'true');
+    assert.equal(select.value, 'true', 'updates live while typing the birth date');
+    await submitWizard(root);
     assert.equal(state.application.is_under_18, true);
     document.defaultView.close();
 });
@@ -968,6 +969,8 @@ test('under-18 question and answer placeholder have complete translations in eve
     const { document, root, state } = await createFingerprintWizard('registered', 'FP-A/42');
     state.application.is_under_18 = null;
     const referenceKeys = Object.keys(PUBLIC_MESSAGES.tr).sort();
+    root.querySelector('[data-action="previous"]').click();
+    await new Promise((resolve) => setImmediate(resolve));
 
     for (const locale of SUPPORTED_LOCALES) {
         assert.deepEqual(Object.keys(PUBLIC_MESSAGES[locale]).sort(), referenceKeys);
@@ -1019,9 +1022,7 @@ test('wizard saves under-18 and fingerprint state before loading the server requ
 
     const state = await initializeApplicationWizard(root, api);
     assert.equal(state.step, 1);
-    const ageChoice = root.querySelector('select[name="is_under_18"]');
-    assert.equal(ageChoice.disabled, true);
-    assert.equal(ageChoice.value, 'true');
+    assert.equal(root.querySelector('select[name="is_under_18"]'), null);
     const registeredChoice = root.querySelector('input[name="fingerprint_status"][value="registered"]');
     registeredChoice.checked = true;
     registeredChoice.dispatchEvent(new window.Event('change', { bubbles: true }));
@@ -1822,7 +1823,7 @@ test('fingerprint missing-code warning disappears as soon as a code is typed', (
     document.defaultView.close();
 });
 
-test('wizard has 4 steps in exact order with estimated time hint across all 5 locales', async () => {
+test('wizard has 4 steps in exact order and no estimated-time hint across all 5 locales', async () => {
     const expectedSteps = {
         tr: ['Kimlik ve iletişim', 'Durumun', 'Belgeler', 'Kontrol ve gönder'],
         en: ['Identity and contact', 'Your situation', 'Documents', 'Review and submit'],
@@ -1849,7 +1850,9 @@ test('wizard has 4 steps in exact order with estimated time hint across all 5 lo
         document.dispatchEvent(new document.defaultView.CustomEvent('public:locale-changed'));
         const steps = [...root.querySelectorAll('.application-progress li')].map((li) => li.textContent);
         assert.deepEqual(steps, expectedSteps[locale], locale);
-        assert.equal(root.querySelector('.application-progress-estimate')?.textContent, expectedTime[locale], locale);
+        // The "Yaklaşık 10 dakika" hint was removed at the owner's request (2026-12-09).
+        assert.equal(root.querySelector('.application-progress-estimate'), null, locale);
+        assert.ok(expectedTime[locale]);
     }
     document.defaultView.close();
 });
@@ -1872,6 +1875,7 @@ test('step 0 renders fields in exact required order and shows required asterisk 
         'passport_number',
         'nationality',
         'date_of_birth',
+        'is_under_18',
         'student_email',
         'student_phone',
         'application_type',
@@ -1912,8 +1916,8 @@ test('step 1 reveals applicable questions progressively, hides non-applicable on
     assert.equal(root.querySelector('[name="residence_application_date"]'), null);
     assert.equal(root.querySelector('[name="transition_foreign_id"]'), null);
     assert.ok(root.querySelector('[name="address_evidence_type"]'));
-    // Fingerprint is hidden until address_evidence_type is answered.
-    assert.equal(root.querySelector('[name="fingerprint_status"]'), null);
+    // Fingerprint does not depend on accommodation, so it is visible from the start (owner feedback 2026-12-09).
+    assert.ok(root.querySelector('[name="fingerprint_status"]'));
 
     // Selecting 'undertaking' reveals host_is_married next, keeping address_evidence_type editable.
     const undertakingRadio = root.querySelector('input[type="radio"][name="address_evidence_type"][value="undertaking"]');
@@ -1923,7 +1927,7 @@ test('step 1 reveals applicable questions progressively, hides non-applicable on
     assert.ok(root.querySelector('input[type="radio"][name="host_is_married"][value="yes"]'));
     assert.ok(root.querySelector('input[type="radio"][name="host_is_married"][value="no"]'));
     assert.equal(root.querySelector('[name="host_is_turkish"]'), null);
-    assert.equal(root.querySelector('[name="fingerprint_status"]'), null);
+    assert.ok(root.querySelector('[name="fingerprint_status"]'));
 
     // Selecting host_is_married reveals host_is_turkish.
     const marriedNo = root.querySelector('input[type="radio"][name="host_is_married"][value="no"]');
@@ -1931,7 +1935,7 @@ test('step 1 reveals applicable questions progressively, hides non-applicable on
     marriedNo.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
     assert.ok(root.querySelector('input[type="radio"][name="host_is_turkish"][value="yes"]'));
     assert.ok(root.querySelector('input[type="radio"][name="host_is_turkish"][value="no"]'));
-    assert.equal(root.querySelector('[name="fingerprint_status"]'), null);
+    assert.ok(root.querySelector('[name="fingerprint_status"]'));
 
     // Selecting host_is_turkish reveals fingerprint_status choice cards.
     const turkishYes = root.querySelector('input[type="radio"][name="host_is_turkish"][value="yes"]');

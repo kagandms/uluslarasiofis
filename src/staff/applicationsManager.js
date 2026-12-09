@@ -830,7 +830,7 @@ function createApplicationSummary(document, application, state = {}, handlers = 
     if (isMissingDocumentsEligible(application) && typeof handlers.onOpenMissingDocuments === 'function') {
         const missingDocButton = document.createElement('button');
         missingDocButton.type = 'button';
-        missingDocButton.className = 'btn btn-outline';
+        missingDocButton.className = 'btn btn-primary';
         missingDocButton.dataset.action = 'open-missing-documents-dialog';
         missingDocButton.textContent = 'Eksik evrak mesajı gönder';
         missingDocButton.addEventListener('click', () => handlers.onOpenMissingDocuments(application, missingDocButton));

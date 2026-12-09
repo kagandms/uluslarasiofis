@@ -1833,3 +1833,10 @@ html[dir="rtl"] .inquiry-section {
     text-align: left;
     overflow-wrap: anywhere;
 }
+
+/* Wizard "Devam et": as wide and tall as the "Geri" bar below it (owner feedback 2026-12-09). */
+#application-step-form > button[type="submit"].application-button-primary {
+    width: 100%;
+    min-height: 3.25rem;
+    font-size: 1.05rem;
+}

@@ -328,7 +328,7 @@ const MESSAGE_COPY = Object.freeze({
         deadlineWithDate: (date) => `Вам необходимо принести эти документы в наш офис не позднее ${date}, в будние дни с 09:00 до 18:00.`,
         deadlineWithoutDate: 'Вам необходимо принести эти документы в наш офис как можно скорее, в будние дни с 09:00 до 18:00.',
         addressPrefix: 'Адрес:',
-        locationPrefix: 'Местоположение:',
+        locationPrefix: 'Мы на карте:',
         codePrefix: 'Номер вашей заявки:'
     }),
     tk: Object.freeze({
@@ -338,17 +338,17 @@ const MESSAGE_COPY = Object.freeze({
         deadlineWithDate: (date) => `Bu resminamalary iň giç ${date} senesine çenli, iş günleri 09:00–18:00 aralygynda ofisimize getirmegiňiz gerek.`,
         deadlineWithoutDate: 'Bu resminamalary mümkin boldugyça gysga wagtda, iş günleri 09:00–18:00 aralygynda ofisimize getirmegiňiz gerek.',
         addressPrefix: 'Salgy:',
-        locationPrefix: 'Ýerleşýän ýeri:',
+        locationPrefix: 'Kartadaky ýerimiz:',
         codePrefix: 'Arza belgiňiz:'
     }),
     ar: Object.freeze({
         greeting: (name) => (name ? `مرحباً ${name}،` : 'مرحباً،'),
         intro: 'أكتب إليكم من مكتب الطلاب الدوليين في جامعة إسطنبول توبكابي.',
         request: 'طلبت إدارة الهجرة المستندات الناقصة التالية لطلب تصريح الإقامة الخاص بكم:',
-        deadlineWithDate: (date) => `يرجى إحضار هذه المستندات إلى مكتبنا في موعد أقصاه ${date}، وذلك أيام الأسبوع بين الساعة 09:00 و18:00.`,
-        deadlineWithoutDate: 'يرجى إحضار هذه المستندات إلى مكتبنا في أقرب وقت ممكن، وذلك أيام الأسبوع بين الساعة 09:00 و18:00.',
+        deadlineWithDate: (date) => `يرجى إحضار هذه المستندات إلى مكتبنا في موعد أقصاه ${date}، وذلك في أيام العمل (من الاثنين إلى الجمعة) بين الساعة 09:00 و18:00.`,
+        deadlineWithoutDate: 'يرجى إحضار هذه المستندات إلى مكتبنا في أقرب وقت ممكن، وذلك في أيام العمل (من الاثنين إلى الجمعة) بين الساعة 09:00 و18:00.',
         addressPrefix: 'العنوان:',
-        locationPrefix: 'الموقع:',
+        locationPrefix: 'الموقع على الخريطة:',
         codePrefix: 'رقم طلبكم:'
     })
 });
@@ -424,11 +424,11 @@ export function inspectWhatsAppPhone(phone) {
 }
 
 function encodeBoundedWhatsAppText(baseUrl, text, maxHrefLength) {
-    const fullHref = `${baseUrl}?text=${encodeURIComponent(text)}`;
+    const fullHref = `${baseUrl}&text=${encodeURIComponent(text)}`;
     if (fullHref.length <= maxHrefLength) {
         return fullHref;
     }
-    const prefix = `${baseUrl}?text=`;
+    const prefix = `${baseUrl}&text=`;
     const suffix = encodeURIComponent('…');
     const budget = maxHrefLength - prefix.length - suffix.length;
     if (budget <= 0) {
@@ -446,7 +446,9 @@ function encodeBoundedWhatsAppText(baseUrl, text, maxHrefLength) {
 }
 
 /**
- * Builds a `wa.me` link only for valid international phone numbers starting with `+`.
+ * Builds a WhatsApp Web link only for valid international phone numbers starting with `+`.
+ * The office sends from WhatsApp Web on its PCs; `wa.me` first shows a "open the app?" page (seen in Yandex on
+ * 2026-12-09), so the link goes straight to web.whatsapp.com/send with the chat and text filled in.
  *
  * @param {unknown} phone Stored phone number.
  * @param {string} [text] Pre-filled WhatsApp message text.
@@ -458,7 +460,7 @@ export function buildWhatsAppHref(phone, text = '') {
         return { href: null, phoneIssue: status.issue };
     }
     const digits = normalizePhoneNumber(phone).replace(/\D/gu, '');
-    const base = `https://wa.me/${digits}`;
+    const base = `https://web.whatsapp.com/send?phone=${digits}`;
     if (typeof text !== 'string' || !text.trim()) {
         return { href: base, phoneIssue: null };
     }

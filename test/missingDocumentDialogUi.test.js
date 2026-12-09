@@ -289,7 +289,7 @@ test('send posts exact contract JSON, opens whatsapp href synchronously via popu
             return createJsonResponse({
                 text: 'Salam Ayşe Yılmaz,\nEksik resminamalar: AKTİF ÖĞRENCİ BELGESİ, Pasaport ve Vize',
                 whatsapp: {
-                    href: 'https://wa.me/905551234567?text=Salam',
+                    href: 'https://web.whatsapp.com/send?phone=905551234567&text=Salam',
                     phoneIssue: null
                 },
                 case: {
@@ -362,14 +362,14 @@ test('send posts exact contract JSON, opens whatsapp href synchronously via popu
 
     assert.equal(openedPopups.length, 1);
     assert.equal(fakePopup.opener, null);
-    assert.equal(fakePopup.location.href, 'https://wa.me/905551234567?text=Salam');
+    assert.equal(fakePopup.location.href, 'https://web.whatsapp.com/send?phone=905551234567&text=Salam');
     assert.equal(fakePopup.closed, false);
 
     assert.equal(
         dialog.querySelector('[data-missing-doc-sent-text]')?.textContent,
         'Salam Ayşe Yılmaz,\nEksik resminamalar: AKTİF ÖĞRENCİ BELGESİ, Pasaport ve Vize'
     );
-    assert.equal(dialog.querySelector('[data-action="open-whatsapp-link"]')?.href, 'https://wa.me/905551234567?text=Salam');
+    assert.equal(dialog.querySelector('[data-action="open-whatsapp-link"]')?.href, 'https://web.whatsapp.com/send?phone=905551234567&text=Salam');
     assert.ok(dialog.querySelector('[data-action="receive-missing-documents"]'));
     assert.match(dialog.querySelector('[data-missing-doc-history]')?.textContent, /08\.12\.2026 17:00/);
     assert.match(dialog.querySelector('[data-missing-doc-history]')?.textContent, /Ayşe Görevli/);
@@ -762,4 +762,18 @@ test('reopening a record with an open case restores its documents, other text an
     assert.equal(dialog.querySelector('[data-missing-doc-group="goc"] input[type="checkbox"]').checked, false);
     assert.equal(dialog.querySelector('[data-missing-doc-other-text]').value, 'Noter onaylı tercüme');
     assert.equal(dialog.querySelector('[data-missing-doc-deadline]').value, '2026-12-24');
+});
+
+test('detail banner trusts a fresh summary over a stale queue row after "Evrak teslim alındı"', (context) => {
+    const { document } = setupStaffDom(context);
+    const history = [{ id: 'm1', createdAt: '2026-12-09T12:26:20.620Z', staffName: 'Görevli', language: 'tk', documentCount: 2, documents: [] }];
+    const closed = createMissingDocumentDetailBanner(document, { openCase: null, history, reminder: { dueMark: null } }, {
+        queueItem: { missingDocumentOpen: true, missingDocumentReminder: { dueMark: 3 } }
+    });
+    assert.ok(closed, 'the last-message line stays visible');
+    assert.doesNotMatch(closed.textContent, /Eksik evrak açık/);
+    assert.doesNotMatch(closed.textContent, /Hatırlat/);
+    // Before the summary loads, the queue row is still used.
+    const fallback = createMissingDocumentDetailBanner(document, null, { queueItem: { missingDocumentOpen: true } });
+    assert.match(fallback.textContent, /Eksik evrak açık/);
 });
