@@ -84,8 +84,19 @@ function extractGocContextFields({ overlay, auditRow }) {
     return { gocDocuments, gocNote, gocDeadline };
 }
 
-function formatOpenCaseDto(row) {
+function formatOpenCaseDto(row, uploadsByCode = null) {
     if (!row) return null;
+    const documents = parseStoredDocumentsJson(row.documents_json).map((doc) => {
+        if (row.record_kind !== 'online' || doc.source !== 'requirement' || !doc.code) {
+            return doc;
+        }
+        const upload = uploadsByCode?.get(doc.code) ?? null;
+        return {
+            ...doc,
+            uploadedAt: upload?.uploadedAt ?? null,
+            ...(upload?.scanStatus ? { scanStatus: upload.scanStatus } : {})
+        };
+    });
     return {
         id: row.id,
         recordKind: row.record_kind,
@@ -93,7 +104,7 @@ function formatOpenCaseDto(row) {
         openedAt: row.opened_at,
         openedByStaffName: row.opened_by_staff_name ?? null,
         deadline: row.deadline ?? null,
-        documents: parseStoredDocumentsJson(row.documents_json),
+        documents,
         lastMessageAt: row.last_message_at
     };
 }
@@ -196,7 +207,13 @@ export async function readStaffMissingDocuments(request, environment) {
 
     const effectivePhone = recordContext.phone || gocContext.auditRow?.phone || null;
     const { gocDocuments, gocNote, gocDeadline } = extractGocContextFields(gocContext);
-    const openCase = formatOpenCaseDto(openCaseRow);
+    const uploadsByCode = recordKind === 'online' && openCaseRow
+        ? await repositories.missingDocuments.listOnlineStudentUploadsForCase(recordId, {
+            caseId: openCaseRow.id,
+            openedAt: openCaseRow.opened_at
+        })
+        : null;
+    const openCase = formatOpenCaseDto(openCaseRow, uploadsByCode);
     const history = historyRows.map(formatHistoryMessageDto);
     const nowMs = Date.now();
     const reminder = computeMissingDocumentReminder({
@@ -306,10 +323,17 @@ export async function sendStaffMissingDocumentMessage(request, environment, requ
         );
     }
 
+    const uploadsByCode = input.recordKind === 'online' && persisted.openCase
+        ? await repositories.missingDocuments.listOnlineStudentUploadsForCase(input.recordId, {
+            caseId: persisted.openCase.id,
+            openedAt: persisted.openCase.opened_at
+        })
+        : null;
+
     return {
         text,
         whatsapp,
-        case: formatOpenCaseDto(persisted.openCase),
+        case: formatOpenCaseDto(persisted.openCase, uploadsByCode),
         message: formatHistoryMessageDto(persisted.message),
         recentlySent
     };

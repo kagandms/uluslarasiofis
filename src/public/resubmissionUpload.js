@@ -78,20 +78,26 @@ export function initializeResubmissionUpload(card, requirement, api, options = {
     let selectionGeneration = 0;
     let task = null;
 
+    function resolveStatusTone(req, activeTask) {
+        if (!task) return options.initialStatusTone || 'error';
+        return getResubmissionStatusTone(req, activeTask);
+    }
+
     function renderCard({ ariaInvalid = false, disabled = false } = {}) {
+        const displayTask = task || (options.initialStatusKey ? { statusKey: options.initialStatusKey } : null);
         const state = {
-            uploads: task ? { [requirement.code]: task } : {},
+            uploads: displayTask ? { [requirement.code]: displayTask } : {},
             deleting: {}
         };
         populateDocumentCard(card, cardRequirement, state, {
             messages,
-            cardClassName: 'tracking-document-card application-document-card',
+            cardClassName: options.cardClassName || 'tracking-document-card application-document-card',
             allowUpload: true,
             allowDelete: false,
             ariaInvalid,
             disabled: disabled || hasSessionFailure,
-            statusId: `resubmission-status-${requirement.code}`,
-            statusTone: getResubmissionStatusTone
+            statusId: options.statusId || `resubmission-status-${requirement.code}`,
+            statusTone: resolveStatusTone
         });
         card.querySelector('input[type="file"]')?.addEventListener('change', handleFileChange);
     }

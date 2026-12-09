@@ -22,6 +22,7 @@ import { confirmPermanentDelete, formatPermanentDeleteError } from './permanentD
 import { createDocumentKindMeasurementPanel } from './documentKindMeasurement.js';
 import {
     createMissingDocumentDetailBanner,
+    formatIstanbulDateTime,
     isMissingDocumentsEligible,
     MISSING_DOCUMENTS_OPEN_ERROR,
     openMissingDocumentDialog
@@ -1100,6 +1101,11 @@ function createDocumentSection(document, applicationId, documents, state, handle
         section.append(notice);
     }
     list.className = 'staff-application-document-list';
+    const openMissingUploadsByCode = new Map(
+        (state.missingDocuments?.openCase?.documents || [])
+            .filter((doc) => doc?.source === 'requirement' && typeof doc.code === 'string' && typeof doc.uploadedAt === 'string' && doc.uploadedAt.trim())
+            .map((doc) => [doc.code, doc.uploadedAt])
+    );
     documents.forEach((item) => {
         const card = document.createElement('article');
         const label = PUBLIC_MESSAGES.tr[item.label_key] || item.code;
@@ -1112,6 +1118,18 @@ function createDocumentSection(document, applicationId, documents, state, handle
         ];
         card.className = 'staff-application-document-card';
         card.append(createText(document, 'h5', '', label));
+        const missingDocUploadedAt = openMissingUploadsByCode.get(item.code);
+        if (missingDocUploadedAt) {
+            const uploadedNotice = createText(
+                document,
+                'p',
+                'staff-application-state staff-application-notice',
+                `Öğrenci yükledi · ${formatIstanbulDateTime(missingDocUploadedAt)}`
+            );
+            uploadedNotice.dataset.missingDocStudentUpload = item.code;
+            uploadedNotice.setAttribute('role', 'status');
+            card.append(uploadedNotice);
+        }
         if (state.actionNotice && state.scanQueuedCode === item.code) {
             const notice = createText(document, 'p', 'staff-application-state staff-application-notice', state.actionNotice);
             notice.setAttribute('role', 'status');

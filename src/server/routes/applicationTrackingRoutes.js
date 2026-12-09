@@ -3,7 +3,10 @@ import { listApplicationDocumentPolicies } from '../domain/documentPolicy.js';
 import { requireApplicationSession } from '../auth/applicationAuth.js';
 import { createD1Repositories } from '../repositories/d1/index.js';
 import { readPublicMigrationMissingDocuments } from '../repositories/d1/migrationOfficeStateReader.js';
-import { readPublicMissingDocuments } from '../repositories/d1/missingDocumentsReader.js';
+import {
+    readOwnerMissingDocuments,
+    readPublicMissingDocuments
+} from '../repositories/d1/missingDocumentsReader.js';
 import { isValidApplicationReference, normalizeApplicationReference } from '../auth/applicationAccessCode.js';
 import { enforceRateLimit, requireMethod, requireSameOrigin } from './shared.js';
 import { readJsonBody } from '../http/requestBody.js';
@@ -90,20 +93,19 @@ export async function readCurrentApplicationTracking(request, environment) {
     const application = await repositories.applications.findById(session.application_id);
     if (!application) throw new ApiError(404, 'APPLICATION_NOT_FOUND', 'Başvuru bulunamadı.');
 
-    const [storedRequirements, studentMessages, migrationMissing, missingDocuments] = await Promise.all([
+    const [storedRequirements, studentMessages, migrationMissing] = await Promise.all([
         repositories.documents.listStudentRequirements(application.id),
         repositories.applicationNotes.listLatestStudentDocumentMessages(application.id),
         readPublicMigrationMissingDocuments(environment.DB, {
             recordKind: 'online',
             recordId: application.id,
             status: application.status
-        }),
-        readPublicMissingDocuments(environment.DB, {
-            recordKind: 'online',
-            recordId: application.id,
-            status: application.status
         })
     ]);
+    const missingDocuments = await readOwnerMissingDocuments(environment.DB, {
+        application,
+        storedRequirements
+    });
     const requirementsWithMessages = storedRequirements.map((requirement) => ({
         ...requirement, student_message: studentMessages.get(requirement.document_record_id)
     }));

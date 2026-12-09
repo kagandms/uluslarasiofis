@@ -1,3 +1,5 @@
+import { isOnlineRecordEligibleForMissingDocuments } from './missingDocumentsPolicy.js';
+
 function hasCompatibleRecord(input) {
     return input.application?.status === 'resubmission_required'
         && input.policyIsApplicable === true
@@ -43,4 +45,35 @@ export function evaluateResubmissionEligibility(input) {
     if (isFirstReplacement(input)) return { allowed: true, mode: 'first_replacement' };
     if (isUnsafeScanRetry(input)) return { allowed: true, mode: 'unsafe_scan_retry' };
     return { allowed: false, mode: null };
+}
+
+/**
+ * Evaluates whether a student can upload a requirement document because of an open office missing-document case
+ * on an eligible, non-deleted online application.
+ * @param {object} input Server-loaded application, policy, deletion, revision, and open-case facts.
+ * @returns {{allowed: boolean, mode: 'missing_document_case'|null, missingDocumentCaseId: string|null}}
+ */
+export function evaluateMissingDocumentUploadEligibility(input) {
+    if (!input?.application?.id || input.isDeleted === true) {
+        return { allowed: false, mode: null, missingDocumentCaseId: null };
+    }
+    if (!isOnlineRecordEligibleForMissingDocuments(input.application)) {
+        return { allowed: false, mode: null, missingDocumentCaseId: null };
+    }
+    const openCase = input.openMissingDocumentCase;
+    const code = typeof input.code === 'string' ? input.code.trim() : '';
+    if (!openCase?.id || !code || !Array.isArray(openCase.requirementCodes) || !openCase.requirementCodes.includes(code)) {
+        return { allowed: false, mode: null, missingDocumentCaseId: null };
+    }
+    if (input.policyIsApplicable !== true) {
+        return { allowed: false, mode: null, missingDocumentCaseId: null };
+    }
+    if (input.currentRevision?.file?.cleanupStatus === 'pending') {
+        return { allowed: false, mode: null, missingDocumentCaseId: null };
+    }
+    return {
+        allowed: true,
+        mode: 'missing_document_case',
+        missingDocumentCaseId: openCase.id
+    };
 }

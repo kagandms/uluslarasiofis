@@ -1,8 +1,16 @@
-import { evaluateResubmissionEligibility } from '../domain/resubmissionUploadPolicy.js';
+import {
+    evaluateMissingDocumentUploadEligibility,
+    evaluateResubmissionEligibility
+} from '../domain/resubmissionUploadPolicy.js';
+import {
+    isOnlineRecordEligibleForMissingDocuments,
+    parseStoredDocumentsJson
+} from '../domain/missingDocumentsPolicy.js';
 import { readApplicationDocumentPolicy, listApplicationDocumentPolicies } from '../domain/documentPolicy.js';
 import { readStudentUploadMetadata } from '../domain/studentUploadMetadata.js';
 import { ApiError } from '../domain/errors.js';
 import { requireApplicationSession } from '../auth/applicationAuth.js';
+import { isLocalDocumentUploadEnabled } from '../config/localDocumentUpload.js';
 import { createD1Repositories } from '../repositories/d1/index.js';
 import { createDocumentStorage } from '../storage/documentStorage.js';
 import { readJsonBody } from '../http/requestBody.js';
@@ -36,18 +44,53 @@ function createEligibilityInput(row, policy) {
     };
 }
 
-function readEligibleRow(rows, code, application) {
-    const row = rows.find((entry) => entry.code === code);
-    if (!row) return null;
-    const policy = readApplicationDocumentPolicy(code, application);
-    const eligibility = evaluateResubmissionEligibility(createEligibilityInput(row, policy));
-    if (!eligibility.allowed) return null;
-    return { row, policy, mode: eligibility.mode };
+function extractOpenCaseContext(openCase) {
+    if (!openCase?.id) return null;
+    const requirementCodes = parseStoredDocumentsJson(openCase.documents_json)
+        .filter((doc) => doc.source === 'requirement' && typeof doc.code === 'string' && doc.code.trim())
+        .map((doc) => doc.code.trim());
+    if (requirementCodes.length === 0) return null;
+    return { id: openCase.id, requirementCodes };
 }
 
-function requireApplication(row) {
-    if (row?.application_id) return;
-    throw new ApiError(404, 'APPLICATION_NOT_FOUND', 'Başvuru bulunamadı.');
+function evaluateRowEligibility(row, policy, { application, isDeleted, openMissingDocumentCase }) {
+    if (isDeleted) return { allowed: false, mode: null, missingDocumentCaseId: null };
+    const missingCaseEligibility = evaluateMissingDocumentUploadEligibility({
+        application,
+        isDeleted,
+        code: row.code,
+        policyIsApplicable: Boolean(policy),
+        openMissingDocumentCase,
+        currentRevision: row.current_revision_id ? {
+            id: row.current_revision_id,
+            documentRecordId: row.document_record_id,
+            status: row.revision_status,
+            isCurrent: row.is_current === 1,
+            file: {
+                uploadStatus: row.upload_status,
+                scanStatus: row.scan_status,
+                cleanupStatus: row.cleanup_status,
+                intentStatus: row.upload_intent_status
+            }
+        } : null
+    });
+    if (missingCaseEligibility.allowed) return missingCaseEligibility;
+    const standardEligibility = evaluateResubmissionEligibility(createEligibilityInput(row, policy));
+    return { ...standardEligibility, missingDocumentCaseId: null };
+}
+
+function readEligibleRow(rows, code, ownerContext) {
+    const row = rows.find((entry) => entry.code === code);
+    if (!row) return null;
+    const policy = readApplicationDocumentPolicy(code, ownerContext.application);
+    const eligibility = evaluateRowEligibility(row, policy, ownerContext);
+    if (!eligibility.allowed) return null;
+    return {
+        row,
+        policy,
+        mode: eligibility.mode,
+        missingDocumentCaseId: eligibility.missingDocumentCaseId
+    };
 }
 
 async function readOwnerContext(request, environment) {
@@ -55,8 +98,18 @@ async function readOwnerContext(request, environment) {
     const repositories = createD1Repositories(environment.DB);
     const application = await repositories.applications.findById(session.application_id);
     if (!application) throw new ApiError(404, 'APPLICATION_NOT_FOUND', 'Başvuru bulunamadı.');
-    const rows = await repositories.resubmissionUploads.readEligibility(application.id);
-    return { application, repositories, rows };
+    const [rows, deletion, openCaseRow] = await Promise.all([
+        repositories.resubmissionUploads.readEligibility(application.id),
+        environment.DB.prepare(
+            'SELECT 1 AS deleted FROM application_deletions WHERE application_id = ? LIMIT 1'
+        ).bind(application.id).first(),
+        isOnlineRecordEligibleForMissingDocuments(application)
+            ? repositories.missingDocuments.findOpenCase('online', application.id)
+            : Promise.resolve(null)
+    ]);
+    const isDeleted = Boolean(deletion);
+    const openMissingDocumentCase = isDeleted ? null : extractOpenCaseContext(openCaseRow);
+    return { application, repositories, rows, isDeleted, openMissingDocumentCase };
 }
 
 function createIntentResponse(intentId, capability, expiresAt) {
@@ -109,13 +162,14 @@ async function expireAbandonedIntents(repositories, applicationId) {
  */
 export async function readCurrentResubmissionEligibility(request, environment) {
     requireMethod(request, 'GET');
-    const { application, repositories, rows } = await readOwnerContext(request, environment);
+    const ownerContext = await readOwnerContext(request, environment);
+    const { application, repositories, rows } = ownerContext;
     await expireAbandonedIntents(repositories, application.id);
     await retryExpiredCleanup(repositories, application.id, createCleanupStorage(environment));
     const policies = listApplicationDocumentPolicies(application);
     const documents = rows.flatMap((row) => {
         const policy = policies.find((entry) => entry.code === row.code);
-        const eligibility = evaluateResubmissionEligibility(createEligibilityInput(row, policy));
+        const eligibility = evaluateRowEligibility(row, policy, ownerContext);
         if (!eligibility.allowed) return [];
         return [{
             code: row.code, label_key: policy.label_key, description_key: policy.description_key, mode: eligibility.mode,
@@ -136,12 +190,13 @@ export async function readCurrentResubmissionEligibility(request, environment) {
 export async function createCurrentResubmissionUploadIntent(request, environment, requestId) {
     requireMethod(request, 'POST');
     requireSameOrigin(request);
-    const { application, repositories, rows } = await readOwnerContext(request, environment);
+    const ownerContext = await readOwnerContext(request, environment);
+    const { application, repositories, rows } = ownerContext;
     const body = await readJsonBody(request);
     requireExactKeys(body, ['code', 'filename', 'media_type', 'byte_size']);
     await expireAbandonedIntents(repositories, application.id);
     const requestedCode = typeof body.code === 'string' ? body.code.trim() : '';
-    const eligible = readEligibleRow(rows, requestedCode, application);
+    const eligible = readEligibleRow(rows, requestedCode, ownerContext);
     if (!eligible) throw new ApiError(409, 'RESUBMISSION_NOT_AVAILABLE', 'Bu belge için güvenli yeniden yükleme açılamıyor.');
     const metadata = readStudentUploadMetadata(body, eligible.policy);
     await retryExpiredCleanup(repositories, application.id, createCleanupStorage(environment));
@@ -154,13 +209,23 @@ export async function createCurrentResubmissionUploadIntent(request, environment
     const intentId = crypto.randomUUID();
     const revisionId = crypto.randomUUID();
     const fileId = crypto.randomUUID();
+    const documentRecordId = eligible.row.document_record_id || crypto.randomUUID();
     let capability;
-    try {
-        capability = await storage.createWriteOnceUploadCapability(storageKey, {
-            contentType: metadata.mediaType, expiresInSeconds: SIGNED_PUT_LIFETIME_SECONDS
-        });
-    } catch {
-        throw new ApiError(503, 'STORAGE_UNAVAILABLE', 'Belge yükleme hizmeti şu anda kullanılamıyor.', true);
+    if (isLocalDocumentUploadEnabled(environment)) {
+        capability = {
+            method: 'PUT',
+            url: new URL(`/api/public/applications/current/documents/local-upload/${intentId}`, request.url).href,
+            requiredHeaders: { 'content-type': metadata.mediaType, 'if-none-match': '*' },
+            expiresAt
+        };
+    } else {
+        try {
+            capability = await storage.createWriteOnceUploadCapability(storageKey, {
+                contentType: metadata.mediaType, expiresInSeconds: SIGNED_PUT_LIFETIME_SECONDS
+            });
+        } catch {
+            throw new ApiError(503, 'STORAGE_UNAVAILABLE', 'Belge yükleme hizmeti şu anda kullanılamıyor.', true);
+        }
     }
     const created = await repositories.resubmissionUploads.createIntent({
         applicationId: application.id, applicationType: application.application_type,
@@ -168,8 +233,10 @@ export async function createCurrentResubmissionUploadIntent(request, environment
         addressEvidenceType: application.address_evidence_type ?? null,
         code: metadata.code, requirementId: eligible.row.requirement_id,
         conditionalRule: eligible.policy.conditional_rule,
-        documentRecordId: eligible.row.document_record_id,
-        expectedCurrentRevisionId: eligible.row.current_revision_id, mode: eligible.mode,
+        documentRecordId,
+        expectedCurrentRevisionId: eligible.row.current_revision_id ?? null,
+        mode: eligible.mode,
+        missingDocumentCaseId: eligible.missingDocumentCaseId ?? null,
         revisionId, fileId, storageKey, filename: metadata.filename, mediaType: metadata.mediaType,
         byteSize: metadata.byteSize, intentId, idempotencyKey: crypto.randomUUID(), expiresAt, createdAt
     });
@@ -210,7 +277,8 @@ async function invalidateIntentAndQueueCleanup(repositories, intent, status = 'r
 export async function finalizeCurrentResubmissionUpload(request, environment, requestId) {
     requireMethod(request, 'POST');
     requireSameOrigin(request);
-    const { application, repositories, rows } = await readOwnerContext(request, environment);
+    const ownerContext = await readOwnerContext(request, environment);
+    const { application, repositories, rows } = ownerContext;
     const intentId = requireIntentId(await readJsonBody(request));
     const intent = await repositories.resubmissionUploads.findIntent(application.id, intentId);
     if (!intent) throw new ApiError(404, 'UPLOAD_INTENT_NOT_FOUND', 'Belge yüklemesi bu başvuru için bulunamadı.');
@@ -222,10 +290,12 @@ export async function finalizeCurrentResubmissionUpload(request, environment, re
         await retryExpiredCleanup(repositories, application.id, createCleanupStorage(environment), intent.code);
         throw new ApiError(409, 'UPLOAD_INTENT_EXPIRED', 'Belge yükleme süresi doldu. Yeni bir yükleme başlatın.');
     }
-    const eligible = readEligibleRow(rows, intent.code, application);
+    const eligible = readEligibleRow(rows, intent.code, ownerContext);
     if (!eligible || eligible.row.document_record_id !== intent.document_record_id
         || eligible.row.current_revision_id !== intent.expected_current_revision_id
-        || eligible.mode !== intent.mode) {
+        || eligible.mode !== intent.mode
+        || (intent.mode === 'missing_document_case'
+            && eligible.missingDocumentCaseId !== intent.missing_document_case_id)) {
         await invalidateIntentAndQueueCleanup(repositories, intent);
         throw new ApiError(409, 'RESUBMISSION_UPLOAD_CONFLICT', 'Belge durumu değişti. Listeyi yenileyip tekrar deneyin.');
     }
@@ -246,7 +316,9 @@ export async function finalizeCurrentResubmissionUpload(request, environment, re
         documentRecordId: intent.document_record_id,
         expectedCurrentRevisionId: intent.expected_current_revision_id,
         replacementRevisionId: intent.revision_id, replacementFileId: intent.file_id,
-        intentId: intent.id, mode: intent.mode, revisionNumber: intent.revision_number,
+        intentId: intent.id, mode: intent.mode,
+        missingDocumentCaseId: intent.missing_document_case_id ?? null,
+        revisionNumber: intent.revision_number,
         finalizedAt, requestId, auditId: crypto.randomUUID()
     });
     if (!finalized) {
