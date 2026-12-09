@@ -89,6 +89,20 @@ test('groupDetectedPages applies forward-fill for unreadable pages after a detec
     );
 });
 
+test('groupDetectedPages shows one scanned document (readable first page, text-less rest) as a single file', () => {
+    const result = groupDetectedPages([
+        { kind: 'health_insurance', confidence: 0.9 },
+        { kind: 'health_insurance', confidence: 0.85 },
+        { kind: null, confidence: 0 },
+        { kind: null, confidence: 0 }
+    ], { requirementCodes: new Set(['health_insurance', 'student_certificate']) });
+
+    assert.equal(result.isCombined, false);
+    assert.equal(result.singleSlot, 'health_insurance');
+    assert.equal(result.singleKind, 'health_insurance');
+    assert.equal(result.singleConfidence, 0.85);
+});
+
 test('groupDetectedPages keeps all-unreadable multi-page PDFs as combined so user can assign pages manually', () => {
     const result = groupDetectedPages([
         { kind: null, confidence: 0 },

@@ -169,6 +169,20 @@ export function groupDetectedPages(pageDetections, { requirementCodes } = {}) {
         };
     });
 
+    // A single scanned document (readable first page, text-less later pages) fills every page with one slot:
+    // show it as one ordinary file rather than a "combined PDF" (owner review, 2026-12-09).
+    const firstCode = pages[0]?.assignedCode || '';
+    if (firstCode && pages.every((page) => page.assignedCode === firstCode)) {
+        const detectedPages = normalized.filter((page) => page.detectedSlot);
+        return {
+            isCombined: false,
+            singleKind: detectedPages[0].detectedKind,
+            singleSlot: firstCode,
+            singleConfidence: detectedPages.reduce((min, page) => Math.min(min, page.confidence), 1),
+            pages
+        };
+    }
+
     return {
         isCombined: true,
         singleKind: null,

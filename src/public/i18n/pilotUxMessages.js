@@ -6,7 +6,7 @@ export const PILOT_UX_MESSAGES = Object.freeze({
         phoneCountryLabel: 'Telefon ülkesi ve kodu', phoneCountryChoose: 'Ülke seçin', phoneCountryHelp: 'Ülke kodunu seçin; numarayı ülke kodu olmadan yazabilir veya tam + numarasını yapıştırabilirsiniz.',
         phoneCountryReview: 'Bu uluslararası numaranın ülkesi belirlenemedi. Ülkeyi seçip numarayı kontrol edin.',
         phoneCountryMismatch: 'Seçili ülke numarayla eşleşmedi; ülke kodu numaraya göre ayarlandı. Kontrol edin.',
-        requiredDocumentProgress: 'Gerekli {required} belgeden {uploaded}’si yüklendi.', missingRequiredDocuments: 'Eksik veya henüz doğrulanmamış zorunlu belgeler:',
+        requiredDocumentProgress: 'Gerekli {required} belgeden {uploaded} tanesi yüklendi.', missingRequiredDocuments: 'Eksik veya henüz doğrulanmamış zorunlu belgeler:',
         documentContinueBlocked: 'Zorunlu belgeler yüklenip sunucuda doğrulanana kadar devam edemezsiniz.', goToDocument: 'Belgeye git',
         reviewReadinessHeading: 'Gönderim öncesi eksikler', reviewReadyHeading: 'Gönderime hazır', reviewReady: 'Gerekli alanlar ve belgeler hazır.',
         reviewMissingDeclaration: 'Güncel bilgilendirmeyi kabul edin.', reviewMissingField: '{field} alanını tamamlayın.',

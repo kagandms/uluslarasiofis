@@ -722,7 +722,7 @@ test('required documents block Continue until the current server revision is fin
     const continueButton = root.querySelector('#application-step-form button[type="submit"]');
     assert.equal(state.step, 2);
     assert.equal(continueButton.disabled, true);
-    assert.match(root.querySelector('[data-document-readiness]').textContent, /0’si yüklendi/u);
+    assert.match(root.querySelector('[data-document-readiness]').textContent, /0 tanesi yüklendi/u);
     await submitWizard(root);
     assert.equal(state.step, 2);
     assert.match(root.querySelector('[role="alert"]').textContent, /sunucuda doğrulanana kadar/u);
@@ -2074,7 +2074,7 @@ test('ordinary per-slot upload refreshes progress bar, readiness summary, issue 
         .map((link) => link.dataset.targetDocument);
 
     assert.equal(readContinueButton().disabled, true);
-    assert.match(readReadinessText(), /0’si yüklendi/u);
+    assert.match(readReadinessText(), /0 tanesi yüklendi/u);
     assert.deepEqual(readIssueTargets(), ['passport', 'residence_card']);
 
     const passportInput = root.querySelector('[data-document-code="passport"] input[type="file"]');
@@ -2103,7 +2103,7 @@ test('ordinary per-slot upload refreshes progress bar, readiness summary, issue 
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(state.uploads.passport.state, 'complete');
     assert.equal(root.querySelector('[data-document-code="passport"] .document-upload-status').dataset.status, 'success');
-    assert.match(readReadinessText(), /1’si yüklendi/u);
+    assert.match(readReadinessText(), /1 tanesi yüklendi/u);
     assert.deepEqual(readIssueTargets(), ['residence_card']);
     assert.equal(readContinueButton().disabled, true);
     assert.equal(root.querySelectorAll('[data-group="unmatched"] .bulk-drop-item').length, 1);
@@ -2122,7 +2122,7 @@ test('ordinary per-slot upload refreshes progress bar, readiness summary, issue 
     await new Promise((resolve) => setImmediate(resolve));
 
     assert.equal(state.uploads.residence_card.state, 'complete');
-    assert.match(readReadinessText(), /2’si yüklendi/u);
+    assert.match(readReadinessText(), /2 tanesi yüklendi/u);
     assert.deepEqual(readIssueTargets(), []);
     assert.equal(root.querySelector('[data-document-readiness] [data-i18n="documentContinueBlocked"]'), null);
     assert.equal(readContinueButton().disabled, false);
