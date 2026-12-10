@@ -201,7 +201,7 @@ export function populateDocumentCard(card, requirement, state, options = {}) {
         status.setAttribute('aria-live', 'polite');
     }
 
-    children.push(title, description, createRequirementBadge(document, requirement.required ?? requirement.is_required, messages), status);
+    children.push(title, description, createRequirementBadge(document, requirement.required ?? requirement.is_required, messages));
 
     if (requirement.student_message) {
         const msgLabel = document.createElement('strong');
@@ -213,37 +213,42 @@ export function populateDocumentCard(card, requirement, state, options = {}) {
         children.push(msgLabel, msgBody);
     }
 
-    card.replaceChildren(...children);
+    const actions = document.createElement('div');
+    actions.className = 'application-document-actions';
+    actions.append(status);
 
-    if (requirement.filename) appendFilename(document, card, `${messages.currentFile}: ${requirement.filename}`);
+    if (requirement.filename) appendFilename(document, actions, `${messages.currentFile}: ${requirement.filename}`);
     if (requirement.filename && requirement.upload_status === 'finalized') {
-        card.append(createDocumentPreviewLink(document, requirement.code, messages));
+        actions.append(createDocumentPreviewLink(document, requirement.code, messages));
     }
-    if (task?.file && task.state !== 'complete') appendFilename(document, card, `${messages.selectedReplacement}: ${task.file.name}`);
+    if (task?.file && task.state !== 'complete') appendFilename(document, actions, `${messages.selectedReplacement}: ${task.file.name}`);
     const progress = createUploadProgress(document, task, messages);
-    if (progress) card.append(progress);
-    if (!allowUpload) return card;
+    if (progress) actions.append(progress);
+    if (allowUpload) {
+        actions.append(createFileInput(document, requirement, task, messages, {
+            disabled: options.disabled,
+            ariaInvalid: options.ariaInvalid,
+            statusId: options.statusId
+        }));
+        if (task && RETRYABLE_UPLOAD_STATES.includes(task.state)) {
+            const retryBtn = createButton(document, messages, 'retryUpload', 'document-retry');
+            retryBtn.disabled = Boolean(options.disabled);
+            actions.append(retryBtn);
+        }
+        if (task && task.state === 'uploading') {
+            const cancelBtn = createButton(document, messages, 'cancelUpload', 'document-cancel');
+            cancelBtn.disabled = Boolean(options.disabled);
+            actions.append(cancelBtn);
+        }
+        if (allowDelete && (requirement.filename || requirement.cleanup_status === 'pending')) {
+            const remove = createButton(document, messages, requirement.cleanup_status === 'pending' ? 'retryCleanup' : 'deleteDocument', 'document-delete');
+            remove.disabled = Boolean(options.disabled) || isDeleting;
+            actions.append(remove);
+        }
+    }
 
-    card.append(createFileInput(document, requirement, task, messages, {
-        disabled: options.disabled,
-        ariaInvalid: options.ariaInvalid,
-        statusId: options.statusId
-    }));
-    if (task && RETRYABLE_UPLOAD_STATES.includes(task.state)) {
-        const retryBtn = createButton(document, messages, 'retryUpload', 'document-retry');
-        retryBtn.disabled = Boolean(options.disabled);
-        card.append(retryBtn);
-    }
-    if (task && task.state === 'uploading') {
-        const cancelBtn = createButton(document, messages, 'cancelUpload', 'document-cancel');
-        cancelBtn.disabled = Boolean(options.disabled);
-        card.append(cancelBtn);
-    }
-    if (allowDelete && (requirement.filename || requirement.cleanup_status === 'pending')) {
-        const remove = createButton(document, messages, requirement.cleanup_status === 'pending' ? 'retryCleanup' : 'deleteDocument', 'document-delete');
-        remove.disabled = Boolean(options.disabled) || isDeleting;
-        card.append(remove);
-    }
+    children.push(actions);
+    card.replaceChildren(...children);
     return card;
 }
 

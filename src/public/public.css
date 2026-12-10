@@ -265,10 +265,11 @@ a { color: inherit; }
 .application-button-secondary { background: #f1f2f4; color: #303640; }
 .application-button-secondary:hover:not(:disabled) { background: #e5e7eb; }
 .application-document-list { display: grid; gap: 0.8rem; }
-.application-document-card { display: grid; gap: 0.55rem; min-width: 0; max-width: 100%; padding: 1rem; border: 1px solid #e0e3e8; border-radius: 0.75rem; background: #fff; transition: border-color 140ms ease, box-shadow 140ms ease; }
+.application-document-card { display: flex; flex-direction: column; gap: 0.55rem; min-width: 0; max-width: 100%; padding: 1rem; border: 1px solid #e0e3e8; border-radius: 0.75rem; background: #fff; transition: border-color 140ms ease, box-shadow 140ms ease; }
+.application-document-actions { display: flex; flex-direction: column; gap: 0.55rem; margin-top: auto; }
 .application-document-card:hover { border-color: var(--public-burgundy-border); }
 .application-document-card h3 { margin: 0; font-size: 1.05rem; overflow-wrap: anywhere; word-break: break-word; }
-.application-document-card > p:not(.document-upload-status) { margin: 0; color: #59616d; line-height: 1.55; overflow-wrap: anywhere; word-break: break-word; }
+.application-document-card > p:not(.document-upload-status), .application-document-actions > p:not(.document-upload-status) { margin: 0; color: #59616d; line-height: 1.55; overflow-wrap: anywhere; word-break: break-word; }
 .application-document-card > p.document-upload-help-emphasis { font-weight: 800; text-transform: uppercase; color: var(--public-burgundy); letter-spacing: 0.01em; }
 .requirement-badge { width: fit-content; padding: 0.2rem 0.55rem; border-radius: 99px; background: #f0f1f3; color: #4c5562; font-size: 0.75rem; font-weight: 700; }
 .requirement-badge.is-required { background: var(--public-burgundy-soft); color: var(--public-burgundy); border: 1px solid var(--public-burgundy-border); }
@@ -312,7 +313,7 @@ a { color: inherit; }
 .tracking-details dd { margin: 0; overflow-wrap: anywhere; }
 .tracking-document-list { display: grid; gap: 0.7rem; min-width: 0; margin: 0; padding: 0; list-style: none; }
 .tracking-document-card { display: grid; gap: 0.4rem; min-width: 0; max-width: 100%; padding: 0.85rem; border: 1px solid #e5e8ee; border-radius: 0.65rem; }
-.tracking-document-card.application-document-card { gap: 0.55rem; padding: 1rem; border: 1px solid #e0e3e8; border-radius: 0.75rem; background: #fff; }
+.tracking-document-card.application-document-card { display: flex; flex-direction: column; gap: 0.55rem; padding: 1rem; border: 1px solid #e0e3e8; border-radius: 0.75rem; background: #fff; }
 .tracking-document-card.application-document-card > .tracking-document-message-label { margin-top: 0.15rem; font-size: 0.88rem; }
 .tracking-document-card.application-document-card > .tracking-document-message { padding: 0.55rem 0.75rem; border-inline-start: 3px solid var(--public-burgundy); border-radius: 0.45rem; background: var(--public-burgundy-soft); color: #394150; }
 .tracking-document-card h3, .tracking-document-card p { margin: 0; }
@@ -1417,7 +1418,7 @@ body[data-page="home"] .status-timeline-step.scroll-reveal-item.is-revealed .sta
 /* Document cards: two columns on wide screens, three on very wide ones */
 .application-document-list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); align-items: stretch; }
 .application-document-card { display: flex; flex-direction: column; gap: 0.55rem; border: 1px solid var(--public-burgundy); }
-.application-document-card > .application-upload-control { margin-top: auto; }
+.application-document-actions { display: flex; flex-direction: column; gap: 0.55rem; margin-top: auto; }
 .application-policy-date-fields { grid-template-columns: minmax(0, 14rem) minmax(0, 1fr); align-items: center; gap: 0.75rem 1.25rem; border: 1px solid var(--public-burgundy); }
 .application-policy-date-fields .application-policy-date-field { display: contents; }
 .application-policy-date-fields .application-policy-date-field > span { grid-column: 1 / -1; }

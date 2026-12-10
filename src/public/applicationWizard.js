@@ -20,6 +20,7 @@ export { createDocumentPreviewLink };
 const STEP_KEYS = Object.freeze(['stepContact', 'stepResidence', 'stepDocuments', 'stepReview']);
 const RESIDENCE_FIELDS = Object.freeze(['first_name', 'last_name', 'passport_number', 'nationality', 'date_of_birth']);
 const CONTACT_DRAFT_KEY = 'portal_draft_contact_fields';
+const WIZARD_STEP_STORAGE_PREFIX = 'itu-wizard-step:';
 const PRIVACY_NOTICE_LOCALES = Object.freeze(['tr', 'en', 'ru', 'tk', 'ar']);
 
 /**
@@ -87,6 +88,61 @@ function clearContactDraftFields(view) {
     if (!storage) return;
     try {
         storage.removeItem(CONTACT_DRAFT_KEY);
+    } catch {
+        // Ignore
+    }
+}
+
+function getWizardStepStorage(view) {
+    try {
+        return view?.sessionStorage || null;
+    } catch {
+        return null;
+    }
+}
+
+function getWizardStepStorageKey(application) {
+    const id = application?.id ?? application?.reference_number ?? null;
+    if (id === null || id === undefined) return null;
+    const normalized = String(id).trim();
+    return normalized ? `${WIZARD_STEP_STORAGE_PREFIX}${normalized}` : null;
+}
+
+function readStoredWizardStep(view, application) {
+    const storage = getWizardStepStorage(view);
+    const key = getWizardStepStorageKey(application);
+    if (!storage || !key) return null;
+    try {
+        const raw = storage.getItem(key);
+        if (raw === null || raw === undefined || raw === '') return null;
+        const parsed = Number(raw);
+        if (!Number.isInteger(parsed) || parsed < 0 || parsed >= STEP_KEYS.length) return null;
+        return parsed;
+    } catch {
+        return null;
+    }
+}
+
+function rememberWizardStep(view, application, step) {
+    const storage = getWizardStepStorage(view);
+    const key = getWizardStepStorageKey(application);
+    if (!storage || !key) return;
+    if (!Number.isInteger(step) || step < 0 || step >= STEP_KEYS.length) return;
+    try {
+        const previous = readStoredWizardStep(view, application);
+        const furthest = previous === null ? step : Math.max(previous, step);
+        storage.setItem(key, String(furthest));
+    } catch {
+        // Storage might be unavailable or restricted
+    }
+}
+
+function clearStoredWizardStep(view, application) {
+    const storage = getWizardStepStorage(view);
+    const key = getWizardStepStorageKey(application);
+    if (!storage || !key) return;
+    try {
+        storage.removeItem(key);
     } catch {
         // Ignore
     }
@@ -727,19 +783,32 @@ function isFingerprintUploadEligible(application) {
     return code.length > 0 && code.length <= 128 && !/[\u0000-\u001f\u007f]/u.test(code);
 }
 
-function canContinueResidenceStep(form, fields) {
+function hasCompleteTransitionFields(fields) {
+    if (fields?.application_type !== 'transition') return true;
+    return isTransitionCardInfoAnswered(fields)
+        && isReviewFieldValid('transition_change_province', fields)
+        && isReviewFieldValid('transition_contact_preference', fields);
+}
+
+function hasCompleteResidenceStepData(fields, residenceDateOverride) {
     const birthDate = parseDateOfBirthInput(fields?.date_of_birth);
-    const residenceDateInput = form?.querySelector('[name="residence_application_date"]');
-    const residenceDate = parseDateOfBirthInput(residenceDateInput ? residenceDateInput.value : fields?.residence_application_date);
+    const residenceDate = parseDateOfBirthInput(
+        residenceDateOverride !== undefined ? residenceDateOverride : fields?.residence_application_date
+    );
     const ageDateIsRequired = requiresResidenceApplicationDate(birthDate);
     const derivedUnder18 = deriveUnder18(birthDate, residenceDate);
     const effectiveFields = { ...fields, is_under_18: derivedUnder18 ?? fields?.is_under_18 };
-    return Boolean(form?.checkValidity()
-        && (!ageDateIsRequired || (residenceDate && residenceDate <= readIstanbulDate()))
+    return Boolean((!ageDateIsRequired || (residenceDate && residenceDate <= readIstanbulDate()))
         && derivedUnder18 !== null
         && ACCOMMODATION_TYPES.includes(effectiveFields.address_evidence_type)
         && isFingerprintUploadEligible(effectiveFields)
         && listMissingDocumentAnswers(effectiveFields).length === 0);
+}
+
+function canContinueResidenceStep(form, fields) {
+    const residenceDateInput = form?.querySelector('[name="residence_application_date"]');
+    return Boolean(form?.checkValidity()
+        && hasCompleteResidenceStepData(fields, residenceDateInput ? residenceDateInput.value : undefined));
 }
 
 function getAddressEvidenceMessageKey(value) {
@@ -1991,7 +2060,12 @@ function hasCompleteIdentityFields(application) {
     return RESIDENCE_FIELDS.every((field) => isReviewFieldValid(field, application || {}));
 }
 
-function resolveResumeStep(application) {
+function hasCompleteContactFields(application) {
+    return ['student_number', 'student_email', 'student_phone', 'application_type']
+        .every((field) => isReviewFieldValid(field, application || {}));
+}
+
+function resolveResumeStep(application, { storedStep = null, requirements = null } = {}) {
     if (!application) return 0;
     if (['submitted', 'under_review'].includes(application.status)) return STEP_KEYS.length - 1;
     const explicitStep = mapLegacyStepIndex(application.wizard_step ?? application.current_step ?? application.step);
@@ -2002,6 +2076,20 @@ function resolveResumeStep(application) {
     if (application.contact_acknowledgement?.accepted_current !== true) return 0;
     if (!hasCompleteIdentityFields(application)) return 0;
     if (application.declaration?.accepted_current === true) return STEP_KEYS.length - 1;
+    // Resume past "Durumun" after a reload only when its answers are complete (owner report 2026-12-09: a reload on
+    // the documents step went back to step 2). On the live form the visible required fields cover the transition
+    // questions; without a form they are checked here.
+    if (Number.isInteger(storedStep) && storedStep >= 2
+        && hasCompleteContactFields(application)
+        && hasCompleteResidenceStepData(application)
+        && hasCompleteTransitionFields(application)) {
+        if (storedStep >= 3 && Array.isArray(requirements) && calculateDocumentReadiness(requirements).canContinue) {
+            return 3;
+        }
+        if (Array.isArray(requirements)) {
+            return 2;
+        }
+    }
     return 1;
 }
 
@@ -2073,6 +2161,7 @@ async function saveStep(root, state, api) {
             await refreshRequirements(state, api);
         }
         state.step = Math.min(state.step + 1, STEP_KEYS.length - 1);
+        rememberWizardStep(root.ownerDocument.defaultView, state.application, state.step);
         state._animateNextRender = true;
         state.hasUnsubmittedFieldChanges = false;
         state.formValues = null;
@@ -2109,6 +2198,7 @@ async function handlePrevious(root, state) {
     state.formValues = readVisibleFields(root, { ...(state.application || {}), ...(state.formValues || {}) });
     if (state.step <= 1 && state.autosave) state.autosave.schedule(buildAutosaveValues(state.formValues));
     state.step -= 1;
+    rememberWizardStep(root.ownerDocument.defaultView, state.application, state.step);
     state._animateNextRender = true;
     state.errorKey = null;
     state._focusStepHeading = true;
@@ -2131,6 +2221,7 @@ async function handleWizardClick(root, state, api, event) {
         state.formValues = readVisibleFields(root, { ...(state.application || {}), ...(state.formValues || {}) });
         const targetStep = mapLegacyStepIndex(button.dataset.step);
         state.step = targetStep === null ? 0 : targetStep;
+        rememberWizardStep(root.ownerDocument.defaultView, state.application, state.step);
         state.errorKey = null;
         if (state.step === 3 && button.dataset.issueKind === 'declaration') {
             root.querySelector('[name="declaration_accepted"]')?.focus();
@@ -2194,6 +2285,7 @@ async function submitApplication(root, state, api) {
         }
         state.application = await api.submitCurrentApplication();
         clearContactDraftFields(root.ownerDocument.defaultView);
+        clearStoredWizardStep(root.ownerDocument.defaultView, state.application);
         state.formValues = null;
         state.errorKey = null;
         state._focusSubmissionConfirmation = true;
@@ -2406,6 +2498,7 @@ export async function initializeApplicationWizard(root, api, options = {}) {
         if (state.application.status !== 'draft') {
             // A submitted application is finished: "Start application" always opens a blank contact form.
             clearContactDraftFields(root.ownerDocument.defaultView);
+            clearStoredWizardStep(root.ownerDocument.defaultView, state.application);
             state.application = null;
             state.saveStatus = 'idle';
             state.formValues = {};
@@ -2414,9 +2507,12 @@ export async function initializeApplicationWizard(root, api, options = {}) {
             return state;
         }
         clearContactDraftFields(root.ownerDocument.defaultView);
-        state.step = resolveResumeStep(state.application);
+        const storedStep = readStoredWizardStep(root.ownerDocument.defaultView, state.application);
+        state.step = resolveResumeStep(state.application, { storedStep, requirements: null });
         state.autosave = createAutosave(state, api, root);
         await refreshRequirements(state, api);
+        state.step = resolveResumeStep(state.application, { storedStep, requirements: state.requirements });
+        rememberWizardStep(root.ownerDocument.defaultView, state.application, state.step);
     } catch (error) {
         state.errorKey = error.code === 'APPLICATION_SESSION_REQUIRED' ? null : 'applicationLoadFailed';
         if (!state.application) {

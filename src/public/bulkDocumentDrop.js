@@ -9,10 +9,17 @@ import {
 import { readBulkDocumentDropMessages } from './i18n/bulk-document-drop-messages.js';
 
 const ACCEPTED_FILE_EXTENSIONS = '.pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp';
-const SUPPORTED_MEDIA_TYPES = Object.freeze(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
+const IMAGE_MEDIA_TYPES = Object.freeze(['image/jpeg', 'image/png', 'image/webp']);
+const SUPPORTED_MEDIA_TYPES = Object.freeze(['application/pdf', ...IMAGE_MEDIA_TYPES]);
+const IMAGE_EXTENSION_PATTERN = /\.(?:jpe?g|png|webp)$/i;
 const SUPPORTED_EXTENSION_PATTERN = /\.(?:pdf|jpe?g|png|webp)$/i;
 const DEFAULT_MAX_SLOT_BYTES = 10 * 1024 * 1024;
 const SUPPORTED_LOCALES = Object.freeze(['tr', 'en', 'ru', 'tk', 'ar']);
+
+function isImageFile(file) {
+    if (IMAGE_MEDIA_TYPES.includes(file?.type)) return true;
+    return !file?.type && IMAGE_EXTENSION_PATTERN.test(file?.name || '');
+}
 
 function isSupportedDocumentFile(file) {
     if (SUPPORTED_MEDIA_TYPES.includes(file?.type)) return true;
@@ -79,8 +86,9 @@ function abortThumbnailTasks(items) {
 
 // Slots uploaded at the same time on confirm (each slot's upload is independent).
 const BULK_UPLOAD_CONCURRENCY = 3;
-// Slots that take several separate files together (the two biometric photos are merged into one file).
-const MULTI_FILE_SLOT_CODES = new Set(['photographs']);
+// The biometric photo slot may hold up to two dropped image files together, or pages of one combined PDF.
+const PHOTO_SLOT_CODE = 'photographs';
+const MAX_PHOTO_SLOT_IMAGES = 2;
 
 /**
  * Mounts the standalone bulk drag-and-drop document matcher component into `element`.
@@ -202,20 +210,46 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
     root.append(dropZone, statusNode, errorNode, groupsContainer, actionsBar);
     element.replaceChildren(root);
 
+    function readPhotoHolders(items, excludeId = null) {
+        let imageCount = 0;
+        let hasNonImageHolder = false;
+        for (const entry of items) {
+            if (excludeId && entry.id === excludeId) continue;
+            if (entry.kind === 'combined-pdf') {
+                if (entry.pages.some((page) => page.assignedCode === PHOTO_SLOT_CODE)) {
+                    hasNonImageHolder = true;
+                }
+            } else if (entry.assignedCode === PHOTO_SLOT_CODE) {
+                if (isImageFile(entry.file)) imageCount += 1;
+                else hasNonImageHolder = true;
+            }
+        }
+        return { imageCount, hasNonImageHolder };
+    }
+
     // One slot belongs to one dropped file: a second file in the same slot replaced the first on upload
     // (owner review 2026-12-09). Pages of one combined PDF may still share their own slot.
+    // The photo slot may hold at most 2 dropped images together, or pages of one combined PDF;
+    // a non-image file is offered the photo slot only when nothing else holds it.
     function readSlotsTakenByOthers(ownerId) {
+        const owner = state.items.find((entry) => entry.id === ownerId) || null;
+        const ownerIsSingleImage = Boolean(owner && owner.kind === 'file' && isImageFile(owner.file));
         const taken = new Set();
         for (const other of state.items) {
             if (other.id === ownerId) continue;
-            // (multi-file slots such as the photos are never hidden: owner review 2026-12-09)
             if (other.kind === 'combined-pdf') {
-                for (const page of other.pages) if (page.assignedCode) taken.add(page.assignedCode);
-            } else if (other.assignedCode) {
+                for (const page of other.pages) {
+                    if (page.assignedCode && page.assignedCode !== PHOTO_SLOT_CODE) taken.add(page.assignedCode);
+                }
+            } else if (other.assignedCode && other.assignedCode !== PHOTO_SLOT_CODE) {
                 taken.add(other.assignedCode);
             }
         }
-        MULTI_FILE_SLOT_CODES.forEach((code) => taken.delete(code));
+        const { imageCount, hasNonImageHolder } = readPhotoHolders(state.items, ownerId);
+        const photoSlotTaken = ownerIsSingleImage
+            ? (hasNonImageHolder || imageCount >= MAX_PHOTO_SLOT_IMAGES)
+            : (hasNonImageHolder || imageCount > 0);
+        if (photoSlotTaken) taken.add(PHOTO_SLOT_CODE);
         return taken;
     }
 
@@ -239,18 +273,41 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
     // Earlier files keep their slot; a later file suggested for a taken slot is left for the student to choose.
     function releaseDuplicateSuggestions() {
         const claimed = new Set();
+        let photoImageCount = 0;
+        let photoNonImageClaimed = false;
         for (const item of state.items) {
             if (item.kind === 'combined-pdf') {
                 const own = new Set();
                 for (const page of item.pages) {
-                    if (MULTI_FILE_SLOT_CODES.has(page.assignedCode)) continue;
-                    if (page.assignedCode && claimed.has(page.assignedCode)) page.assignedCode = '';
+                    if (!page.assignedCode) continue;
+                    if (page.assignedCode === PHOTO_SLOT_CODE) {
+                        if (photoNonImageClaimed || photoImageCount > 0) page.assignedCode = '';
+                        else own.add(PHOTO_SLOT_CODE);
+                        continue;
+                    }
+                    if (claimed.has(page.assignedCode)) page.assignedCode = '';
                     if (page.assignedCode) own.add(page.assignedCode);
                 }
+                if (own.has(PHOTO_SLOT_CODE)) {
+                    photoNonImageClaimed = true;
+                    own.delete(PHOTO_SLOT_CODE);
+                }
                 own.forEach((code) => claimed.add(code));
-            } else if (item.assignedCode && !MULTI_FILE_SLOT_CODES.has(item.assignedCode)) {
-                if (claimed.has(item.assignedCode)) item.assignedCode = '';
-                else claimed.add(item.assignedCode);
+            } else if (item.assignedCode) {
+                if (item.assignedCode === PHOTO_SLOT_CODE) {
+                    if (isImageFile(item.file)) {
+                        if (photoNonImageClaimed || photoImageCount >= MAX_PHOTO_SLOT_IMAGES) item.assignedCode = '';
+                        else photoImageCount += 1;
+                    } else if (photoNonImageClaimed || photoImageCount > 0) {
+                        item.assignedCode = '';
+                    } else {
+                        photoNonImageClaimed = true;
+                    }
+                } else if (claimed.has(item.assignedCode)) {
+                    item.assignedCode = '';
+                } else {
+                    claimed.add(item.assignedCode);
+                }
             }
         }
     }
@@ -729,7 +786,16 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
                 mrzText: content.mrzText,
                 pageCount: content.pageCount
             });
-            const suggestedCode = resolveRequirementSlotMatch(detection, requirementCodes);
+            let suggestedCode = resolveRequirementSlotMatch(detection, requirementCodes);
+            if (!suggestedCode && !detection.kind && isImageFile(file) && requirementCodes.has(PHOTO_SLOT_CODE)) {
+                const existingHolders = readPhotoHolders(state.items);
+                const batchHolders = readPhotoHolders(analyzed);
+                const hasNonImage = existingHolders.hasNonImageHolder || batchHolders.hasNonImageHolder;
+                const totalPhotoImages = existingHolders.imageCount + batchHolders.imageCount;
+                if (!hasNonImage && totalPhotoImages < MAX_PHOTO_SLOT_IMAGES) {
+                    suggestedCode = PHOTO_SLOT_CODE;
+                }
+            }
             analyzed.push({
                 id: `item-${state.nextItemNumber++}`,
                 kind: 'file',
@@ -968,7 +1034,8 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
             const item = state.items.find((entry) => entry.kind === 'file' && entry.id === singleSelect.dataset.fileId);
             if (!item) return;
             const nextCode = singleSelect.value;
-            item.assignedCode = nextCode && requirementCodes.has(nextCode) ? nextCode : '';
+            const takenByOthers = readSlotsTakenByOthers(item.id);
+            item.assignedCode = nextCode && requirementCodes.has(nextCode) && !takenByOthers.has(nextCode) ? nextCode : '';
             state.errorText = '';
             updateSummaryStatus();
             const shouldPreserveFocus = doc.activeElement === singleSelect;
@@ -987,7 +1054,8 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
             const page = item?.pages.find((entry) => entry.pageNumber === pageNumber);
             if (!page) return;
             const nextCode = pageSelect.value;
-            page.assignedCode = nextCode && requirementCodes.has(nextCode) ? nextCode : '';
+            const takenByOthers = readSlotsTakenByOthers(item.id);
+            page.assignedCode = nextCode && requirementCodes.has(nextCode) && !takenByOthers.has(nextCode) ? nextCode : '';
             state.errorText = '';
             updateSummaryStatus();
             const shouldPreserveFocus = doc.activeElement === pageSelect;

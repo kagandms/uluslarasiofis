@@ -531,3 +531,132 @@ test('the biometric photo slot stays available for a second photo, while other s
     assert.deepEqual(assignedCalls, [['photographs', ['foto-1.png', 'foto-2.png']]]);
     controller.destroy();
 });
+
+test('photo slot holds at most 2 dropped images, hides from PDFs once held, hides from a 3rd image once full, and allows one combined PDF when empty', async (context) => {
+    const { window, mount } = createDom(context);
+    const requirements = [...SAMPLE_REQUIREMENTS, { code: 'photographs', label: 'Biyometrik fotoğraflar (2 adet)' }];
+    const textsByName = new Map([
+        ['ogrenci.pdf', 'YÜKSEKÖĞRETİM KURULU BAŞKANLIĞI ÖĞRENCİ BELGESİ İstanbul Topkapı Üniversitesi Aktif 2026-2027']
+    ]);
+    const controller = mountBulkDocumentDrop(mount, {
+        requirements,
+        locale: 'tr',
+        readFileText: async (file) => textsByName.get(file.name) ?? ''
+    });
+
+    await controller.addFiles([
+        makeFile(window, 'foto-1.jpg', 'image/jpeg'),
+        makeFile(window, 'foto-2.webp', 'image/webp'),
+        makeFile(window, 'foto-3.png', 'image/png'),
+        makeFile(window, 'ogrenci.pdf', 'application/pdf'),
+        makeFile(window, 'kira.pdf', 'application/pdf')
+    ]);
+
+    const getRow = (name) => [...mount.querySelectorAll('.bulk-drop-item')]
+        .find((el) => el.querySelector('.bulk-drop-file-name')?.textContent === name);
+    const hasPhotoOption = (name) => [...getRow(name).querySelector('[data-bulk-select]').options]
+        .some((option) => option.value === 'photographs');
+
+    // First 2 images hold photographs; 3rd image and both PDFs do not see photographs in their lists
+    assert.equal(getRow('foto-1.jpg').querySelector('[data-bulk-select]').value, 'photographs');
+    assert.equal(getRow('foto-2.webp').querySelector('[data-bulk-select]').value, 'photographs');
+    assert.equal(getRow('foto-3.png').querySelector('[data-bulk-select]').value, '');
+    assert.equal(getRow('ogrenci.pdf').querySelector('[data-bulk-select]').value, 'student_certificate');
+    assert.equal(getRow('kira.pdf').querySelector('[data-bulk-select]').value, '');
+    assert.equal(hasPhotoOption('foto-3.png'), false);
+    assert.equal(hasPhotoOption('ogrenci.pdf'), false);
+    assert.equal(hasPhotoOption('kira.pdf'), false);
+
+    // Removing one photo re-opens photographs for the 3rd image, but still hides it from PDFs
+    getRow('foto-2.webp').querySelector('[data-action="remove-file"]').click();
+    assert.equal(hasPhotoOption('foto-3.png'), true);
+    assert.equal(hasPhotoOption('ogrenci.pdf'), false);
+    assert.equal(hasPhotoOption('kira.pdf'), false);
+
+    // Removing the last photo makes photographs available to a PDF (normal one-per-file rule)
+    getRow('foto-1.jpg').querySelector('[data-action="remove-file"]').click();
+    assert.equal(hasPhotoOption('kira.pdf'), true);
+    const kiraSelect = getRow('kira.pdf').querySelector('[data-bulk-select]');
+    kiraSelect.value = 'photographs';
+    kiraSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
+    assert.equal(hasPhotoOption('foto-3.png'), false);
+    assert.equal(hasPhotoOption('ogrenci.pdf'), false);
+    controller.destroy();
+
+    // Combined PDF: pages of one combined PDF may share photographs when no other file holds it
+    const combinedFile = await makeMultiPagePdfFile(window, 'karisik.pdf', [[200, 200], [200, 200]]);
+    const combinedController = mountBulkDocumentDrop(mount, {
+        requirements,
+        locale: 'tr',
+        readFileText: async (file) => (file === combinedFile
+            ? {
+                pageCount: 2,
+                pageTexts: [
+                    '',
+                    'YÜKSEKÖĞRETİM KURULU BAŞKANLIĞI ÖĞRENCİ BELGESİ İstanbul Topkapı Üniversitesi Aktif 2026-2027'
+                ]
+            }
+            : '')
+    });
+    await combinedController.addFiles([combinedFile, makeFile(window, 'bio.jpg', 'image/jpeg')]);
+
+    // Unreadable leading page of combined PDF stays unassigned, while bio.jpg takes photographs
+    const p1Select = mount.querySelector('[data-page-select][data-page-number="1"]');
+    assert.equal(p1Select.value, '');
+    assert.equal([...p1Select.options].some((option) => option.value === 'photographs'), false);
+
+    // After removing bio.jpg, both pages of the combined PDF may use photographs
+    mount.querySelector('[data-group="matched"] [data-action="remove-file"]').click();
+    const p1AfterRemove = mount.querySelector('[data-page-select][data-page-number="1"]');
+    assert.equal([...p1AfterRemove.options].some((option) => option.value === 'photographs'), true);
+    p1AfterRemove.value = 'photographs';
+    p1AfterRemove.dispatchEvent(new window.Event('change', { bubbles: true }));
+    const p2AfterAssign = mount.querySelector('[data-page-select][data-page-number="2"]');
+    assert.equal([...p2AfterAssign.options].some((option) => option.value === 'photographs'), true);
+    combinedController.destroy();
+});
+
+test('auto-suggests photographs with Önerilen badge for up to 2 text-less images, never for PDFs or text-recognised images', async (context) => {
+    const { window, mount } = createDom(context);
+    const requirements = [...SAMPLE_REQUIREMENTS, { code: 'photographs', label: 'Biyometrik fotoğraflar (2 adet)' }];
+    const textsByName = new Map([
+        ['pasaport-foto.jpg', 'PASAPORT PASSPORT\nP<TURYILMAZ<<AYSE<<<<<<<<<<<<<<<<<<<<<<<<<<<\nU123456789TUR0001011F3001015<<<<<<<<<<<<<<00'],
+        ['uets-foto.png', 'ULUSAL ELEKTRONİK TEBLİGAT SİSTEMİ UETS Hesap Bilgileri PTT 15999-12345-67890'],
+        ['okunamayan.pdf', '']
+    ]);
+    const controller = mountBulkDocumentDrop(mount, {
+        requirements,
+        locale: 'tr',
+        readFileText: async (file) => textsByName.get(file.name) ?? ''
+    });
+
+    await controller.addFiles([
+        makeFile(window, 'pasaport-foto.jpg', 'image/jpeg'),
+        makeFile(window, 'uets-foto.png', 'image/png'),
+        makeFile(window, 'okunamayan.pdf', 'application/pdf'),
+        makeFile(window, 'vesikalik-1.jpeg', 'image/jpeg'),
+        makeFile(window, 'vesikalik-2.png', 'image/png'),
+        makeFile(window, 'vesikalik-3.webp', 'image/webp')
+    ]);
+
+    const getRow = (name) => [...mount.querySelectorAll('.bulk-drop-item')]
+        .find((el) => el.querySelector('.bulk-drop-file-name')?.textContent === name);
+
+    // Recognised passport image gets passport, not photographs
+    assert.equal(getRow('pasaport-foto.jpg').querySelector('[data-bulk-select]').value, 'passport');
+    // Recognised UETS image (not in requirements) must stay unmatched, never suggested as photographs
+    assert.equal(getRow('uets-foto.png').querySelector('[data-bulk-select]').value, '');
+    // Unreadable PDF stays unmatched, never suggested as photographs
+    assert.equal(getRow('okunamayan.pdf').querySelector('[data-bulk-select]').value, '');
+
+    // First two text-less images get photographs with the Önerilen badge; third stays unmatched
+    for (const name of ['vesikalik-1.jpeg', 'vesikalik-2.png']) {
+        const row = getRow(name);
+        assert.equal(row.querySelector('[data-bulk-select]').value, 'photographs');
+        assert.equal(row.querySelector('.bulk-drop-badge')?.textContent, 'Önerilen');
+    }
+    const thirdRow = getRow('vesikalik-3.webp');
+    assert.equal(thirdRow.querySelector('[data-bulk-select]').value, '');
+    assert.equal(thirdRow.querySelector('.bulk-drop-badge'), null);
+    controller.destroy();
+});
