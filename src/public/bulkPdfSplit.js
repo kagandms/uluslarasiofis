@@ -118,6 +118,7 @@ export function groupDetectedPages(pageDetections, { requirementCodes } = {}) {
             singleKind: first.detectedKind,
             singleSlot: first.detectedSlot,
             singleConfidence: minConfidence,
+            splittable: true,
             pages: normalized.map((page) => ({
                 ...page,
                 assignedCode: page.detectedSlot || '',
@@ -169,17 +170,39 @@ export function groupDetectedPages(pageDetections, { requirementCodes } = {}) {
         };
     });
 
-    // A single scanned document (readable first page, text-less later pages) fills every page with one slot:
-    // show it as one ordinary file rather than a "combined PDF" (owner review, 2026-12-09).
-    const firstCode = pages[0]?.assignedCode || '';
-    if (firstCode && pages.every((page) => page.assignedCode === firstCode)) {
-        const detectedPages = normalized.filter((page) => page.detectedSlot);
+    // Live test with 107 real student documents (2026-12-10): most multi-page PDFs are ONE scanned document.
+    // - No page readable: show it as one ordinary file with no suggestion (it used to appear as a "combined PDF"
+    //   with every page empty, so the student had to pick a slot for each page).
+    // - Exactly one document kind readable: every page belongs to it, including text-less pages before it
+    //   (a 5-page form whose first page had no text used to lose that page on upload).
+    // The student can still split the pages by hand (`splittable`).
+    const readableKinds = new Set(normalized.map((page) => page.detectedKind).filter(Boolean));
+    if (readableKinds.size === 0) {
+        return {
+            isCombined: false,
+            singleKind: null,
+            singleSlot: null,
+            singleConfidence: 0,
+            splittable: true,
+            pages
+        };
+    }
+    const detectedPages = normalized.filter((page) => page.detectedSlot);
+    if (readableKinds.size === 1 && detectedPages.length > 0) {
+        const onlySlot = detectedPages[0].detectedSlot;
         return {
             isCombined: false,
             singleKind: detectedPages[0].detectedKind,
-            singleSlot: firstCode,
+            singleSlot: onlySlot,
             singleConfidence: detectedPages.reduce((min, page) => Math.min(min, page.confidence), 1),
-            pages
+            splittable: true,
+            pages: pages.map((page) => ({
+                ...page,
+                assignedCode: onlySlot,
+                defaultCode: onlySlot,
+                isAutoFilled: true,
+                isForwardFilled: !page.detectedSlot
+            }))
         };
     }
 

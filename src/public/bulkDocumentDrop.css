@@ -15,6 +15,30 @@
     text-align: start;
 }
 
+.bulk-drop-two-ways {
+    display: grid;
+    gap: 0.4rem;
+    padding: 0.85rem 1rem;
+    border-inline-start: 3px solid var(--public-burgundy, #7e1830);
+    border-radius: 0.6rem;
+    background: #f8f9fb;
+    color: #303640;
+    line-height: 1.5;
+}
+
+.bulk-drop-two-ways-title {
+    margin: 0;
+    font-weight: 700;
+    color: var(--public-burgundy, #7e1830);
+}
+
+.bulk-drop-two-ways-list {
+    display: grid;
+    gap: 0.35rem;
+    margin: 0;
+    padding-inline-start: 1.25rem;
+}
+
 .bulk-drop-zone {
     position: relative;
     display: grid;
