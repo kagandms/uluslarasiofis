@@ -207,7 +207,28 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
     confirmButton.dataset.action = 'confirm-assignments';
 
     actionsBar.append(clearButton, confirmButton);
-    root.append(dropZone, statusNode, errorNode, groupsContainer, actionsBar);
+    // Shows both ways to upload above the drop area (owner-approved wording, 2026-12-10).
+    const twoWays = doc.createElement('div');
+    twoWays.className = 'bulk-drop-two-ways';
+    twoWays.dataset.bulkTwoWays = 'true';
+    const twoWaysTitle = doc.createElement('p');
+    twoWaysTitle.className = 'bulk-drop-two-ways-title';
+    twoWaysTitle.textContent = messages.twoWaysTitle;
+    const twoWaysList = doc.createElement('ol');
+    twoWaysList.className = 'bulk-drop-two-ways-list';
+    for (const [label, text] of [
+        [messages.twoWaysAllAtOnceLabel, messages.twoWaysAllAtOnceText],
+        [messages.twoWaysOneByOneLabel, messages.twoWaysOneByOneText]
+    ]) {
+        const item = doc.createElement('li');
+        const strong = doc.createElement('strong');
+        strong.textContent = label;
+        item.append(strong, ` ${text}`);
+        twoWaysList.append(item);
+    }
+    twoWays.append(twoWaysTitle, twoWaysList);
+
+    root.append(twoWays, dropZone, statusNode, errorNode, groupsContainer, actionsBar);
     element.replaceChildren(root);
 
     function readPhotoHolders(items, excludeId = null) {
@@ -391,7 +412,18 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
         appendRequirementOptions(select, messages.unmatchedOption, item.assignedCode, item.id);
         selectWrap.append(label, select);
 
-        li.append(meta, selectWrap, createRemoveButton(item));
+        if (item.splitSource) {
+            const splitBtn = doc.createElement('button');
+            splitBtn.type = 'button';
+            splitBtn.className = 'bulk-drop-button bulk-drop-button-ghost';
+            splitBtn.dataset.action = 'split-pages';
+            splitBtn.dataset.fileId = item.id;
+            splitBtn.disabled = state.isConfirming;
+            splitBtn.textContent = formatTemplate(messages.splitPagesAction, { pages: item.splitSource.pages.length });
+            li.append(meta, selectWrap, splitBtn, createRemoveButton(item));
+        } else {
+            li.append(meta, selectWrap, createRemoveButton(item));
+        }
         return li;
     }
 
@@ -775,7 +807,13 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
                     file,
                     suggestedCode: grouped.singleSlot,
                     assignedCode: grouped.singleSlot || '',
-                    confidence: grouped.singleConfidence
+                    confidence: grouped.singleConfidence,
+                    // Kept so the student can still split a multi-page PDF that is shown as one file.
+                    splitSource: grouped.splittable ? {
+                        totalPageCount,
+                        truncated: isTruncated,
+                        pages: grouped.pages
+                    } : null
                 });
                 continue;
             }
@@ -1099,6 +1137,33 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
             state.errorText = '';
             updateSummaryStatus();
             render();
+            return;
+        }
+
+        const splitBtn = event.target.closest?.('[data-action="split-pages"]');
+        if (splitBtn) {
+            const item = state.items.find((entry) => entry.kind === 'file' && entry.id === splitBtn.dataset.fileId);
+            if (!item?.splitSource) return;
+            // Turn the one-file row into the page-by-page view; the slot the student chose carries to every page.
+            const chosen = item.assignedCode || '';
+            Object.assign(item, {
+                kind: 'combined-pdf',
+                totalPageCount: item.splitSource.totalPageCount,
+                analyzedPageCount: item.splitSource.pages.length,
+                truncated: item.splitSource.truncated,
+                expanded: true,
+                pages: item.splitSource.pages.map((page) => ({
+                    ...page,
+                    assignedCode: chosen || page.assignedCode || '',
+                    thumbnailUrl: ''
+                })),
+                thumbnailStatus: 'idle',
+                thumbnailAbortController: null,
+                splitSource: null
+            });
+            updateSummaryStatus();
+            render();
+            scheduleCombinedThumbnails(item);
             return;
         }
 

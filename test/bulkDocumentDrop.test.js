@@ -354,6 +354,11 @@ test('"Tüm sayfaları tek kutuya ata" assigns all pages of a combined PDF at on
     });
 
     await controller.addFiles([combinedFile]);
+    // A text-less multi-page PDF is shown as one file; the student opens the page view with the split button.
+    assert.equal(mount.querySelector('[data-combined-pdf="true"]'), null);
+    const splitButton = mount.querySelector('[data-action="split-pages"]');
+    assert.equal(splitButton.textContent, 'Sayfaları ayrı kutulara böl (3 sayfa)');
+    splitButton.click();
     const assignAll = mount.querySelector('[data-assign-all-select]');
     assignAll.value = 'address_rental_contract';
     assignAll.dispatchEvent(new window.Event('change', { bubbles: true }));
@@ -449,10 +454,16 @@ test('keeps old single-item behaviour for single-page and same-kind multi-page P
     await controller.addFiles([singlePage, sameKindMulti, over60Pages]);
 
     // tek.pdf and ayni-tur.pdf collapse to normal single-file rows; both look like the student certificate, so the
-    // later one waits unmatched (one slot per file, owner decision 2026-12-09)
+    // later one waits unmatched (one slot per file, owner decision 2026-12-09). The text-less 65-page cok-sayfa.pdf
+    // is also one unmatched file now (2026-12-10) and names the 60-page analysis cap.
     assert.equal(mount.querySelectorAll('[data-group="matched"] .bulk-drop-item').length, 1);
-    assert.equal(mount.querySelectorAll('[data-group="unmatched"] .bulk-drop-item').length, 1);
-    // cok-sayfa.pdf is combined and displays the 60-page analysis cap warning
+    assert.equal(mount.querySelectorAll('[data-group="unmatched"] .bulk-drop-item').length, 2);
+    assert.equal(mount.querySelector('[data-combined-pdf="true"]'), null);
+    assert.match(mount.querySelector('.bulk-drop-error').textContent, /65.*60/);
+    // Splitting it opens the 60 analysed pages with the same cap warning
+    [...mount.querySelectorAll('.bulk-drop-item')]
+        .find((el) => el.querySelector('.bulk-drop-file-name').textContent === 'cok-sayfa.pdf')
+        .querySelector('[data-action="split-pages"]').click();
     const combined = mount.querySelector('[data-combined-pdf="true"]');
     assert.ok(combined);
     assert.equal(combined.querySelectorAll('[data-page-select]').length, 60);
@@ -470,6 +481,12 @@ test('all 5 locales provide combined PDF messages', () => {
         'pdfPageLimitWarning',
         'splitFileTooLarge',
         'expandPagesAction',
+        'splitPagesAction',
+        'twoWaysTitle',
+        'twoWaysAllAtOnceLabel',
+        'twoWaysAllAtOnceText',
+        'twoWaysOneByOneLabel',
+        'twoWaysOneByOneText',
         'collapsePagesAction'
     ];
     for (const locale of ['tr', 'en', 'ru', 'tk', 'ar']) {
@@ -600,9 +617,11 @@ test('photo slot holds at most 2 dropped images, hides from PDFs once held, hide
     });
     await combinedController.addFiles([combinedFile, makeFile(window, 'bio.jpg', 'image/jpeg')]);
 
-    // Unreadable leading page of combined PDF stays unassigned, while bio.jpg takes photographs
+    // Only one document kind is readable, so the PDF shows as one file; the student splits it into pages.
+    mount.querySelector('[data-action="split-pages"]').click();
+    // While bio.jpg holds photographs, the split pages are not offered the photo slot
     const p1Select = mount.querySelector('[data-page-select][data-page-number="1"]');
-    assert.equal(p1Select.value, '');
+    assert.equal(p1Select.value, 'student_certificate');
     assert.equal([...p1Select.options].some((option) => option.value === 'photographs'), false);
 
     // After removing bio.jpg, both pages of the combined PDF may use photographs
@@ -658,5 +677,19 @@ test('auto-suggests photographs with Önerilen badge for up to 2 text-less image
     const thirdRow = getRow('vesikalik-3.webp');
     assert.equal(thirdRow.querySelector('[data-bulk-select]').value, '');
     assert.equal(thirdRow.querySelector('.bulk-drop-badge'), null);
+    controller.destroy();
+});
+
+test('shows both ways to upload above the drop area, without "eskisi gibi" (owner-approved wording 2026-12-10)', async (context) => {
+    const { mount } = createDom(context);
+    const controller = mountBulkDocumentDrop(mount, { requirements: SAMPLE_REQUIREMENTS, locale: 'tr' });
+    const box = mount.querySelector('[data-bulk-two-ways]');
+    assert.ok(box);
+    assert.equal(box.nextElementSibling, mount.querySelector('[data-drop-zone]'));
+    assert.equal(box.querySelector('.bulk-drop-two-ways-title').textContent, 'Belgelerinizi iki şekilde yükleyebilirsiniz');
+    const items = [...box.querySelectorAll('li')].map((li) => li.textContent);
+    assert.match(items[0], /^Hepsini birden: Bütün belgelerinizi aşağıdaki alana bırakın\./);
+    assert.match(items[1], /^Tek tek: Dilerseniz her belgeyi kendi kutusundaki "Belge seç ve yükle" düğmesiyle yükleyin\.$/);
+    assert.doesNotMatch(box.textContent, /eskisi gibi/);
     controller.destroy();
 });

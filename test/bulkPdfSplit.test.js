@@ -103,15 +103,44 @@ test('groupDetectedPages shows one scanned document (readable first page, text-l
     assert.equal(result.singleConfidence, 0.85);
 });
 
-test('groupDetectedPages keeps all-unreadable multi-page PDFs as combined so user can assign pages manually', () => {
+test('groupDetectedPages shows an all-unreadable multi-page PDF as one splittable file without a suggestion', () => {
+    // 38 of 107 real documents were scanned single documents that used to appear as a "combined PDF" (2026-12-10).
     const result = groupDetectedPages([
         { kind: null, confidence: 0 },
         { kind: null, confidence: 0 },
         { kind: null, confidence: 0 }
     ], { requirementCodes: new Set(['passport']) });
 
-    assert.equal(result.isCombined, true);
+    assert.equal(result.isCombined, false);
+    assert.equal(result.singleSlot, null);
+    assert.equal(result.splittable, true);
     assert.deepEqual(result.pages.map((p) => p.assignedCode), ['', '', '']);
+});
+
+test('groupDetectedPages gives every page to the only readable document, including text-less pages before it', () => {
+    // A real 5-page form whose first page had no text lost that page on upload (2026-12-10).
+    const result = groupDetectedPages([
+        { kind: null, confidence: 0 },
+        { kind: 'residence_application_form', confidence: 0.95 },
+        { kind: 'residence_application_form', confidence: 0.9 },
+        { kind: null, confidence: 0 }
+    ], { requirementCodes: new Set(['residence_application_form', 'passport']) });
+
+    assert.equal(result.isCombined, false);
+    assert.equal(result.singleSlot, 'residence_application_form');
+    assert.equal(result.splittable, true);
+    assert.deepEqual(result.pages.map((p) => p.assignedCode), Array(4).fill('residence_application_form'));
+});
+
+test('groupDetectedPages still splits a PDF with two or more readable document kinds', () => {
+    const result = groupDetectedPages([
+        { kind: null, confidence: 0 },
+        { kind: 'passport', confidence: 0.95 },
+        { kind: 'student_certificate', confidence: 0.9 }
+    ], { requirementCodes: new Set(['passport', 'student_certificate']) });
+
+    assert.equal(result.isCombined, true);
+    assert.deepEqual(result.pages.map((p) => p.assignedCode), ['', 'passport', 'student_certificate']);
 });
 
 test('groupPagesByAssignedSlot ignores unassigned pages and keeps ascending page order', () => {
