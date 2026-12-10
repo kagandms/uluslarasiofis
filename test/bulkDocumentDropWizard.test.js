@@ -282,12 +282,13 @@ test('mounts bulk drop only on documents step with localized requirements and de
     assert.equal(bulkRoot.lang, 'tr');
     assert.ok(state.bulkDropController);
 
-    // Add a file so we can verify locale change destroys the previous instance cleanly and re-renders localized options
-    const unmatched = makeFile(window, 'unknown.jpg', 'image/jpeg');
-    dispatchDrop(window, bulkRoot.querySelector('[data-drop-zone]'), [unmatched]);
+    // Add an image so we can verify locale change destroys the previous instance cleanly and re-renders localized options
+    const photo = makeFile(window, 'unknown.jpg', 'image/jpeg');
+    dispatchDrop(window, bulkRoot.querySelector('[data-drop-zone]'), [photo]);
     await settle();
     assert.equal(calls.loadCount, 0, 'pdfjs must not load when only an image is dropped');
-    assert.equal(root.querySelectorAll('[data-group="unmatched"] .bulk-drop-item').length, 1);
+    assert.equal(root.querySelectorAll('[data-group="matched"] .bulk-drop-item').length, 1);
+    assert.equal(root.querySelector('[data-bulk-select]').value, 'photographs');
 
     const selectOptionsTr = [...root.querySelectorAll('[data-bulk-select] option')].map((opt) => ({
         value: opt.value,

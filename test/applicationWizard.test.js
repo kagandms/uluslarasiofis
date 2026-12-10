@@ -2360,3 +2360,153 @@ test('draft creation payload keeps exact 5 keys and saves step 0 identity fields
     assert.equal(updatePayloads[0].is_under_18, false);
     document.defaultView.close();
 });
+
+test('remembers the furthest wizard step in sessionStorage per application and resumes only when prerequisites are valid', async () => {
+    const storageMap = new Map();
+    const mockSessionStorage = {
+        getItem: (key) => (storageMap.has(key) ? storageMap.get(key) : null),
+        setItem: (key, value) => { storageMap.set(key, String(value)); },
+        removeItem: (key) => { storageMap.delete(key); }
+    };
+    const createRootWithSessionStorage = (storage = mockSessionStorage) => {
+        const pair = createRoot();
+        Object.defineProperty(pair.document.defaultView, 'sessionStorage', { value: storage, configurable: true });
+        return pair;
+    };
+
+    const application = {
+        id: 'app-resume-1',
+        status: 'draft',
+        application_type: 'initial',
+        final_document_policy: 1,
+        address_evidence_type: 'rental_contract',
+        student_number: '20260011',
+        first_name: 'Ayşe',
+        last_name: 'Yılmaz',
+        passport_number: 'P123456',
+        nationality: 'Turkish',
+        date_of_birth: '2000-01-01',
+        student_email: 'ayse@example.edu',
+        student_phone: '+905551112233',
+        is_under_18: 0,
+        fingerprint_status: 'registered',
+        fingerprint_code: 'FP-100',
+        contact_acknowledgement: { current_version: 'v1', accepted_current: true },
+        declaration: { current_version: 'ack-v1', content_key: 'studentInformationAcknowledgement', accepted_current: false }
+    };
+    let passportReady = false;
+    const api = {
+        async readCurrentApplication() { return { ...application, contact_acknowledgement: { ...application.contact_acknowledgement }, declaration: { ...application.declaration } }; },
+        async updateCurrentApplication(fields) { Object.assign(application, fields); return { ...application }; },
+        async readCurrentStudentDocumentRequirements() {
+            return {
+                requirements: [{
+                    code: 'passport',
+                    required: true,
+                    label_key: 'documentPassport',
+                    description_key: 'documentPassportHelp',
+                    accepted_media_types: ['application/pdf'],
+                    max_byte_size: 1024,
+                    filename: passportReady ? 'passport.pdf' : null,
+                    upload_status: passportReady ? 'finalized' : null,
+                    revision_number: passportReady ? 1 : null,
+                    revision_status: passportReady ? 'submitted' : null,
+                    scan_status: passportReady ? 'clean' : null
+                }]
+            };
+        }
+    };
+
+    // Initial load lands on step 1; advancing to step 2 persists step 2 for this application
+    const first = createRootWithSessionStorage();
+    const state1 = await initializeApplicationWizard(first.root, api);
+    assert.equal(state1.step, 1);
+    await submitWizard(first.root);
+    assert.equal(state1.step, 2);
+    assert.equal(storageMap.get('itu-wizard-step:app-resume-1'), '2');
+    first.document.defaultView.close();
+
+    // Refreshing on Documents resumes directly to step 2
+    const refreshedDocs = createRootWithSessionStorage();
+    const state2 = await initializeApplicationWizard(refreshedDocs.root, api);
+    assert.equal(state2.step, 2);
+    refreshedDocs.document.defaultView.close();
+
+    // Incomplete step-1 data falls back to step 1 even when sessionStorage says 2
+    application.fingerprint_status = 'not_registered';
+    application.fingerprint_code = null;
+    const incompleteResidence = createRootWithSessionStorage();
+    const stateIncompleteResidence = await initializeApplicationWizard(incompleteResidence.root, api);
+    assert.equal(stateIncompleteResidence.step, 1);
+    incompleteResidence.document.defaultView.close();
+    application.fingerprint_status = 'registered';
+    application.fingerprint_code = 'FP-100';
+
+    // Incomplete identity/contact falls back to step 0 even when sessionStorage says 2
+    application.passport_number = '';
+    const incompleteIdentity = createRootWithSessionStorage();
+    const stateIncompleteIdentity = await initializeApplicationWizard(incompleteIdentity.root, api);
+    assert.equal(stateIncompleteIdentity.step, 0);
+    incompleteIdentity.document.defaultView.close();
+    application.passport_number = 'P123456';
+
+    // Finalizing documents and advancing to Review persists step 3; refresh resumes to step 3
+    passportReady = true;
+    const toReview = createRootWithSessionStorage();
+    const stateToReview = await initializeApplicationWizard(toReview.root, api);
+    assert.equal(stateToReview.step, 2);
+    await submitWizard(toReview.root);
+    assert.equal(stateToReview.step, 3);
+    assert.equal(storageMap.get('itu-wizard-step:app-resume-1'), '3');
+    toReview.document.defaultView.close();
+
+    const refreshedReview = createRootWithSessionStorage();
+    const stateReview = await initializeApplicationWizard(refreshedReview.root, api);
+    assert.equal(stateReview.step, 3);
+    refreshedReview.document.defaultView.close();
+
+    // If documents become incomplete while stored step is 3, refresh resumes to step 2 instead of step 3
+    passportReady = false;
+    const docsNotReady = createRootWithSessionStorage();
+    const stateDocsNotReady = await initializeApplicationWizard(docsNotReady.root, api);
+    assert.equal(stateDocsNotReady.step, 2);
+    docsNotReady.document.defaultView.close();
+
+    // A different application ID does not inherit app-resume-1's stored step
+    application.id = 'app-resume-2';
+    const otherApp = createRootWithSessionStorage();
+    const stateOtherApp = await initializeApplicationWizard(otherApp.root, api);
+    assert.equal(stateOtherApp.step, 1);
+    otherApp.document.defaultView.close();
+
+    // Broken sessionStorage is tolerated without errors
+    const throwingStorage = {
+        getItem() { throw new Error('blocked'); },
+        setItem() { throw new Error('blocked'); },
+        removeItem() { throw new Error('blocked'); }
+    };
+    const brokenStorageView = createRootWithSessionStorage(throwingStorage);
+    const stateBrokenStorage = await initializeApplicationWizard(brokenStorageView.root, api);
+    assert.equal(stateBrokenStorage.step, 1);
+    brokenStorageView.document.defaultView.close();
+});
+
+test('document cards place status, filename, preview link, upload control, and delete button inside .application-document-actions in order', async () => {
+    const { document, root } = await createFingerprintWizard('registered', 'FP-A/42');
+    await submitWizard(root);
+
+    const card = root.querySelector('[data-document-code="passport"]');
+    const actions = card.querySelector('.application-document-actions');
+    assert.ok(actions);
+    assert.equal(card.lastElementChild, actions);
+    assert.equal(card.querySelector('h3').parentElement, card);
+    assert.equal(card.querySelector('.requirement-badge').parentElement, card);
+
+    const actionChildren = [...actions.children];
+    assert.ok(actionChildren[0].classList.contains('document-upload-status'));
+    assert.ok(actionChildren[1].classList.contains('application-document-filename'));
+    assert.equal(actionChildren[2].dataset.action, 'document-preview');
+    assert.ok(actionChildren[3].classList.contains('application-upload-control'));
+    assert.equal(actionChildren[4].dataset.action, 'document-delete');
+    document.defaultView.close();
+});
