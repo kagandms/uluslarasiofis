@@ -28,8 +28,9 @@ the global files `~/.gemini/GEMINI.md`, `~/.claude/CLAUDE.md` and `~/.codex/AGEN
   switch to the most recent active `agent/*` branch and read `.agent/HANDOFF.md` and
   `.agent/TASKS.md` from it; the copy on `production` may be stale. Then do the Git root/branch/
   divergence check described below.
-- **End (or on any limit warning, before other work):** update the six headings in
-  `.agent/HANDOFF.md` and `.agent/TASKS.md`, commit, push.
+- **End (or on any quota/limit warning, before other work):** update the six headings in
+  `.agent/HANDOFF.md` and `.agent/TASKS.md`, make a detailed handoff commit, and run `git push`
+  immediately.
 
 ### Quota and loop guards
 - Atomic commits: one verified subtask, one descriptive commit, one immediate `git push`.
@@ -39,6 +40,16 @@ the global files `~/.gemini/GEMINI.md`, `~/.claude/CLAUDE.md` and `~/.codex/AGEN
   consecutive attempts, stop: commit and push the current state to the active `agent/*` branch (or
   `wip/<task>`), record the error and the 3 approaches in `.agent/HANDOFF.md` under `BLOCKED` (in
   public-safe wording), and end the session.
+- **Quota / limit emergency handoff and detailed commits (5-hour / 5-day / weekly limits):**
+  - Agents cannot inspect remaining subscription quotas on their own; to prevent context loss on a
+    sudden cut-off, update `.agent/HANDOFF.md` and `.agent/TASKS.md` **alongside every verified
+    subtask commit** (not only at session end) and run `git push` immediately.
+  - When the user warns that quota/limit is running low or the platform emits a rate/context limit
+    warning, do not start new work: stop immediately, commit any safe partial state on the active
+    `agent/*` branch (`wip(<scope>): ...` or a detailed handoff commit body listing *Completed*,
+    *Next exact step (file/line)*, *Failed attempts*, and *Last verification output*), update
+    `.agent/HANDOFF.md` + `.agent/TASKS.md`, and run `git push` immediately before exiting (all in
+    **public-safe wording** per the redaction rule below).
 - Tasks labelled `(owner)` in `TASKS.md` are skipped in autonomous runs.
 
 ### Public repository: redaction rule
