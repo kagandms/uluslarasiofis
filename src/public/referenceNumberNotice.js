@@ -12,7 +12,6 @@ const NOTICE_MESSAGES = Object.freeze({
         ],
         copy: 'Numarayı kopyala', copied: 'Kopyalandı', confirm: 'Kaydettim, devam et', numberLabel: 'Başvuru numaranız'
     },
-    // DRAFT: needs office approval
     en: {
         title: 'Your application number is ready',
         lead: 'Hi, I am Topi! I recommend saving your application number somewhere safe right now.',
@@ -23,7 +22,6 @@ const NOTICE_MESSAGES = Object.freeze({
         ],
         copy: 'Copy number', copied: 'Copied', confirm: 'I saved it, continue', numberLabel: 'Your application number'
     },
-    // DRAFT: needs office approval
     ru: {
         title: 'Номер вашей заявки создан',
         lead: 'Здравствуйте, я Топи! Рекомендую сразу сохранить номер заявки в надёжном месте.',
@@ -34,18 +32,16 @@ const NOTICE_MESSAGES = Object.freeze({
         ],
         copy: 'Скопировать номер', copied: 'Скопировано', confirm: 'Я сохранил(а), продолжить', numberLabel: 'Номер вашей заявки'
     },
-    // DRAFT: needs office approval
     tk: {
         title: 'Arza belgiňiz döredildi',
         lead: 'Salam, men Topi! Arza belgiňizi häzir ygtybarly ýerde saklamagyňyzy maslahat berýärin.',
         steps: [
             'Bu ekranyň suratyny alyň ýa-da belgini göçürip ýazyp goýuň.',
-            'Belgi şeýle hem {email} salgysyna iberildi. Birnäçe minutyň içinde gelmese, «Spam» bukjasyna serediň.',
+            'Belgi şeýle hem {email} salgysyna iberildi. Birnäçe minudyň içinde gelmese, «Spam» bukjasyna serediň.',
             'Belgini ýitirseňiz, arzaňyza dowam etmek we ýagdaýyny görmek üçin ofis bilen habarlaşmagyňyz gerek bolup biler.'
         ],
-        copy: 'Belgini göçür', copied: 'Göçürildi', confirm: 'Saklady, dowam et', numberLabel: 'Arza belgiňiz'
+        copy: 'Belgini göçür', copied: 'Göçürildi', confirm: 'Sakladym, dowam et', numberLabel: 'Arza belgiňiz'
     },
-    // DRAFT: needs office approval
     ar: {
         title: 'تم إنشاء رقم طلبك',
         lead: 'مرحباً، أنا توبي! أنصحك بحفظ رقم طلبك الآن في مكان آمن.',

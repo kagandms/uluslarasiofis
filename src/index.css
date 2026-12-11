@@ -21,6 +21,7 @@
 }
 
 body.dark-mode {
+    color-scheme: dark;
     --bg-color: #242321;
     --card-bg: #2d2b28;
     --card-border: #45413d;
@@ -1338,6 +1339,19 @@ body.dark-mode .ykn-step-button.is-completed {
     background: #f4f6f8;
 }
 
+body.dark-mode .btn-secondary {
+    background: #383632;
+    color: var(--text-primary);
+    border-color: #5c5650;
+}
+
+body.dark-mode .btn-secondary:hover:not(:disabled),
+body.dark-mode .btn-secondary:focus-visible {
+    background: #47433e;
+    color: #ffffff;
+    border-color: #777068;
+}
+
 .btn-accent {
     background: #28a745;
     color: #ffffff;
@@ -1359,6 +1373,19 @@ body.dark-mode .ykn-step-button.is-completed {
 .btn-outline:hover {
     background: rgba(0,0,0,0.05);
     color: var(--text-primary);
+}
+
+body.dark-mode .btn-outline {
+    background: #2f2d2a;
+    color: var(--text-primary);
+    border-color: #55504a;
+}
+
+body.dark-mode .btn-outline:hover:not(:disabled),
+body.dark-mode .btn-outline:focus-visible {
+    background: #423f3a;
+    color: #ffffff;
+    border-color: #756e67;
 }
 
 /* Processing Section */

@@ -759,3 +759,123 @@ test('409 conflict with failed reload reports reload failure, retries reload on 
     assert.equal(orphanBox.querySelector('.staff-inquiry-orphaned-draft-text').value, 'Taslak metni');
     assert.ok(orphanBox.querySelector('[data-action="copy-orphaned-note-draft"]'));
 });
+
+test('reply draft suppresses phone-mismatch warning when matched by student number but keeps it for name matches', async (context) => {
+    const { root } = createStaffDom(context);
+    const items = [
+        {
+            ...NEW_ITEMS[0],
+            id: 'inq-student-match',
+            reply_draft: {
+                kind: 'ready',
+                reason: 'status_review',
+                text: 'Merhaba taslak',
+                phone_match: 'mismatch',
+                match_source: 'student_number',
+                generated_at: '2026-12-11T08:00:00.000Z'
+            }
+        },
+        {
+            ...NEW_ITEMS[1],
+            id: 'inq-name-match',
+            reply_draft: {
+                kind: 'ready',
+                reason: 'status_review',
+                text: 'Merhaba taslak',
+                phone_match: 'mismatch',
+                match_source: 'name',
+                generated_at: '2026-12-11T08:00:00.000Z'
+            }
+        }
+    ];
+
+    const controller = mountInquiryManager(root, {
+        fetcher: async () => createJsonResponse({ items, counts: { new: 2, answered: 0 } })
+    });
+    context.after(() => controller?.destroy());
+    await flushPromises();
+
+    const studentCard = root.querySelector('[data-inquiry-id="inq-student-match"]');
+    const nameCard = root.querySelector('[data-inquiry-id="inq-name-match"]');
+    assert.equal(
+        [...studentCard.querySelectorAll('.staff-inquiry-draft-warning')].some((el) => el.textContent.includes('telefon')),
+        false
+    );
+    assert.equal(
+        [...nameCard.querySelectorAll('.staff-inquiry-draft-warning')].some((el) => el.textContent.includes('telefon')),
+        true
+    );
+});
+
+test('AI suggestion button appears only on manual/partial drafts, renders labelled suggestion, and inserts into manual skeleton', async (context) => {
+    const { root } = createStaffDom(context);
+    const items = [
+        {
+            ...NEW_ITEMS[0],
+            id: 'inq-ready',
+            reply_draft: {
+                kind: 'ready',
+                reason: 'status_review',
+                text: 'Merhaba, hazır metin.',
+                phone_match: 'match',
+                match_source: 'phone',
+                generated_at: '2026-12-11T08:00:00.000Z'
+            }
+        },
+        {
+            ...NEW_ITEMS[1],
+            id: 'inq-manual',
+            reply_draft: {
+                kind: 'manual',
+                reason: 'needs_staff_topic',
+                text: 'Merhaba,\n«Soru»\n\n\n\nTeşekkür ederiz.',
+                phone_match: 'match',
+                match_source: 'phone',
+                generated_at: '2026-12-11T08:00:00.000Z'
+            }
+        }
+    ];
+
+    const postUrls = [];
+    const controller = mountInquiryManager(root, {
+        fetcher: async (url, options = {}) => {
+            const method = options.method || 'GET';
+            if (method === 'POST' && String(url).endsWith('/inq-manual/ai-suggestion')) {
+                postUrls.push(String(url));
+                return createJsonResponse({
+                    suggestion: 'Durumunuzun incelenmesi için ofisimize gelmenizi rica ederiz. <script>alert(1)</script>',
+                    language: 'tr'
+                });
+            }
+            return createJsonResponse({ items, counts: { new: 2, answered: 0 } });
+        }
+    });
+    context.after(() => controller?.destroy());
+    await flushPromises();
+
+    const readyCard = root.querySelector('[data-inquiry-id="inq-ready"]');
+    const manualCard = root.querySelector('[data-inquiry-id="inq-manual"]');
+    assert.equal(readyCard.querySelector('[data-action="request-ai-suggestion"]'), null);
+    const aiBtn = manualCard.querySelector('[data-action="request-ai-suggestion"]');
+    assert.ok(aiBtn);
+
+    aiBtn.click();
+    await flushPromises();
+
+    assert.deepEqual(postUrls, ['/api/staff/inquiries/inq-manual/ai-suggestion']);
+    assert.equal(root.querySelector('script'), null);
+    const aiBox = root.querySelector('[data-inquiry-id="inq-manual"] [data-ai-suggestion-box="true"]');
+    assert.ok(aiBox);
+    assert.match(aiBox.querySelector('.staff-inquiry-ai-badge').textContent, /Topi \(AI\) Önerisi/);
+    assert.equal(
+        aiBox.querySelector('.staff-inquiry-ai-text').textContent,
+        'Durumunuzun incelenmesi için ofisimize gelmenizi rica ederiz. <script>alert(1)</script>'
+    );
+
+    aiBox.querySelector('[data-action="apply-ai-suggestion"]').click();
+    const textarea = root.querySelector('[data-inquiry-id="inq-manual"] .staff-inquiry-draft-text');
+    assert.equal(
+        textarea.value,
+        'Merhaba,\n«Soru»\n\nDurumunuzun incelenmesi için ofisimize gelmenizi rica ederiz. <script>alert(1)</script>\n\nTeşekkür ederiz.'
+    );
+});

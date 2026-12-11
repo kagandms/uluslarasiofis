@@ -1,4 +1,5 @@
 import { extractInquiryIdentifiers } from '../../shared/inquiryIdentifiers.js';
+import { detectInquiryMessageLanguage } from '../domain/inquiryLanguage.js';
 import { buildInquiryReplyDraft } from '../domain/inquiryReplyDraft.js';
 import { classifyInquiryTopic } from '../domain/inquiryTopics.js';
 import { readPublicTrackingByReference } from '../routes/applicationTrackingRoutes.js';
@@ -92,7 +93,7 @@ async function resolveByIdentifiers(repositories, database, inquiry, identifiers
     if (physical.length > 1) return { match: { ambiguous: true }, applicationId: null, phoneMatch: 'unknown', source: 'student_number' };
     if (physical.length === 1) {
         return {
-            match: { found: true, application: { status: physical[0].status } },
+            match: { found: true, application: { status: physical[0].status, updated_at: physical[0].updated_at ?? null } },
             applicationId: null,
             phoneMatch: 'unknown',
             source: identifiers.studentNumbers.length > 0 ? 'student_number' : 'passport'
@@ -108,7 +109,7 @@ async function resolveByPerson(repositories, inquiry) {
     if (byPhone.length > 0) {
         if (byPhone.length > 1) return { match: { ambiguous: true }, applicationId: null, phoneMatch: 'match', source: 'phone' };
         return {
-            match: { found: true, application: { status: byPhone[0].status } },
+            match: { found: true, application: { status: byPhone[0].status, updated_at: byPhone[0].updated_at ?? null } },
             applicationId: byPhone[0].id,
             phoneMatch: 'match',
             source: 'phone'
@@ -120,7 +121,7 @@ async function resolveByPerson(repositories, inquiry) {
         const candidate = byName[0];
         const storedPhone = candidate.source === 'online' ? await readStoredPhone(repositories, candidate.reference_number) : null;
         return {
-            match: { found: true, application: { status: candidate.status } },
+            match: { found: true, application: { status: candidate.status, updated_at: candidate.updated_at ?? null } },
             applicationId: candidate.source === 'online' ? candidate.id : null,
             phoneMatch: comparePhones(inquiry.phone, storedPhone),
             source: 'name'
@@ -140,11 +141,12 @@ async function resolveByPerson(repositories, inquiry) {
 export async function prepareInquiryDraft(repositories, database, inquiry) {
     const identifiers = extractInquiryIdentifiers(inquiry.message);
     const topic = classifyInquiryTopic(inquiry.message);
+    const language = detectInquiryMessageLanguage(inquiry.message, inquiry.language);
     const resolved = (await resolveByIdentifiers(repositories, database, inquiry, identifiers))
         ?? (await resolveByPerson(repositories, inquiry))
         ?? { match: { found: false }, applicationId: null, phoneMatch: 'unknown', source: null };
     const draft = buildInquiryReplyDraft({
-        language: inquiry.language,
+        language,
         message: inquiry.message,
         topic,
         identifiers,

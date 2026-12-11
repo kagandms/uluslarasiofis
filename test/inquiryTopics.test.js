@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import {
     classifyInquiryTopic,
     foldInquiryText,
-    INQUIRY_TOPICS
+    INQUIRY_TOPICS,
+    isMigrationDateQuestion
 } from '../src/server/domain/inquiryTopics.js';
 
 test('foldInquiryText normalizes Turkish casing, dotless i, Latin diacritics, and whitespace while keeping Cyrillic and Arabic intact', () => {
@@ -33,6 +34,9 @@ test('classifyInquiryTopic matches result_time across synthetic phrasings, typos
         'when will this process finish',
         'why is it not approved yet',
         'which date was it sent to migration',
+        'I already submit my document today and I want to confirm if anything else is needed',
+        'başvuru yaptım daha hiçbir şey gelmedi',
+        'kimlik başvurusu yaptım işlem ne oldu göstermiyor',
         'когда будет готов результат заявления',
         'متى تخرج النتيجة وما هي حالة الطلب',
         'netije hacan cykar'
@@ -79,6 +83,7 @@ test('classifyInquiryTopic matches immigration_missing_sms across synthetic phra
         'göç idaresinden mesaj geldi',
         'goc idaresi sms gonderdi eskik evrak varmis',
         'I received a message from the immigration about a missing document',
+        'E-ikamet portal says that I am missing some documents and should upload them',
         'пришло сообщение от миграционной службы про недостающие документы',
         'جاءت رسالة من الهجرة بخصوص مستندات ناقصة',
         'goc gullugyndan habar geldi kem resminama bar eken'
@@ -118,18 +123,44 @@ test('classifyInquiryTopic matches upload_problem across synthetic phrasings, ty
     }
 });
 
-test('classifyInquiryTopic matches type_correction across synthetic phrasings, typos, and languages', () => {
-    const samples = [
+test('classifyInquiryTopic matches type_correction for application type changes and duration_correction for dates/durations', () => {
+    const typeSamples = [
         'başvuru türü yanlış kaydedilmiş',
-        '1 aylık seçmişim düzeltebilir miyim',
         'ikamet turunu yanlis secmisim degistirmek istiyorum',
-        'I selected the wrong application type and duration, please fix it',
+        'başvuru türünü ilk başvuru olarak düzeltebilir misiniz',
+        'I selected the wrong application type, please fix it',
         'выбрал неправильный тип заявления можно исправить',
-        'نوع الطلب خاطئ اخترت بالخطأ وأريد تعديل المدة'
+        'نوع الطلب خاطئ وأريد تعديل نوع الطلب'
     ];
-    for (const sample of samples) {
+    for (const sample of typeSamples) {
         assert.equal(classifyInquiryTopic(sample), 'type_correction', `Expected type_correction for: ${sample}`);
     }
+
+    const durationSamples = [
+        '1 aylık seçmişim düzeltebilir miyim',
+        'izin süresini yanlış seçmişim tarih hatalı',
+        'I entered the wrong duration and date, please fix the duration',
+        'ошибка в сроке и датах заявления'
+    ];
+    for (const sample of durationSamples) {
+        assert.equal(classifyInquiryTopic(sample), 'duration_correction', `Expected duration_correction for: ${sample}`);
+    }
+
+    // Contact-info typos alongside a tracking number request must not trigger type_correction.
+    assert.equal(
+        classifyInquiryTopic('Başvuru sırasında telefon numarası yanlış girildiği için başvuru takip numaramıza ulaşamıyoruz'),
+        'forgot_number'
+    );
+});
+
+test('classifyInquiryTopic matches submission_check and isMigrationDateQuestion detects forwarding date requests', () => {
+    assert.equal(classifyInquiryTopic('Kayıt oldumu'), 'submission_check');
+    assert.equal(classifyInquiryTopic('Kayyt oldumu'), 'submission_check');
+    assert.equal(classifyInquiryTopic('Başvurum alındı mı?'), 'submission_check');
+
+    assert.equal(isMigrationDateQuestion('Başvurum hangi tarihte göç idaresine iletildi?'), true);
+    assert.equal(isMigrationDateQuestion('Which date was my application sent to migration?'), true);
+    assert.equal(isMigrationDateQuestion('Sonuçlar ne zaman çıkacak?'), false);
 });
 
 test('classifyInquiryTopic matches payment across synthetic phrasings, typos, and languages', () => {
@@ -169,8 +200,13 @@ test('classifyInquiryTopic enforces topic priority rules when multiple topics ma
     );
     // type_correction > upload_problem
     assert.equal(
-        classifyInquiryTopic('1 aylık seçmişim düzeltebilir miyim, güvenli oturum sona erdi'),
+        classifyInquiryTopic('Başvuru türü yanlış seçilmiş düzeltebilir miyim, güvenli oturum sona erdi'),
         'type_correction'
+    );
+    // duration_correction > upload_problem
+    assert.equal(
+        classifyInquiryTopic('1 aylık seçmişim düzeltebilir miyim, güvenli oturum sona erdi'),
+        'duration_correction'
     );
     // upload_problem > forgot_number
     assert.equal(

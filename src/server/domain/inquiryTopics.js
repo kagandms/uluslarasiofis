@@ -8,10 +8,12 @@ export const INQUIRY_TOPICS = Object.freeze([
     'police_document',
     'cancel_request',
     'type_correction',
+    'duration_correction',
     'upload_problem',
     'forgot_number',
     'payment',
     'result_time',
+    'submission_check',
     'other'
 ]);
 
@@ -49,8 +51,8 @@ const TOPIC_RULES = Object.freeze([
             /\bb0\d{2}\b/,
             /\b(il\s+)?goc\w*\s+(idaresi\w*|mudurlug\w*)?\s*(tarafindan|den)?\s*(sms|mesaj\w*|bildirim\w*)\b/,
             /\b(sms|mesaj\w*)\s+geldi\b.*\b(goc|evrak|belge|eksik)\b/,
-            /\b(immigration|migration)\b.*\b(missing|incomplete)\s+(document|file|paper)\w*\b/,
-            /\b(missing|incomplete)\s+(document|file|paper)\w*\b.*\b(immigration|migration|sms|message|text)\b/,
+            /\b(e-?ikamet|ikamet\s+portal\w*|immigration|migration)\b.*\b(missing|incomplete)\s+(?:(?:some|a|the|any|my|certain|several)\s+)?(document|file|paper)\w*\b/,
+            /\b(missing|incomplete)\s+(?:(?:some|a|the|any|my|certain|several)\s+)?(document|file|paper)\w*\b.*\b(e-?ikamet|ikamet|immigration|migration|portal\w*|sms|message|text|upload\w*)\b/,
             /\b(message|sms|text)\s+from\s+(the\s+)?(immigration|migration)\b/,
             /\b(kem|yetismedik)\s+resminama\b/,
             /\bgoc\s+gullug\w*\s+habar\b/,
@@ -113,27 +115,35 @@ const TOPIC_RULES = Object.freeze([
     {
         topic: 'type_correction',
         patterns: [
-            /\b(basvuru|ikamet|izni?)\s+turu\w*\s*(yanlis|hatali|degis\w*|duzelt\w*)\b/,
+            /\b(basvuru|ikamet|izni?)\s+turu\w*\s*(yanlis|hatali|degis\w*|duzelt\w*|olarak)\b/,
             /\b(yanlis|hatali)\s+(tur\w*|basvuru\s+turu\w*|ikamet\s+turu\w*)\b/,
-            /\b(yanlis|hatali)\s+(sec\w*|gir\w*|kayd\w*|yaz\w*|isaret\w*|doldur\w*|basvur\w*)\b/,
-            /\b(sec\w*|gir\w*|kayd\w*|yaz\w*|isaret\w*|doldur\w*)\s+(yanlis|hatali)\b/,
-            /\b(duzelt\w*|dzelt\w*)\b/,
-            /\b\d+\s*(aylik|ay|yil|yillik)\s+(sec\w*|isaret\w*|yaz\w*|gir\w*|olmus|duzelt\w*|degis\w*)\b/,
+            /\b(basvuru|ikamet)\s+turu\w*\b.*\b(degistir\w*|duzelt\w*|yanlis|hatali|ilk\s+basvuru|uzatma|yenileme|gecis)\b/,
+            /\bdegistir\w*\s+(basvuru\s+tur\w*|ikamet\s+tur\w*|turunu)\b/,
+            /\b(wrong|incorrect)\s+(application|permit)\s+type\b/,
+            /\b(correct|fix|change|modify|update)\s+(my\s+|the\s+)?(application|permit)\s+type\b/,
+            /\byalnys\s+(arza\s+)?gornus\w*\b/,
+            /неправильн[а-яё]*\s+(тип|вид)\s+заяв/,
+            /ошиб[а-яё]*\s+(в\s+)?(тип|вид)[а-яё]*\s+заяв/,
+            /(исправ|поменять)[а-яё]*\s+(тип|вид)\s+заяв/,
+            /نوع\s+الطلب\s+(خاطئ|خط[اأ]|غير\s+صحيح)/,
+            /خط[اأ]\s+في\s+نوع\s+الطلب/,
+            /(تعديل|تصحيح)\s+نوع\s+الطلب/
+        ]
+    },
+    {
+        topic: 'duration_correction',
+        patterns: [
+            /\b\d+\s*(aylik|ay|yil|yillik)\s+(sec\w*|isaret\w*|yaz\w*|gir\w*|olmus|duzelt\w*|degis\w*|olarak)\b/,
             /\b(sure\w*|tarih\w*)\s+(yanlis|hatali|degistir\w*|duzelt\w*)\b/,
-            /\bdegistir\w*\s+(basvuru\s+tur\w*|ikamet\s+tur\w*|sure\w*|tarih\w*|turunu)\b/,
-            /\b(wrong|incorrect)\s+(application\s+)?(type|duration|date|dates|period|option|category)\b/,
-            /\b(selected|chose|chosen|entered|picked)\s+(the\s+)?(wrong|incorrect)\b/,
-            /\b(correct|fix|change|modify|update)\s+(my\s+|the\s+)?(application\s+type|permit\s+type|duration|date|dates|mistake|typo)\b/,
-            /\byalnys\s+(sayla\w*|yaz\w*|gornus\w*)\b/,
-            /\bduzet\w*\b/,
-            /неправильн[а-яё]*\s+(тип|вид|дат|срок|выб)/,
-            /ошиб[а-яё]*\s+(в\s+)?(тип|дат|срок|выбор|анкет)/,
-            /исправ[а-яё]*\s+(тип|дат|срок|ошиб|заяв)/,
-            /поменять\s+(тип|вид|дат|срок)/,
-            /(نوع\s+الطلب|التاريخ|المدة)\s+(خاطئ|خط[اأ]|غير\s+صحيح)/,
-            /خط[اأ]\s+في\s+(نوع|تاريخ|مدة)/,
-            /اخترت\s+بالخط[اأ]/,
-            /(تعديل|تصحيح)\s+(النوع|نوع\s+الطلب|التاريخ|المدة)/
+            /\bdegistir\w*\s+(sure\w*|tarih\w*)\b/,
+            /\b(wrong|incorrect)\s+(duration|date|dates|period)\b/,
+            /\b(correct|fix|change|modify|update)\s+(my\s+|the\s+)?(duration|date|dates|period)\b/,
+            /неправильн[а-яё]*\s+(дат|срок)/,
+            /ошиб[а-яё]*\s+(в\s+)?(дат|срок)/,
+            /(исправ|поменять)[а-яё]*\s+(дат|срок)/,
+            /(التاريخ|المدة)\s+(خاطئ|خط[اأ]|غير\s+صحيح)/,
+            /خط[اأ]\s+في\s+(تاريخ|مدة)/,
+            /(تعديل|تصحيح)\s+(التاريخ|المدة)/
         ]
     },
     {
@@ -199,10 +209,15 @@ const TOPIC_RULES = Object.freeze([
             /\b(aydir|haftadir|gundur)\s+(bekl\w*|degerlendirme\w*|inceleme\w*|ses\s+yok|haber\s+yok)\b/,
             /\b(hangi\s+tarihte|ne\s+zaman)\s+(goc\w*\s+idaresine\s+)?(gonderildi|iletildi|verildi)\b/,
             /\bgoc\w*\s+idaresine\s+(gonderildi\s+mi|ne\s+zaman|hangi\s+tarih\w*)\b/,
+            /\b(hicbir\s+sey|hic\s+bir\s+sey|hec\s+sye|haber|mesaj|cevap|bildirim|sonuc)\s+(gelmedi|cikmadi|yok)\b/,
+            /\b(islem\w*\s+ne\s+oldu|gostermiyor|gorunmuyor)\b/,
             /\b(when|how\s+long)\b.*\b(finish|complete\w*|approv\w*|result\w*|ready|decision|process|take|sent|card)\b/,
             /\b(which|what)\s+date\b.*\b(sent|migration|immigration|approv\w*|process)\b/,
             /\b(why)\b.*\b(not\s+approved|long|delay\w*|pending|waiting|still)\b/,
             /\b(application\s+status|current\s+status|status\s+of\s+my\s+application|under\s+review|under\s+evaluation|still\s+waiting|still\s+pending|taking\s+so\s+long)\b/,
+            /\b(already\s+)?submit(?:ted)?\s+(my\s+)?(document|documents|file|files|application)\b/,
+            /\b(confirm|check)\s+if\b.*\b(need\w*|anything\s+else|good|ok|received)\b/,
+            /\b(nothing|no\s+message|no\s+update)\s+(has\s+)?(arrived|came|received)\b/,
             /\b(netije\w*|hacan\s+cyk\w*|hacan\s+tayyn|yagdayy\s+name|barlagda)\b/,
             /когда[а-яё\s]*(результат|готов|одобр|законч|заверш|выйдет|отправлен)/,
             /почему[а-яё\s]*(долго|не\s+одобр|задерж)/,
@@ -214,8 +229,37 @@ const TOPIC_RULES = Object.freeze([
             /(حالة\s+الطلب|قيد\s+التقييم|قيد\s+المراجعة|تحت\s+الدراسة)/,
             /في\s+[اأ]ي\s+تاريخ\s+[اأ]رسلت/
         ]
+    },
+    {
+        topic: 'submission_check',
+        patterns: [
+            /\b(kayit|kayyt|basvurum|dosyam)\s*(oldu\s*mu|oldumu|alindi\s*mi|ulasti\s*mi|gonderildi\s*mi)\b/,
+            /\b(was|is)\s+(my\s+)?(application|file|registration)\s+(registered|submitted|received)\b/
+        ]
     }
 ]);
+
+const MIGRATION_DATE_PATTERNS = Object.freeze([
+    /\b(hangi\s+tarihte|ne\s+zaman)\s+(goc\w*\s+idaresine\s+)?(gonderildi|iletildi|verildi)\b/,
+    /\bgoc\w*\s+idaresine\s+(ne\s+zaman|hangi\s+tarih\w*)\b/,
+    /\b(which|what)\s+date\b.*\b(sent|forward\w*|transfer\w*)\b.*\b(migration|immigration)\b/,
+    /\b(when)\b.*\b(sent|forward\w*|transfer\w*)\b.*\b(migration|immigration)\b/,
+    /какого\s+числа[а-яё\s]*(отправлен|передан)/,
+    /когда[а-яё\s]*(отправлен|передан)[а-яё\s]*(в\s+)?миграц/,
+    /في\s+[اأ]ي\s+تاريخ\s+[اأ]رسلت/,
+    /متى\s+[اأ]رسلت[\u0600-\u06ff\s]*الهجرة/
+]);
+
+/**
+ * Returns true when the visitor specifically asks on which date their file was sent to Migration Authority.
+ * @param {unknown} message Visitor question text.
+ * @returns {boolean} True when a forwarding date was requested.
+ */
+export function isMigrationDateQuestion(message) {
+    const folded = foldInquiryText(message);
+    if (!folded) return false;
+    return MIGRATION_DATE_PATTERNS.some((pattern) => pattern.test(folded));
+}
 
 /**
  * Classifies a visitor inquiry into a canonical residence-permit topic key.

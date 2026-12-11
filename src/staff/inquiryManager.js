@@ -139,6 +139,9 @@ export function mountInquiryManager(rootElement, { fetcher } = {}) {
         orphanedNoteDraft: null,
         pendingIds: new Set(),
         replyEdits: new Map(),
+        aiSuggestions: new Map(),
+        aiSuggestionLoadingIds: new Set(),
+        aiSuggestionErrors: new Map(),
         draftRetries: 0,
         draftRetryTimer: null,
         requestSeq: 0
@@ -156,10 +159,12 @@ export function mountInquiryManager(rootElement, { fetcher } = {}) {
         topic_cancel_active: 'İptal talebi; başvuru Göç İdaresi\'nde aktif, silmeye gerek olmadığı metni hazır.',
         topic_police: 'Polise/yetkililere gösterilecek belge sorusu; tebligat belgesi metni hazır.',
         topic_immigration_sms: 'Göç İdaresi eksik evrak bildirimi; ofise gelme metni hazır.',
+        topic_type_immutable: 'Başvuru türü değişikliği talebi; türün sonradan değiştirilemeyeceği metni hazır.',
+        topic_payment: 'Ödeme / harç sorusu; Muhasebe birimine yönlendirme metni hazır.',
         topic_upload: 'Belge yükleme / oturum sorunu; yönerge hazır.',
         draft_application: 'Başvuru gönderilmemiş taslak halinde; devam etme yönergesi hazır.',
         status_needs_staff: 'Başvuru bulundu ama bu durum için hazır metin yok; devamını siz yazın.',
-        needs_staff_topic: 'Bu konu için hazır metin yok (tür düzeltme / ödeme vb.); devamını siz yazın.',
+        needs_staff_topic: 'Bu konu için hazır metin yok (süre/tarih düzeltme vb.); devamını siz yazın.',
         application_not_found: 'Mesajdaki numarayla başvuru bulunamadı; numara isteniyor.',
         no_identifier: 'Telefon, ad-soyad ve mesajdaki numarayla kayıt bulunamadı; numara isteniyor.',
         ambiguous_match: 'Birden fazla kayıt eşleşti; yanıtı elle tamamlayın.',
@@ -176,6 +181,52 @@ export function mountInquiryManager(rootElement, { fetcher } = {}) {
     function currentReplyText(item) {
         if (state.replyEdits.has(item.id)) return state.replyEdits.get(item.id);
         return String(item.reply_draft?.text || '');
+    }
+
+    function applyAiSuggestionToDraftText(currentText, suggestion) {
+        const cleanSuggestion = String(suggestion || '').trim();
+        if (!cleanSuggestion) return currentText;
+        const text = String(currentText || '');
+        if (text.includes('\n\n\n\n')) {
+            return text.replace('\n\n\n\n', () => `\n\n${cleanSuggestion}\n\n`);
+        }
+        const lastBreak = text.lastIndexOf('\n\n');
+        if (lastBreak > 0) {
+            return `${text.slice(0, lastBreak)}\n\n${cleanSuggestion}${text.slice(lastBreak)}`;
+        }
+        return text ? `${text}\n\n${cleanSuggestion}` : cleanSuggestion;
+    }
+
+    async function handleRequestAiSuggestion(item) {
+        if (!item?.id || state.aiSuggestionLoadingIds.has(item.id)) return;
+        state.aiSuggestionLoadingIds.add(item.id);
+        state.aiSuggestionErrors.delete(item.id);
+        render();
+        try {
+            const payload = await requestJson(
+                `${STAFF_INQUIRIES_URL}/${encodeURIComponent(item.id)}/ai-suggestion`,
+                { method: 'POST' }
+            );
+            if (typeof payload?.suggestion === 'string' && payload.suggestion.trim()) {
+                state.aiSuggestions.set(item.id, {
+                    suggestion: payload.suggestion.trim(),
+                    language: String(payload.language || item.language || 'tr')
+                });
+            } else {
+                state.aiSuggestionErrors.set(
+                    item.id,
+                    'Topi (AI) bu soru için öneri üretemedi; yanıtı elle yazabilirsiniz.'
+                );
+            }
+        } catch (error) {
+            state.aiSuggestionErrors.set(
+                item.id,
+                error?.message || 'Topi (AI) önerisi şu anda alınamıyor; yanıtı elle yazabilirsiniz.'
+            );
+        } finally {
+            state.aiSuggestionLoadingIds.delete(item.id);
+            render();
+        }
     }
 
     function openWhatsAppWeb(phone, text) {
@@ -226,7 +277,7 @@ export function mountInquiryManager(rootElement, { fetcher } = {}) {
             warn.textContent = 'Topya bu soru için güvenli bir yanıt hazırlayamadı. Yalnızca selamlama ve soru alıntısı var; devamını siz yazın.';
             block.append(warn);
         }
-        if (draft.phone_match === 'mismatch') {
+        if (draft.phone_match === 'mismatch' && draft.match_source !== 'student_number') {
             const warn = document.createElement('p');
             warn.className = 'staff-inquiry-draft-warning';
             warn.textContent = 'Dikkat: formdaki telefon, başvuruda kayıtlı telefonla uyuşmuyor. Göndermeden önce başvurudaki numarayı kontrol edin.';
@@ -245,6 +296,9 @@ export function mountInquiryManager(rootElement, { fetcher } = {}) {
         });
         block.append(textarea);
 
+        const draftActions = document.createElement('div');
+        draftActions.className = 'staff-inquiry-draft-actions';
+
         const sendButton = document.createElement('button');
         sendButton.type = 'button';
         sendButton.className = 'btn btn-primary staff-inquiry-draft-send';
@@ -253,7 +307,73 @@ export function mountInquiryManager(rootElement, { fetcher } = {}) {
         sendButton.addEventListener('click', () => {
             openWhatsAppWeb(item.phone, textarea.value);
         });
-        block.append(sendButton);
+        draftActions.append(sendButton);
+
+        const canRequestAi = draft.kind === 'manual' || draft.kind === 'partial';
+        if (canRequestAi) {
+            const aiLoading = state.aiSuggestionLoadingIds.has(item.id);
+            const hasSuggestion = state.aiSuggestions.has(item.id);
+            const aiButton = document.createElement('button');
+            aiButton.type = 'button';
+            aiButton.className = 'btn btn-outline staff-inquiry-ai-btn';
+            aiButton.dataset.action = 'request-ai-suggestion';
+            aiButton.dataset.inquiryId = String(item.id || '');
+            aiButton.disabled = aiLoading;
+            aiButton.textContent = aiLoading
+                ? 'Topi önerisi hazırlanıyor…'
+                : (hasSuggestion ? 'Yeni Topi önerisi al' : 'Topi (AI) önerisi al');
+            aiButton.addEventListener('click', () => {
+                void handleRequestAiSuggestion(item);
+            });
+            draftActions.append(aiButton);
+        }
+        block.append(draftActions);
+
+        const aiError = state.aiSuggestionErrors.get(item.id);
+        if (aiError) {
+            const aiErrorEl = document.createElement('p');
+            aiErrorEl.className = 'staff-inquiry-ai-error';
+            aiErrorEl.setAttribute('role', 'alert');
+            aiErrorEl.textContent = aiError;
+            block.append(aiErrorEl);
+        }
+
+        const aiEntry = state.aiSuggestions.get(item.id);
+        if (canRequestAi && aiEntry?.suggestion) {
+            const aiBox = document.createElement('div');
+            aiBox.className = 'staff-inquiry-ai-suggestion';
+            aiBox.dataset.aiSuggestionBox = 'true';
+
+            const aiHead = document.createElement('div');
+            aiHead.className = 'staff-inquiry-ai-head';
+            const aiBadge = document.createElement('span');
+            aiBadge.className = 'staff-inquiry-ai-badge';
+            aiBadge.textContent = 'Topi (AI) Önerisi';
+            const aiHint = document.createElement('span');
+            aiHint.className = 'staff-inquiry-ai-hint';
+            aiHint.textContent = 'Kural dışı yapay zekâ önerisidir; göndermeden önce kontrol edin.';
+            aiHead.append(aiBadge, aiHint);
+
+            const aiText = document.createElement('p');
+            aiText.className = 'staff-inquiry-ai-text';
+            aiText.textContent = aiEntry.suggestion;
+
+            const applyButton = document.createElement('button');
+            applyButton.type = 'button';
+            applyButton.className = 'btn btn-outline staff-inquiry-ai-apply';
+            applyButton.dataset.action = 'apply-ai-suggestion';
+            applyButton.dataset.inquiryId = String(item.id || '');
+            applyButton.textContent = 'Taslağa ekle';
+            applyButton.addEventListener('click', () => {
+                const updated = applyAiSuggestionToDraftText(textarea.value, aiEntry.suggestion);
+                textarea.value = updated;
+                state.replyEdits.set(item.id, updated);
+                textarea.focus();
+            });
+
+            aiBox.append(aiHead, aiText, applyButton);
+            block.append(aiBox);
+        }
         return block;
     }
 

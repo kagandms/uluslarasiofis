@@ -124,20 +124,55 @@ test('buildInquiryReplyDraft handles topic_immigration_sms and topic_police with
     }
 });
 
-test('buildInquiryReplyDraft returns manual needs_staff_topic for type_correction and payment', () => {
-    for (const topic of ['type_correction', 'payment']) {
-        const message = `Question regarding ${topic}`;
+test('buildInquiryReplyDraft returns ready drafts for type_correction and payment, and manual for duration_correction', () => {
+    const readyCases = [
+        {
+            topic: 'type_correction',
+            reason: 'topic_type_immutable',
+            message: 'Basvuru turunu degistirebilir miyim?',
+            trSnippet: 'başvuru türü',
+            enSnippet: 'cannot be changed afterward'
+        },
+        {
+            topic: 'payment',
+            reason: 'topic_payment',
+            message: 'Odemem hangi tarihte onaylandi?',
+            trSnippet: 'Muhasebe',
+            enSnippet: 'Accounting'
+        }
+    ];
+
+    for (const testCase of readyCases) {
         for (const match of [null, { found: false }, makeMatch('under_review')]) {
             for (const language of LANGUAGES) {
                 const result = buildInquiryReplyDraft({
                     language,
-                    message,
-                    topic,
+                    message: testCase.message,
+                    topic: testCase.topic,
                     identifiers: SYNTHETIC_IDENTIFIERS,
                     match
                 });
-                assertManualDraft(result, 'needs_staff_topic', language, message);
+                assert.equal(result.kind, 'ready', `${testCase.topic} ${language} kind`);
+                assert.equal(result.reason, testCase.reason, `${testCase.topic} ${language} reason`);
+                const body = extractDraftBody(result.text, language, testCase.message);
+                assert.ok(body.trim().length > 0);
+                if (language === 'tr') assert.ok(body.includes(testCase.trSnippet));
+                if (language === 'en') assert.ok(body.includes(testCase.enSnippet));
             }
+        }
+    }
+
+    const durationMessage = '1 aylik secmisim nasil duzeltebilirim';
+    for (const match of [null, { found: false }, makeMatch('under_review')]) {
+        for (const language of LANGUAGES) {
+            const result = buildInquiryReplyDraft({
+                language,
+                message: durationMessage,
+                topic: 'duration_correction',
+                identifiers: SYNTHETIC_IDENTIFIERS,
+                match
+            });
+            assertManualDraft(result, 'needs_staff_topic', language, durationMessage);
         }
     }
 });
@@ -178,6 +213,16 @@ test('buildInquiryReplyDraft returns draft_application for draft status and sets
         assert.equal(otherResult.kind, 'partial', `${language} draft other kind`);
         assert.equal(otherResult.reason, 'draft_application', `${language} draft other reason`);
         assert.equal(otherResult.text, readyResult.text, `${language} draft text identical`);
+
+        const uploadOnDraft = buildInquiryReplyDraft({
+            language,
+            message: 'Sisteme yukleyemiyorum ITU numarasi lazim',
+            topic: 'upload_problem',
+            identifiers: EMPTY_IDENTIFIERS,
+            match
+        });
+        assert.equal(uploadOnDraft.kind, 'ready', `${language} draft beats upload_problem kind`);
+        assert.equal(uploadOnDraft.reason, 'draft_application', `${language} draft beats upload_problem reason`);
     }
 });
 
@@ -221,31 +266,56 @@ test('buildInquiryReplyDraft handles cancel_request topic for active migration s
     }
 });
 
-test('buildInquiryReplyDraft handles upload_problem topic when an application is matched', () => {
+test('buildInquiryReplyDraft handles upload_problem topic with or without a matched application', () => {
     const message = 'Belgeleri yukleyemiyorum oturum kapandi ITU-2345-6789';
 
-    for (const language of LANGUAGES) {
-        const result = buildInquiryReplyDraft({
-            language,
-            message,
-            topic: 'upload_problem',
-            identifiers: SYNTHETIC_IDENTIFIERS,
-            match: makeMatch('under_review')
-        });
+    for (const match of [null, { found: false }, makeMatch('under_review')]) {
+        for (const language of LANGUAGES) {
+            const result = buildInquiryReplyDraft({
+                language,
+                message,
+                topic: 'upload_problem',
+                identifiers: SYNTHETIC_IDENTIFIERS,
+                match
+            });
 
-        assert.equal(result.kind, 'ready', `${language} upload kind`);
-        assert.equal(result.reason, 'topic_upload', `${language} upload reason`);
+            assert.equal(result.kind, 'ready', `${language} upload kind`);
+            assert.equal(result.reason, 'topic_upload', `${language} upload reason`);
 
-        const body = extractDraftBody(result.text, language, message);
-        assert.ok(body.trim().length > 0, `${language} upload non-empty body`);
-        if (language === 'tr') {
-            assert.ok(body.includes('oturum sona erer'));
-            assert.ok(body.includes('"Başvurumu Sorgula"'));
-        } else if (language === 'en') {
-            assert.ok(body.includes('session ends'));
-            assert.ok(body.includes('"Track my application"'));
+            const body = extractDraftBody(result.text, language, message);
+            assert.ok(body.trim().length > 0, `${language} upload non-empty body`);
+            if (language === 'tr') {
+                assert.ok(body.includes('oturum sona erer'));
+                assert.ok(body.includes('"Başvurumu Sorgula"'));
+            } else if (language === 'en') {
+                assert.ok(body.includes('session ends'));
+                assert.ok(body.includes('"Track my application"'));
+            }
         }
     }
+});
+
+test('buildInquiryReplyDraft includes the formatted Istanbul date when migration forwarding date is asked', () => {
+    const message = 'Başvurum hangi tarihte göç idaresine iletildi?';
+    const result = buildInquiryReplyDraft({
+        language: 'tr',
+        message,
+        topic: 'result_time',
+        identifiers: EMPTY_IDENTIFIERS,
+        match: {
+            found: true,
+            application: {
+                status: 'sent_to_migration',
+                updated_at: '2026-11-18 22:30:00'
+            }
+        }
+    });
+    assert.equal(result.kind, 'ready');
+    assert.equal(result.reason, 'status_migration');
+    const body = extractDraftBody(result.text, 'tr', message);
+    // 22:30 UTC is 01:30 the next day in Europe/Istanbul (19.11.2026).
+    assert.ok(body.includes('19.11.2026 tarihinde'));
+    assert.ok(body.includes('Göç İdaresi'));
 });
 
 test('buildInquiryReplyDraft returns status-based bodies and uses kind partial when topic is other', () => {
@@ -408,8 +478,10 @@ test('buildInquiryReplyDraft returns partial application_not_found and no_identi
             const noIdBody = extractDraftBody(noIdResult.text, language, noIdMessage);
             assert.ok(noIdBody.trim().length > 0, `${language} no_identifier non-empty body`);
             if (language === 'tr') {
+                assert.ok(noIdBody.includes('Başvurumu Sorgula'));
                 assert.ok(noIdBody.includes('ITU başvuru numaranızı veya öğrenci numaranızı paylaşın'));
             } else if (language === 'en') {
+                assert.ok(noIdBody.includes('Track my application'));
                 assert.ok(noIdBody.includes('Please share your ITU application number or student number'));
             }
         }

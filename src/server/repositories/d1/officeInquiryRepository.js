@@ -29,6 +29,8 @@ export function createOfficeInquiryRepository(database) {
     }
 
     return Object.freeze({
+        findById,
+
         /**
          * Yeni bir ziyaretçi sorusunu `new` durumunda kaydeder.
          * @param {{id?: string, firstName: string, lastName: string, phone: string, email?: string|null, message: string, language: string, nowIso?: string}} input Doğrulanmış soru girdileri.

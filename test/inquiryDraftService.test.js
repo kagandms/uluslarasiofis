@@ -549,3 +549,52 @@ test('ensureInquiryDrafts skips non-new and fresh drafts, regenerates stale or m
     assert.equal(prepared.has(`batch-row-${INQUIRY_DRAFT_BATCH_LIMIT - 1}`), true);
     assert.equal(prepared.has(`batch-row-${INQUIRY_DRAFT_BATCH_LIMIT}`), false);
 });
+
+test('prepareInquiryDraft uses detected message language when it differs from the form UI language', async () => {
+    const { repositories } = createFakeRepositories();
+
+    const trOnRu = await prepareInquiryDraft(repositories, null, {
+        id: 'inq-tr-on-ru',
+        language: 'ru',
+        message: 'Merhaba, başvuru türünü ilk başvuru olarak düzeltebilir misiniz?',
+        phone: '+90 555 010 00 00'
+    });
+    assert.equal(trOnRu.kind, 'ready');
+    assert.equal(trOnRu.reason, 'topic_type_immutable');
+    assert.ok(trOnRu.text.startsWith('Merhaba,'));
+    assert.ok(trOnRu.text.includes('başvuru türü'));
+
+    const enOnTr = await prepareInquiryDraft(repositories, null, {
+        id: 'inq-en-on-tr',
+        language: 'tr',
+        message: 'I already submitted my document today and want to confirm if anything else is needed',
+        phone: '+90 555 010 00 01'
+    });
+    assert.equal(enOnTr.kind, 'partial');
+    assert.equal(enOnTr.reason, 'no_identifier');
+    assert.ok(enOnTr.text.startsWith('Hello,'));
+    assert.ok(enOnTr.text.includes('Track my application'));
+});
+
+test('prepareInquiryDraft passes updated_at from phone lookup so migration-date inquiries include the forwarding date', async () => {
+    const { repositories } = createFakeRepositories({
+        phoneHits: [{
+            source: 'online',
+            id: 'app-mig-date',
+            reference_number: 'ITU-23AB-45CD',
+            status: 'sent_to_migration',
+            updated_at: '2026-11-20 10:00:00'
+        }]
+    });
+
+    const result = await prepareInquiryDraft(repositories, null, {
+        id: 'inq-mig-date',
+        language: 'tr',
+        message: 'Başvurum hangi tarihte göç idaresine iletildi öğrenmek istiyorum',
+        phone: '+90 555 010 23 45'
+    });
+
+    assert.equal(result.kind, 'ready');
+    assert.equal(result.reason, 'status_migration');
+    assert.ok(result.text.includes('20.11.2026 tarihinde'));
+});
