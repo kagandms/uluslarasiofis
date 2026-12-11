@@ -295,6 +295,29 @@ The code-only baseline advanced to `47b46a02a64637da141e8ba491995dd05c2e4876` (t
 Validation status: the baseline records the reviewed source boundary only; it does not prove live artifact equality
 or rollback safety.
 
+## 0052 baseline evidence
+
+Dated 11 December 2026. Source: the owner explicitly approved, in the session conversation, applying
+`migrations/0052_office_inquiry_reply_drafts.sql` (SHA-256
+`99fcf442d8e09aa7e90e7d59f7ca6958f65d0a8096078edcc74231b4426e7a15`) to production D1 with
+`npm run db:migrate:production` (`wrangler d1 migrations apply uluslarasiofis-production --remote --env production`),
+merging PR #100 into `production` with a merge commit (`68b7fa270ab76f417a6f228e2fc8c87dcf4f94f6`), advancing the
+code-only baseline, and running the full release workflow (`preflight`, evidence review, then owner-approved `publish`).
+This workflow never applies migrations. A Time Travel bookmark was recorded before the apply
+(`00000847-000005b0-0000513e-3ff106261868418df344ad54d5202553`), and `wrangler d1 migrations list --remote --env production`
+listed only `0052_office_inquiry_reply_drafts.sql` as pending. The migration only adds schema: seven nullable columns on
+`office_inquiries` (`reply_draft_kind`, `reply_draft_reason`, `reply_draft_text`, `reply_draft_application_id`,
+`reply_draft_phone_match`, `reply_draft_match_source`, `reply_draft_generated_at`) with `CHECK` constraints and one
+partial index (`idx_office_inquiries_draft_pending`). No existing row content was read or modified. Read-only checks after
+the apply: `wrangler d1 migrations list --remote --env production` reports no pending migrations, all seven columns and
+`idx_office_inquiries_draft_pending` exist, `office_inquiries` row count remained unchanged (`47`), and
+`PRAGMA foreign_key_check` returned no rows.
+
+The code-only baseline advanced to `68b7fa270ab76f417a6f228e2fc8c87dcf4f94f6` (the reviewed source that contains
+`0052_office_inquiry_reply_drafts.sql`). `wrangler.jsonc`, secrets, bindings, and cron triggers did not change.
+Validation status: the baseline records the reviewed source boundary only; it does not prove live artifact equality
+or rollback safety.
+
 ## Workers AI binding (chatbot)
 
 Dated 2026-11-23. The Workers AI binding (`AI`) is **not** created or updated by the release
