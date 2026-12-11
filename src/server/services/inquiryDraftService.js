@@ -1,0 +1,196 @@
+import { extractInquiryIdentifiers } from '../../shared/inquiryIdentifiers.js';
+import { buildInquiryReplyDraft } from '../domain/inquiryReplyDraft.js';
+import { classifyInquiryTopic } from '../domain/inquiryTopics.js';
+import { readPublicTrackingByReference } from '../routes/applicationTrackingRoutes.js';
+
+// Bu süreden eski taslaklar, başvuru durumu değişmiş olabileceğinden yeniden hazırlanır.
+export const INQUIRY_DRAFT_MAX_AGE_MS = 30 * 60 * 1000;
+// Tek liste isteğinde hazırlanacak en çok taslak sayısı (D1 okuma maliyetini sınırlar).
+export const INQUIRY_DRAFT_BATCH_LIMIT = 12;
+
+function digitsOnly(value) {
+    return String(value ?? '').replace(/\D/gu, '');
+}
+
+/**
+ * Soru telefonu ile başvurudaki telefonu son 10 haneye göre karşılaştırır.
+ * @param {string|null} inquiryPhone Soru formundaki telefon.
+ * @param {string|null} applicationPhone Başvuruda kayıtlı telefon.
+ * @returns {'match'|'mismatch'|'unknown'} Karşılaştırma sonucu.
+ */
+export function comparePhones(inquiryPhone, applicationPhone) {
+    const a = digitsOnly(inquiryPhone).slice(-10);
+    const b = digitsOnly(applicationPhone).slice(-10);
+    if (a.length < 7 || b.length < 7) return 'unknown';
+    return a === b ? 'match' : 'mismatch';
+}
+
+async function collectReferenceCandidates(repositories, identifiers) {
+    const references = new Set(identifiers.referenceNumbers);
+    for (const studentNumber of identifiers.studentNumbers) {
+        const application = await repositories.applications.findTrackableByStudentNumber(studentNumber);
+        if (application?.reference_number) references.add(String(application.reference_number).toUpperCase());
+    }
+    for (const passportNumber of identifiers.passportNumbers) {
+        const found = await repositories.applications.findTrackableReferenceNumbersByPassport(passportNumber);
+        for (const reference of found) references.add(String(reference).toUpperCase());
+    }
+    return [...references];
+}
+
+function describeSource(identifiers) {
+    if (identifiers.referenceNumbers.length > 0) return 'reference';
+    if (identifiers.studentNumbers.length > 0) return 'student_number';
+    return 'passport';
+}
+
+async function readStoredPhone(repositories, referenceNumber) {
+    if (!referenceNumber) return null;
+    return repositories.applications.findStudentPhoneByReferenceNumber(referenceNumber);
+}
+
+// Mesajdaki numaralarla eşleştirme: online başvuru, gönderilmemiş taslak, fiziksel kayıt sırasıyla denenir.
+async function resolveByIdentifiers(repositories, database, inquiry, identifiers) {
+    const candidates = await collectReferenceCandidates(repositories, identifiers);
+    const source = describeSource(identifiers);
+    if (candidates.length > 1) return { match: { ambiguous: true }, applicationId: null, phoneMatch: 'unknown', source };
+    if (candidates.length === 1) {
+        const tracking = await readPublicTrackingByReference(repositories, candidates[0], database);
+        const stored = await repositories.applications.findByReferenceNumber(candidates[0]);
+        if (tracking.found) {
+            return {
+                match: tracking,
+                applicationId: stored?.id ?? null,
+                phoneMatch: comparePhones(inquiry.phone, stored?.student_phone),
+                source
+            };
+        }
+        // Takip ekranı taslakları göstermez; gönderilmemiş taslak ayrı belirlenir.
+        if (stored?.status === 'draft') {
+            return {
+                match: { found: true, application: { status: 'draft' } },
+                applicationId: stored.id,
+                phoneMatch: comparePhones(inquiry.phone, stored.student_phone),
+                source
+            };
+        }
+        // Kod hiçbir kayıtla eşleşmedi: yanlış yazılmış olabilir; telefon ve ad ile aramaya geçilir.
+        return null;
+    }
+    for (const studentNumber of identifiers.studentNumbers) {
+        const active = await repositories.applications.findActiveByStudentNumber(studentNumber);
+        if (active?.status === 'draft') {
+            return {
+                match: { found: true, application: { status: 'draft' } },
+                applicationId: active.id,
+                phoneMatch: comparePhones(inquiry.phone, active.student_phone),
+                source: 'student_number'
+            };
+        }
+    }
+    const physical = await repositories.inquiryPersonLookup.findPhysicalByIdentifiers(identifiers);
+    if (physical.length > 1) return { match: { ambiguous: true }, applicationId: null, phoneMatch: 'unknown', source: 'student_number' };
+    if (physical.length === 1) {
+        return {
+            match: { found: true, application: { status: physical[0].status } },
+            applicationId: null,
+            phoneMatch: 'unknown',
+            source: identifiers.studentNumbers.length > 0 ? 'student_number' : 'passport'
+        };
+    }
+    return null;
+}
+
+// Numara bulunamadıysa telefon, sonra ad-soyad ile aranır. Yalnızca tek kişiye eşleşirse kullanılır.
+async function resolveByPerson(repositories, inquiry) {
+    const lookup = repositories.inquiryPersonLookup;
+    const byPhone = await lookup.findByPhone(inquiry.phone);
+    if (byPhone.length > 0) {
+        if (byPhone.length > 1) return { match: { ambiguous: true }, applicationId: null, phoneMatch: 'match', source: 'phone' };
+        return {
+            match: { found: true, application: { status: byPhone[0].status } },
+            applicationId: byPhone[0].id,
+            phoneMatch: 'match',
+            source: 'phone'
+        };
+    }
+    const byName = await lookup.findByName(inquiry.first_name, inquiry.last_name);
+    if (byName.length > 1) return { match: { ambiguous: true }, applicationId: null, phoneMatch: 'unknown', source: 'name' };
+    if (byName.length === 1) {
+        const candidate = byName[0];
+        const storedPhone = candidate.source === 'online' ? await readStoredPhone(repositories, candidate.reference_number) : null;
+        return {
+            match: { found: true, application: { status: candidate.status } },
+            applicationId: candidate.source === 'online' ? candidate.id : null,
+            phoneMatch: comparePhones(inquiry.phone, storedPhone),
+            source: 'name'
+        };
+    }
+    return null;
+}
+
+/**
+ * Bir soru için kurallara dayalı yanıt taslağı hazırlar ve kaydeder. Yapay zekâ kullanmaz.
+ * Sıra: mesajdaki numaralar, telefon, ad-soyad. Hiçbiri bulunamazsa numara isteyen taslak çıkar.
+ * @param {object} repositories `createRepositories` çıktısı.
+ * @param {D1Database} database D1 bağlamı.
+ * @param {{id: string, message: string, language: string, phone: string, first_name?: string, last_name?: string}} inquiry Soru satırı.
+ * @returns {Promise<{kind: string, reason: string, text: string, phone_match: string, match_source: string|null, generated_at: string}>} Kaydedilen taslak.
+ */
+export async function prepareInquiryDraft(repositories, database, inquiry) {
+    const identifiers = extractInquiryIdentifiers(inquiry.message);
+    const topic = classifyInquiryTopic(inquiry.message);
+    const resolved = (await resolveByIdentifiers(repositories, database, inquiry, identifiers))
+        ?? (await resolveByPerson(repositories, inquiry))
+        ?? { match: { found: false }, applicationId: null, phoneMatch: 'unknown', source: null };
+    const draft = buildInquiryReplyDraft({
+        language: inquiry.language,
+        message: inquiry.message,
+        topic,
+        identifiers,
+        match: resolved.match
+    });
+    const nowIso = new Date().toISOString();
+    await repositories.officeInquiries.saveReplyDraft({
+        id: inquiry.id,
+        kind: draft.kind,
+        reason: draft.reason,
+        text: draft.text,
+        applicationId: resolved.applicationId,
+        phoneMatch: resolved.phoneMatch,
+        matchSource: resolved.source,
+        nowIso
+    });
+    return {
+        kind: draft.kind,
+        reason: draft.reason,
+        text: draft.text,
+        phone_match: resolved.phoneMatch,
+        match_source: resolved.source,
+        generated_at: nowIso
+    };
+}
+
+/**
+ * Taslağı olmayan veya bayatlamış `new` sorular için sınırlı sayıda taslak hazırlar.
+ * @param {object} repositories `createRepositories` çıktısı.
+ * @param {D1Database} database D1 bağlamı.
+ * @param {Array<object>} rows Soru satırları (liste çıktısı).
+ * @param {number} [nowMs] Geçerli zaman (ms).
+ * @returns {Promise<Map<string, object>>} Soru kimliğine göre yeni hazırlanan taslaklar.
+ */
+export async function ensureInquiryDrafts(repositories, database, rows, nowMs = Date.now()) {
+    const prepared = new Map();
+    for (const row of rows) {
+        if (prepared.size >= INQUIRY_DRAFT_BATCH_LIMIT) break;
+        if (row.status !== 'new') continue;
+        const generatedMs = row.reply_draft_generated_at ? Date.parse(row.reply_draft_generated_at) : NaN;
+        if (Number.isFinite(generatedMs) && nowMs - generatedMs < INQUIRY_DRAFT_MAX_AGE_MS) continue;
+        try {
+            prepared.set(row.id, await prepareInquiryDraft(repositories, database, row));
+        } catch {
+            // Taslak hazırlanamazsa liste yine açılır; soru elle yanıtlanır.
+        }
+    }
+    return prepared;
+}

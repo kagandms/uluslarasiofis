@@ -1,0 +1,551 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { INQUIRY_REPLY_TEXTS } from '../src/server/domain/inquiryReplyTexts.js';
+import {
+    INQUIRY_DRAFT_BATCH_LIMIT,
+    INQUIRY_DRAFT_MAX_AGE_MS,
+    comparePhones,
+    ensureInquiryDrafts,
+    prepareInquiryDraft
+} from '../src/server/services/inquiryDraftService.js';
+
+function createFakeRepositories({
+    byStudentNumber = new Map(),
+    activeByStudentNumber = new Map(),
+    referencesByPassport = new Map(),
+    trackableByReference = new Map(),
+    storedByReference = new Map(),
+    studentPhoneByReference = new Map(),
+    phoneHits = [],
+    nameHits = [],
+    physicalHits = [],
+    onSaveReplyDraft = null
+} = {}) {
+    const saveCalls = [];
+    const trackingCalls = [];
+    const storedCalls = [];
+    const phoneLookupCalls = [];
+    const nameLookupCalls = [];
+    const physicalLookupCalls = [];
+    const studentPhoneLookupCalls = [];
+
+    return {
+        saveCalls,
+        trackingCalls,
+        storedCalls,
+        phoneLookupCalls,
+        nameLookupCalls,
+        physicalLookupCalls,
+        studentPhoneLookupCalls,
+        repositories: {
+            applications: {
+                async findTrackableByStudentNumber(studentNumber) {
+                    return byStudentNumber.get(studentNumber) ?? null;
+                },
+                async findActiveByStudentNumber(studentNumber) {
+                    return activeByStudentNumber.get(studentNumber) ?? null;
+                },
+                async findTrackableReferenceNumbersByPassport(passportNumber) {
+                    return referencesByPassport.get(passportNumber) ?? [];
+                },
+                async findTrackableByReferenceNumber(referenceNumber) {
+                    trackingCalls.push(referenceNumber);
+                    return trackableByReference.get(referenceNumber) ?? null;
+                },
+                async findByReferenceNumber(referenceNumber) {
+                    storedCalls.push(referenceNumber);
+                    return storedByReference.get(referenceNumber) ?? null;
+                },
+                async findStudentPhoneByReferenceNumber(referenceNumber) {
+                    studentPhoneLookupCalls.push(referenceNumber);
+                    return studentPhoneByReference.get(referenceNumber) ?? null;
+                }
+            },
+            documents: {
+                async listStudentRequirements() {
+                    return [];
+                }
+            },
+            applicationNotes: {
+                async listLatestStudentDocumentMessages() {
+                    return new Map();
+                },
+                async readLatestStudentApplicationRejection() {
+                    return null;
+                }
+            },
+            inquiryPersonLookup: {
+                async findByPhone(phone) {
+                    phoneLookupCalls.push(phone);
+                    return typeof phoneHits === 'function' ? phoneHits(phone) : phoneHits;
+                },
+                async findByName(firstName, lastName) {
+                    nameLookupCalls.push({ firstName, lastName });
+                    return typeof nameHits === 'function' ? nameHits(firstName, lastName) : nameHits;
+                },
+                async findPhysicalByIdentifiers(identifiers) {
+                    physicalLookupCalls.push(identifiers);
+                    return typeof physicalHits === 'function' ? physicalHits(identifiers) : physicalHits;
+                }
+            },
+            officeInquiries: {
+                async saveReplyDraft(payload) {
+                    saveCalls.push(payload);
+                    if (onSaveReplyDraft) {
+                        await onSaveReplyDraft(payload);
+                    }
+                }
+            }
+        }
+    };
+}
+
+test('comparePhones matches across formatting variations, detects mismatches, and returns unknown for short or null inputs', () => {
+    assert.equal(comparePhones('+90 555 010 23 45', '05550102345'), 'match');
+    assert.equal(comparePhones('0 (555) 010-23-45', '+905550102345'), 'match');
+    assert.equal(comparePhones('5550102345', '0090 555 010 2345'), 'match');
+    assert.equal(comparePhones('1234567', '123-4567'), 'match');
+
+    assert.equal(comparePhones('+90 555 010 23 45', '05550109999'), 'mismatch');
+
+    assert.equal(comparePhones('123456', '05550102345'), 'unknown');
+    assert.equal(comparePhones('+90 555 010 23 45', '123456'), 'unknown');
+    assert.equal(comparePhones(null, '05550102345'), 'unknown');
+    assert.equal(comparePhones('05550102345', null), 'unknown');
+    assert.equal(comparePhones(undefined, ''), 'unknown');
+    assert.equal(comparePhones('not-a-phone', '05550102345'), 'unknown');
+});
+
+test('prepareInquiryDraft returns partial/no_identifier when message has no identifiers and phone/name lookup finds nothing', async () => {
+    const {
+        repositories,
+        saveCalls,
+        trackingCalls,
+        storedCalls,
+        phoneLookupCalls,
+        nameLookupCalls
+    } = createFakeRepositories();
+
+    const result = await prepareInquiryDraft(repositories, null, {
+        id: 'inq-no-id',
+        language: 'en',
+        message: 'Hello, when will my application be reviewed?',
+        phone: '+90 555 010 23 45',
+        first_name: 'Ali',
+        last_name: 'Yilmaz'
+    });
+
+    assert.equal(result.kind, 'partial');
+    assert.equal(result.reason, 'no_identifier');
+    assert.equal(result.phone_match, 'unknown');
+    assert.equal(result.match_source, null);
+    assert.equal(typeof result.text, 'string');
+    assert.ok(result.text.length > 0);
+    assert.ok(!Number.isNaN(Date.parse(result.generated_at)));
+
+    assert.equal(trackingCalls.length, 0);
+    assert.equal(storedCalls.length, 0);
+    assert.deepEqual(phoneLookupCalls, ['+90 555 010 23 45']);
+    assert.deepEqual(nameLookupCalls, [{ firstName: 'Ali', lastName: 'Yilmaz' }]);
+    assert.equal(saveCalls.length, 1);
+    assert.deepEqual(saveCalls[0], {
+        id: 'inq-no-id',
+        kind: 'partial',
+        reason: 'no_identifier',
+        text: result.text,
+        applicationId: null,
+        phoneMatch: 'unknown',
+        matchSource: null,
+        nowIso: result.generated_at
+    });
+});
+
+test('prepareInquiryDraft resolves unique phone hit with sent_to_migration and result_time message to ready/status_migration', async () => {
+    const { repositories, saveCalls, phoneLookupCalls, nameLookupCalls } = createFakeRepositories({
+        phoneHits: [{
+            source: 'online',
+            id: 'app-mig-1',
+            reference_number: 'ITU-23AB-45CD',
+            status: 'sent_to_migration',
+            updated_at: '2026-01-02T00:00:00.000Z'
+        }]
+    });
+
+    const result = await prepareInquiryDraft(repositories, null, {
+        id: 'inq-phone-hit',
+        language: 'tr',
+        message: 'Sonuçlar ne zaman çıkacak',
+        phone: '+90 555 010 23 45',
+        first_name: 'Ayşe',
+        last_name: 'Demir'
+    });
+
+    assert.equal(result.kind, 'ready');
+    assert.equal(result.reason, 'status_migration');
+    assert.equal(result.match_source, 'phone');
+    assert.equal(result.phone_match, 'match');
+    assert.ok(result.text.includes(INQUIRY_REPLY_TEXTS.migration.tr));
+
+    assert.deepEqual(phoneLookupCalls, ['+90 555 010 23 45']);
+    assert.equal(nameLookupCalls.length, 0);
+    assert.equal(saveCalls.length, 1);
+    assert.equal(saveCalls[0].kind, 'ready');
+    assert.equal(saveCalls[0].reason, 'status_migration');
+    assert.equal(saveCalls[0].applicationId, 'app-mig-1');
+    assert.equal(saveCalls[0].matchSource, 'phone');
+    assert.equal(saveCalls[0].phoneMatch, 'match');
+});
+
+test('prepareInquiryDraft returns manual/ambiguous_match when phone lookup returns two hits', async () => {
+    const { repositories, saveCalls, nameLookupCalls } = createFakeRepositories({
+        phoneHits: [
+            {
+                source: 'online',
+                id: 'app-1',
+                reference_number: 'ITU-23AB-45CD',
+                status: 'submitted',
+                updated_at: '2026-01-02T00:00:00.000Z'
+            },
+            {
+                source: 'online',
+                id: 'app-2',
+                reference_number: 'ITU-7HJK-8MNP',
+                status: 'under_review',
+                updated_at: '2026-01-01T00:00:00.000Z'
+            }
+        ]
+    });
+
+    const result = await prepareInquiryDraft(repositories, null, {
+        id: 'inq-phone-ambig',
+        language: 'tr',
+        message: 'Sonuçlar ne zaman çıkacak',
+        phone: '05550102345',
+        first_name: 'Ayşe',
+        last_name: 'Demir'
+    });
+
+    assert.equal(result.kind, 'manual');
+    assert.equal(result.reason, 'ambiguous_match');
+    assert.equal(result.match_source, 'phone');
+    assert.equal(result.phone_match, 'match');
+    assert.equal(nameLookupCalls.length, 0);
+    assert.equal(saveCalls.length, 1);
+    assert.equal(saveCalls[0].kind, 'manual');
+    assert.equal(saveCalls[0].reason, 'ambiguous_match');
+    assert.equal(saveCalls[0].applicationId, null);
+    assert.equal(saveCalls[0].matchSource, 'phone');
+    assert.equal(saveCalls[0].phoneMatch, 'match');
+});
+
+test('prepareInquiryDraft falls back to unique online name hit and reads stored phone by reference_number', async () => {
+    const {
+        repositories,
+        saveCalls,
+        phoneLookupCalls,
+        nameLookupCalls,
+        studentPhoneLookupCalls
+    } = createFakeRepositories({
+        phoneHits: [],
+        nameHits: [{
+            source: 'online',
+            id: 'app-name-1',
+            reference_number: 'ITU-23AB-45CD',
+            status: 'under_review',
+            updated_at: '2026-01-02T00:00:00.000Z'
+        }],
+        studentPhoneByReference: new Map([
+            ['ITU-23AB-45CD', '+90 555 010 23 45']
+        ])
+    });
+
+    const result = await prepareInquiryDraft(repositories, null, {
+        id: 'inq-name-hit',
+        language: 'tr',
+        message: 'Sonuçlar ne zaman çıkacak',
+        phone: '05550102345',
+        first_name: 'Mehmet',
+        last_name: 'Kaya'
+    });
+
+    assert.equal(result.kind, 'ready');
+    assert.equal(result.reason, 'status_review');
+    assert.equal(result.match_source, 'name');
+    assert.equal(result.phone_match, 'match');
+    assert.ok(result.text.includes(INQUIRY_REPLY_TEXTS.review.tr));
+
+    assert.deepEqual(phoneLookupCalls, ['05550102345']);
+    assert.deepEqual(nameLookupCalls, [{ firstName: 'Mehmet', lastName: 'Kaya' }]);
+    assert.deepEqual(studentPhoneLookupCalls, ['ITU-23AB-45CD']);
+    assert.equal(saveCalls.length, 1);
+    assert.equal(saveCalls[0].applicationId, 'app-name-1');
+    assert.equal(saveCalls[0].matchSource, 'name');
+    assert.equal(saveCalls[0].phoneMatch, 'match');
+});
+
+test('prepareInquiryDraft returns manual/ambiguous_match when phone lookup misses and name lookup returns two hits', async () => {
+    const { repositories, saveCalls, studentPhoneLookupCalls } = createFakeRepositories({
+        phoneHits: [],
+        nameHits: [
+            {
+                source: 'online',
+                id: 'app-name-1',
+                reference_number: 'ITU-23AB-45CD',
+                status: 'submitted',
+                updated_at: '2026-01-02T00:00:00.000Z'
+            },
+            {
+                source: 'physical',
+                id: 'phys-name-1',
+                reference_number: null,
+                status: 'sent_to_migration',
+                updated_at: '2026-01-01T00:00:00.000Z'
+            }
+        ]
+    });
+
+    const result = await prepareInquiryDraft(repositories, null, {
+        id: 'inq-name-ambig',
+        language: 'tr',
+        message: 'Sonuçlar ne zaman çıkacak',
+        phone: '05550102345',
+        first_name: 'Mehmet',
+        last_name: 'Kaya'
+    });
+
+    assert.equal(result.kind, 'manual');
+    assert.equal(result.reason, 'ambiguous_match');
+    assert.equal(result.match_source, 'name');
+    assert.equal(result.phone_match, 'unknown');
+    assert.equal(studentPhoneLookupCalls.length, 0);
+    assert.equal(saveCalls.length, 1);
+    assert.equal(saveCalls[0].kind, 'manual');
+    assert.equal(saveCalls[0].reason, 'ambiguous_match');
+    assert.equal(saveCalls[0].applicationId, null);
+    assert.equal(saveCalls[0].matchSource, 'name');
+    assert.equal(saveCalls[0].phoneMatch, 'unknown');
+});
+
+test('prepareInquiryDraft resolves unsent draft via student number to draft_application with matchSource student_number', async () => {
+    const { repositories, saveCalls } = createFakeRepositories({
+        activeByStudentNumber: new Map([
+            ['2024001234', {
+                id: 'app-draft-1',
+                status: 'draft',
+                student_phone: '+90 555 010 23 45'
+            }]
+        ])
+    });
+
+    const result = await prepareInquiryDraft(repositories, null, {
+        id: 'inq-draft-student',
+        language: 'tr',
+        message: 'Öğrenci numaram 2024001234, sonuçlar ne zaman çıkacak?',
+        phone: '05550102345'
+    });
+
+    assert.equal(result.kind, 'ready');
+    assert.equal(result.reason, 'draft_application');
+    assert.equal(result.match_source, 'student_number');
+    assert.equal(result.phone_match, 'match');
+    assert.ok(result.text.includes(INQUIRY_REPLY_TEXTS.unsubmittedDraft.tr));
+
+    assert.equal(saveCalls.length, 1);
+    assert.equal(saveCalls[0].kind, 'ready');
+    assert.equal(saveCalls[0].reason, 'draft_application');
+    assert.equal(saveCalls[0].applicationId, 'app-draft-1');
+    assert.equal(saveCalls[0].matchSource, 'student_number');
+    assert.equal(saveCalls[0].phoneMatch, 'match');
+});
+
+test('prepareInquiryDraft resolves physical record via student number and uses status body from the physical status', async () => {
+    const { repositories, saveCalls, physicalLookupCalls } = createFakeRepositories({
+        physicalHits: [{
+            source: 'physical',
+            id: 'phys-1',
+            reference_number: null,
+            status: 'sent_to_migration',
+            updated_at: '2026-01-03T00:00:00.000Z'
+        }]
+    });
+
+    const result = await prepareInquiryDraft(repositories, null, {
+        id: 'inq-physical-student',
+        language: 'tr',
+        message: 'Öğrenci numaram 2024005678, sonuçlar ne zaman çıkacak?',
+        phone: '05550102345'
+    });
+
+    assert.equal(result.kind, 'ready');
+    assert.equal(result.reason, 'status_migration');
+    assert.equal(result.match_source, 'student_number');
+    assert.equal(result.phone_match, 'unknown');
+    assert.ok(result.text.includes(INQUIRY_REPLY_TEXTS.migration.tr));
+
+    assert.equal(physicalLookupCalls.length, 1);
+    assert.deepEqual(physicalLookupCalls[0].studentNumbers, ['2024005678']);
+    assert.equal(saveCalls.length, 1);
+    assert.equal(saveCalls[0].kind, 'ready');
+    assert.equal(saveCalls[0].reason, 'status_migration');
+    assert.equal(saveCalls[0].applicationId, null);
+    assert.equal(saveCalls[0].matchSource, 'student_number');
+    assert.equal(saveCalls[0].phoneMatch, 'unknown');
+});
+
+test('prepareInquiryDraft falls through to phone/name lookup before returning partial/application_not_found when reference is not found anywhere', async () => {
+    const {
+        repositories,
+        saveCalls,
+        trackingCalls,
+        storedCalls,
+        phoneLookupCalls,
+        nameLookupCalls
+    } = createFakeRepositories();
+
+    const result = await prepareInquiryDraft(repositories, null, {
+        id: 'inq-missing-ref',
+        language: 'tr',
+        message: 'Başvuru kodum ITU-23AB-45CD, sonuçlar ne zaman çıkacak?',
+        phone: '05550102345',
+        first_name: 'Ayşe',
+        last_name: 'Demir'
+    });
+
+    assert.equal(result.kind, 'partial');
+    assert.equal(result.reason, 'application_not_found');
+    assert.equal(result.phone_match, 'unknown');
+    assert.deepEqual(trackingCalls, ['ITU-23AB-45CD']);
+    assert.deepEqual(storedCalls, ['ITU-23AB-45CD']);
+    assert.deepEqual(phoneLookupCalls, ['05550102345']);
+    assert.deepEqual(nameLookupCalls, [{ firstName: 'Ayşe', lastName: 'Demir' }]);
+    assert.equal(saveCalls.length, 1);
+    assert.equal(saveCalls[0].kind, 'partial');
+    assert.equal(saveCalls[0].reason, 'application_not_found');
+    assert.equal(saveCalls[0].applicationId, null);
+    assert.equal(saveCalls[0].phoneMatch, 'unknown');
+});
+
+test('prepareInquiryDraft returns manual/ambiguous_match when student number and passport resolve to two different references', async () => {
+    const { repositories, saveCalls, trackingCalls, storedCalls } = createFakeRepositories({
+        byStudentNumber: new Map([
+            ['2024001234', { reference_number: 'ITU-23AB-45CD' }]
+        ]),
+        referencesByPassport: new Map([
+            ['U12345678', ['ITU-7HJK-8MNP']]
+        ])
+    });
+
+    const result = await prepareInquiryDraft(repositories, null, {
+        id: 'inq-ambiguous',
+        language: 'en',
+        message: 'Student 2024001234, passport U12345678. Please check status.',
+        phone: '05550102345'
+    });
+
+    assert.equal(result.kind, 'manual');
+    assert.equal(result.reason, 'ambiguous_match');
+    assert.equal(result.phone_match, 'unknown');
+    assert.equal(result.match_source, 'student_number');
+    assert.equal(trackingCalls.length, 0);
+    assert.equal(storedCalls.length, 0);
+    assert.equal(saveCalls.length, 1);
+    assert.equal(saveCalls[0].kind, 'manual');
+    assert.equal(saveCalls[0].reason, 'ambiguous_match');
+    assert.equal(saveCalls[0].applicationId, null);
+    assert.equal(saveCalls[0].phoneMatch, 'unknown');
+    assert.equal(saveCalls[0].matchSource, 'student_number');
+});
+
+test('prepareInquiryDraft deduplicates the same reference found via both student number and passport into one candidate', async () => {
+    const { repositories, saveCalls, trackingCalls, storedCalls } = createFakeRepositories({
+        byStudentNumber: new Map([
+            ['2024001234', { reference_number: 'itu-23ab-45cd' }]
+        ]),
+        referencesByPassport: new Map([
+            ['U12345678', ['ITU-23AB-45CD']]
+        ]),
+        trackableByReference: new Map([
+            ['ITU-23AB-45CD', {
+                id: 'app-1',
+                status: 'submitted',
+                application_type: 'initial',
+                application_route: null,
+                is_under_18: 0,
+                created_at: '2026-01-01T00:00:00.000Z',
+                updated_at: '2026-01-02T00:00:00.000Z',
+                submitted_at: '2026-01-01T00:00:00.000Z'
+            }]
+        ]),
+        storedByReference: new Map([
+            ['ITU-23AB-45CD', {
+                id: 'app-1',
+                student_phone: '+90 555 010 23 45'
+            }]
+        ])
+    });
+
+    const result = await prepareInquiryDraft(repositories, null, {
+        id: 'inq-dedup',
+        language: 'en',
+        message: 'Student 2024001234 and passport U12345678, when will the result be ready?',
+        phone: '05550102345'
+    });
+
+    assert.equal(result.kind, 'ready');
+    assert.equal(result.reason, 'status_review');
+    assert.equal(result.phone_match, 'match');
+    assert.equal(result.match_source, 'student_number');
+    assert.deepEqual(trackingCalls, ['ITU-23AB-45CD']);
+    assert.deepEqual(storedCalls, ['ITU-23AB-45CD']);
+    assert.equal(saveCalls.length, 1);
+    assert.equal(saveCalls[0].applicationId, 'app-1');
+    assert.equal(saveCalls[0].phoneMatch, 'match');
+    assert.equal(saveCalls[0].matchSource, 'student_number');
+    assert.equal(saveCalls[0].kind, 'ready');
+    assert.equal(saveCalls[0].reason, 'status_review');
+});
+
+test('ensureInquiryDrafts skips non-new and fresh drafts, regenerates stale or missing ones, enforces batch limit, and continues on save errors', async () => {
+    const nowMs = Date.parse('2026-12-10T12:00:00.000Z');
+    const freshIso = new Date(nowMs - (INQUIRY_DRAFT_MAX_AGE_MS - 1)).toISOString();
+    const staleIso = new Date(nowMs - INQUIRY_DRAFT_MAX_AGE_MS).toISOString();
+
+    const rows = [
+        { id: 'answered-row', status: 'answered', language: 'en', message: 'Hello', phone: null, reply_draft_generated_at: null },
+        { id: 'fresh-row', status: 'new', language: 'en', message: 'Hello', phone: null, reply_draft_generated_at: freshIso },
+        { id: 'stale-row', status: 'new', language: 'en', message: 'Hello', phone: null, reply_draft_generated_at: staleIso },
+        { id: 'failing-row', status: 'new', language: 'en', message: 'Hello', phone: null, reply_draft_generated_at: null }
+    ];
+
+    for (let i = 1; i <= INQUIRY_DRAFT_BATCH_LIMIT + 2; i += 1) {
+        rows.push({
+            id: `batch-row-${i}`,
+            status: 'new',
+            language: 'en',
+            message: 'Hello',
+            phone: null,
+            reply_draft_generated_at: null
+        });
+    }
+
+    const { repositories, saveCalls } = createFakeRepositories({
+        onSaveReplyDraft(payload) {
+            if (payload.id === 'failing-row') {
+                throw new Error('Synthetic D1 write failure');
+            }
+        }
+    });
+
+    const prepared = await ensureInquiryDrafts(repositories, null, rows, nowMs);
+
+    assert.equal(prepared.has('answered-row'), false);
+    assert.equal(prepared.has('fresh-row'), false);
+    assert.equal(prepared.has('stale-row'), true);
+    assert.equal(prepared.has('failing-row'), false);
+    assert.equal(prepared.size, INQUIRY_DRAFT_BATCH_LIMIT);
+
+    // 1 stale + 1 failing + 11 batch rows = 13 save attempts, 12 succeeded
+    assert.equal(saveCalls.length, INQUIRY_DRAFT_BATCH_LIMIT + 1);
+    assert.equal(prepared.has(`batch-row-${INQUIRY_DRAFT_BATCH_LIMIT - 1}`), true);
+    assert.equal(prepared.has(`batch-row-${INQUIRY_DRAFT_BATCH_LIMIT}`), false);
+});

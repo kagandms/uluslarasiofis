@@ -17,7 +17,9 @@ export function createOfficeInquiryRepository(database) {
                    inquiries.email, inquiries.message, inquiries.language, inquiries.status,
                    staff.display_name AS handled_by_name, inquiries.handled_at,
                    inquiries.staff_note, note_staff.display_name AS staff_note_updated_by_name,
-                   inquiries.staff_note_updated_at, inquiries.created_at
+                   inquiries.staff_note_updated_at, inquiries.created_at,
+                   inquiries.reply_draft_kind, inquiries.reply_draft_reason, inquiries.reply_draft_text,
+                   inquiries.reply_draft_phone_match, inquiries.reply_draft_match_source, inquiries.reply_draft_generated_at
             FROM office_inquiries AS inquiries
             LEFT JOIN staff_users AS staff ON staff.id = inquiries.handled_by_staff_id
             LEFT JOIN staff_users AS note_staff ON note_staff.id = inquiries.staff_note_updated_by_staff_id
@@ -66,7 +68,9 @@ export function createOfficeInquiryRepository(database) {
                        inquiries.email, inquiries.message, inquiries.language, inquiries.status,
                        staff.display_name AS handled_by_name, inquiries.handled_at,
                        inquiries.staff_note, note_staff.display_name AS staff_note_updated_by_name,
-                       inquiries.staff_note_updated_at, inquiries.created_at
+                       inquiries.staff_note_updated_at, inquiries.created_at,
+                   inquiries.reply_draft_kind, inquiries.reply_draft_reason, inquiries.reply_draft_text,
+                   inquiries.reply_draft_phone_match, inquiries.reply_draft_match_source, inquiries.reply_draft_generated_at
                 FROM office_inquiries AS inquiries
                 LEFT JOIN staff_users AS staff ON staff.id = inquiries.handled_by_staff_id
                 LEFT JOIN staff_users AS note_staff ON note_staff.id = inquiries.staff_note_updated_by_staff_id
@@ -81,6 +85,21 @@ export function createOfficeInquiryRepository(database) {
          * Duruma göre toplam soru sayılarını döndürür.
          * @returns {Promise<{new: number, answered: number}>} Durum sayıları.
          */
+        /**
+         * Soru için hazırlanan personel yanıt taslağını kaydeder. Yalnızca `new` durumundaki soruya yazar.
+         * @param {{id: string, kind: 'ready'|'partial'|'manual', reason: string, text: string, applicationId?: string|null, phoneMatch?: 'match'|'mismatch'|'unknown', matchSource?: string|null, nowIso?: string}} input Taslak alanları.
+         * @returns {Promise<boolean>} Kayıt güncellendiyse true.
+         */
+        async saveReplyDraft({ id, kind, reason, text, applicationId = null, phoneMatch = 'unknown', matchSource = null, nowIso = new Date().toISOString() }) {
+            const result = await database.prepare(`
+                UPDATE office_inquiries
+                SET reply_draft_kind = ?, reply_draft_reason = ?, reply_draft_text = ?,
+                    reply_draft_application_id = ?, reply_draft_phone_match = ?, reply_draft_match_source = ?, reply_draft_generated_at = ?
+                WHERE id = ? AND status = 'new'
+            `).bind(kind, reason, text, applicationId, phoneMatch, matchSource, nowIso, id).run();
+            return result.meta?.changes === 1;
+        },
+
         async countByStatus() {
             const result = await database.prepare(`
                 SELECT status, COUNT(*) AS total

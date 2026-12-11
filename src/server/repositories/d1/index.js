@@ -10,6 +10,7 @@ import { createMigrationSyncRepository } from './migrationSyncRepository.js';
 import { createMissingDocumentRepository } from './missingDocumentRepository.js';
 import { createResubmissionUploadRepository } from './resubmissionUploadRepository.js';
 import { createNotificationRepository } from './notificationRepository.js';
+import { createInquiryPersonLookupRepository } from './inquiryPersonLookupRepository.js';
 import { createOfficeInquiryRepository } from './officeInquiryRepository.js';
 import { createRateLimitRepository } from './rateLimitRepository.js';
 import { createSessionRepository } from './sessionRepository.js';
@@ -39,6 +40,7 @@ export function createD1Repositories(database) {
         resubmissionUploads: createResubmissionUploadRepository(database),
         notifications: createNotificationRepository(database),
         officeInquiries: createOfficeInquiryRepository(database),
+        inquiryPersonLookup: createInquiryPersonLookupRepository(database),
         rateLimits: createRateLimitRepository(database),
         sessions: createSessionRepository(database),
         staff: createStaffRepository(database),

@@ -8,6 +8,7 @@ import {
     validateInquiryStatusUpdateBody
 } from '../domain/officeInquiry.js';
 import { readJsonBody } from '../http/requestBody.js';
+import { ensureInquiryDrafts } from '../services/inquiryDraftService.js';
 import { createRepositories, requireMethod, requireSameOrigin } from './shared.js';
 
 const STAFF_ROLES = Object.freeze(['reviewer', 'admin']);
@@ -24,13 +25,28 @@ export async function listStaffInquiries(request, environment) {
     await requireStaff(request, environment, STAFF_ROLES);
     const { searchParams } = new URL(request.url);
     const { status, limit } = validateInquiryListQuery(searchParams);
-    const { officeInquiries } = createRepositories(environment);
+    const repositories = createRepositories(environment);
+    const { officeInquiries } = repositories;
     const [rows, counts] = await Promise.all([
         officeInquiries.list({ status, limit }),
         officeInquiries.countByStatus()
     ]);
+    const drafts = await ensureInquiryDrafts(repositories, environment.DB, rows);
     return {
-        items: rows.map(createInquiryDto),
+        items: rows.map((row) => {
+            const draft = drafts.get(row.id);
+            return createInquiryDto(draft
+                ? {
+                    ...row,
+                    reply_draft_kind: draft.kind,
+                    reply_draft_reason: draft.reason,
+                    reply_draft_text: draft.text,
+                    reply_draft_phone_match: draft.phone_match,
+                    reply_draft_match_source: draft.match_source,
+                    reply_draft_generated_at: draft.generated_at
+                }
+                : row);
+        }),
         counts
     };
 }

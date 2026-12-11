@@ -138,8 +138,134 @@ export function mountInquiryManager(rootElement, { fetcher } = {}) {
         staleNoteIds: new Set(),
         orphanedNoteDraft: null,
         pendingIds: new Set(),
+        replyEdits: new Map(),
+        draftRetries: 0,
+        draftRetryTimer: null,
         requestSeq: 0
     };
+
+    const REPLY_DRAFT_KIND_LABELS = {
+        ready: 'Taslak hazır',
+        partial: 'Taslak kısmi',
+        manual: 'Elle bakılacak'
+    };
+    const REPLY_DRAFT_REASON_LABELS = {
+        status_migration: 'Başvuru Göç İdaresi\'ne gönderilmiş; süre Göç İdaresi\'ne bağlı metni hazır.',
+        status_review: 'Başvuru ofiste inceleniyor; durum metni hazır.',
+        status_resubmission: 'Başvuruda yeniden yüklenecek belge var; yönerge hazır.',
+        topic_cancel_active: 'İptal talebi; başvuru Göç İdaresi\'nde aktif, silmeye gerek olmadığı metni hazır.',
+        topic_police: 'Polise/yetkililere gösterilecek belge sorusu; tebligat belgesi metni hazır.',
+        topic_immigration_sms: 'Göç İdaresi eksik evrak bildirimi; ofise gelme metni hazır.',
+        topic_upload: 'Belge yükleme / oturum sorunu; yönerge hazır.',
+        draft_application: 'Başvuru gönderilmemiş taslak halinde; devam etme yönergesi hazır.',
+        status_needs_staff: 'Başvuru bulundu ama bu durum için hazır metin yok; devamını siz yazın.',
+        needs_staff_topic: 'Bu konu için hazır metin yok (tür düzeltme / ödeme vb.); devamını siz yazın.',
+        application_not_found: 'Mesajdaki numarayla başvuru bulunamadı; numara isteniyor.',
+        no_identifier: 'Telefon, ad-soyad ve mesajdaki numarayla kayıt bulunamadı; numara isteniyor.',
+        ambiguous_match: 'Birden fazla kayıt eşleşti; yanıtı elle tamamlayın.',
+        application_found: 'Başvuru bulundu.'
+    };
+    const REPLY_DRAFT_SOURCE_LABELS = {
+        reference: 'Başvuru numarasıyla bulundu',
+        student_number: 'Öğrenci numarasıyla bulundu',
+        passport: 'Pasaport numarasıyla bulundu',
+        phone: 'Telefonla bulundu',
+        name: 'Ad-soyad ile bulundu; kişiyi doğrulayın'
+    };
+
+    function currentReplyText(item) {
+        if (state.replyEdits.has(item.id)) return state.replyEdits.get(item.id);
+        return String(item.reply_draft?.text || '');
+    }
+
+    function openWhatsAppWeb(phone, text) {
+        const digits = String(phone || '').replace(/\D/gu, '');
+        if (!digits) return;
+        const url = `https://web.whatsapp.com/send?phone=${digits}&text=${encodeURIComponent(text)}`;
+        // Aynı adlı sekme yeniden kullanılır: WhatsApp Web açıksa o sekmeye geçilir.
+        const opened = document.defaultView?.open(url, 'whatsapp-web');
+        opened?.focus?.();
+    }
+
+    function createReplyDraftBlock(item) {
+        const draft = item.reply_draft;
+        const block = document.createElement('div');
+        block.className = 'staff-inquiry-draft';
+        if (!draft) {
+            const waiting = document.createElement('p');
+            waiting.className = 'staff-inquiry-draft-waiting';
+            waiting.textContent = 'Yanıt taslağı hazırlanıyor…';
+            block.append(waiting);
+            return block;
+        }
+        block.dataset.draftKind = String(draft.kind || '');
+
+        const head = document.createElement('div');
+        head.className = 'staff-inquiry-draft-head';
+        const badge = document.createElement('span');
+        badge.className = `staff-inquiry-draft-badge is-${String(draft.kind || 'manual')}`;
+        badge.textContent = REPLY_DRAFT_KIND_LABELS[draft.kind] || 'Taslak';
+        const reason = document.createElement('span');
+        reason.className = 'staff-inquiry-draft-reason';
+        reason.textContent = REPLY_DRAFT_REASON_LABELS[draft.reason] || '';
+        head.append(badge, reason);
+        block.append(head);
+
+        if (draft.match_source && REPLY_DRAFT_SOURCE_LABELS[draft.match_source]) {
+            const source = document.createElement('p');
+            source.className = draft.match_source === 'name'
+                ? 'staff-inquiry-draft-warning'
+                : 'staff-inquiry-draft-reason';
+            source.textContent = REPLY_DRAFT_SOURCE_LABELS[draft.match_source];
+            block.append(source);
+        }
+
+        if (draft.kind === 'manual') {
+            const warn = document.createElement('p');
+            warn.className = 'staff-inquiry-draft-warning';
+            warn.textContent = 'Topya bu soru için güvenli bir yanıt hazırlayamadı. Yalnızca selamlama ve soru alıntısı var; devamını siz yazın.';
+            block.append(warn);
+        }
+        if (draft.phone_match === 'mismatch') {
+            const warn = document.createElement('p');
+            warn.className = 'staff-inquiry-draft-warning';
+            warn.textContent = 'Dikkat: formdaki telefon, başvuruda kayıtlı telefonla uyuşmuyor. Göndermeden önce başvurudaki numarayı kontrol edin.';
+            block.append(warn);
+        }
+
+        const textarea = document.createElement('textarea');
+        textarea.className = 'staff-inquiry-draft-text';
+        textarea.rows = 8;
+        textarea.maxLength = 4000;
+        textarea.dataset.inquiryId = String(item.id || '');
+        textarea.setAttribute('aria-label', 'WhatsApp yanıt taslağı');
+        textarea.value = currentReplyText(item);
+        textarea.addEventListener('input', () => {
+            state.replyEdits.set(item.id, textarea.value);
+        });
+        block.append(textarea);
+
+        const sendButton = document.createElement('button');
+        sendButton.type = 'button';
+        sendButton.className = 'btn btn-primary staff-inquiry-draft-send';
+        sendButton.dataset.action = 'open-whatsapp-web-draft';
+        sendButton.textContent = "WhatsApp Web'de aç";
+        sendButton.addEventListener('click', () => {
+            openWhatsAppWeb(item.phone, textarea.value);
+        });
+        block.append(sendButton);
+        return block;
+    }
+
+    function scheduleDraftRetry() {
+        const waiting = state.activeTab === 'new' && state.items.some((item) => item.status === 'new' && !item.reply_draft);
+        if (!waiting || state.draftRetries >= 3 || state.draftRetryTimer) return;
+        state.draftRetries += 1;
+        state.draftRetryTimer = setTimeout(() => {
+            state.draftRetryTimer = null;
+            void loadInquiries(state.activeTab, { silentError: true });
+        }, 2500);
+    }
 
     function updateHomeBadges() {
         const newCount = state.counts.new;
@@ -233,7 +359,7 @@ export function mountInquiryManager(rootElement, { fetcher } = {}) {
             contacts.append(telLink);
         }
 
-        const draftText = buildInquiryDraft({
+        const draftText = item.reply_draft?.text || buildInquiryDraft({
             language: item.language,
             message: item.message
         });
@@ -308,6 +434,9 @@ export function mountInquiryManager(rootElement, { fetcher } = {}) {
         }
 
         card.append(header, message, contacts);
+        if (item.status === 'new') {
+            card.append(createReplyDraftBlock(item));
+        }
 
         if (item.status === 'answered' && (item.handled_by_name || item.handled_at)) {
             const handled = document.createElement('p');
@@ -690,6 +819,8 @@ export function mountInquiryManager(rootElement, { fetcher } = {}) {
             state.items = Array.isArray(payload?.items) ? payload.items : [];
             state.counts = normalizeCounts(payload?.counts);
             updateHomeBadges();
+            if (state.items.every((item) => item.status !== 'new' || item.reply_draft)) state.draftRetries = 0;
+            scheduleDraftRetry();
             return true;
         } catch (error) {
             if (seq !== state.requestSeq) return false;
@@ -912,6 +1043,7 @@ export function mountInquiryManager(rootElement, { fetcher } = {}) {
     return {
         refresh: (status = state.activeTab) => loadInquiries(status),
         destroy() {
+            if (state.draftRetryTimer) clearTimeout(state.draftRetryTimer);
             document.removeEventListener('workspace:view-changed', handleWorkspaceViewChanged);
             rootElement.removeEventListener('keydown', handleKeydown);
         }

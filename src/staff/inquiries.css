@@ -479,3 +479,67 @@ body.dark-mode .staff-inquiry-delete-btn {
         flex: 1 1 auto;
     }
 }
+
+/* Yanıt taslağı: kurallarla hazırlanan, personelin kontrol edip gönderdiği WhatsApp metni. */
+.staff-inquiry-draft {
+    display: grid;
+    gap: 0.5rem;
+    padding: 0.7rem 0.85rem;
+    border: 1px solid var(--card-border);
+    border-radius: 10px;
+    background: var(--bg-color);
+}
+
+.staff-inquiry-draft-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.staff-inquiry-draft-badge {
+    padding: 0.15rem 0.55rem;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: #fff;
+    background: #5f6b7a;
+}
+
+.staff-inquiry-draft-badge.is-ready { background: #1f7a4d; }
+.staff-inquiry-draft-badge.is-partial { background: #a86a00; }
+.staff-inquiry-draft-badge.is-manual { background: #a32035; }
+
+.staff-inquiry-draft-reason,
+.staff-inquiry-draft-waiting {
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: 0.82rem;
+}
+
+.staff-inquiry-draft-warning {
+    margin: 0;
+    padding: 0.4rem 0.6rem;
+    border-radius: 8px;
+    border: 1px solid #d9a441;
+    background: color-mix(in srgb, #d9a441 14%, var(--bg-color));
+    color: var(--text-primary);
+    font-size: 0.85rem;
+}
+
+.staff-inquiry-draft-text {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 0.6rem 0.7rem;
+    border: 1px solid var(--card-border);
+    border-radius: 8px;
+    background: var(--card-bg);
+    color: var(--text-primary);
+    font: inherit;
+    line-height: 1.45;
+    resize: vertical;
+}
+
+.staff-inquiry-draft-send {
+    justify-self: start;
+}
