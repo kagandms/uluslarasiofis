@@ -777,3 +777,12 @@ test('detail banner trusts a fresh summary over a stale queue row after "Evrak t
     const fallback = createMissingDocumentDetailBanner(document, null, { queueItem: { missingDocumentOpen: true } });
     assert.match(fallback.textContent, /Eksik evrak açık/);
 });
+
+test('dark-mode styles override secondary/outline buttons and set dark color-scheme for missing-documents dialog', () => {
+    const indexCss = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
+    const missingCss = readFileSync(new URL('../src/staff/missingDocuments.css', import.meta.url), 'utf8');
+    assert.match(indexCss, /body\.dark-mode\s*\{[^}]*color-scheme:\s*dark/s);
+    assert.match(indexCss, /body\.dark-mode\s+\.btn-secondary\s*\{[^}]*background:/s);
+    assert.match(indexCss, /body\.dark-mode\s+\.btn-outline\s*\{[^}]*background:/s);
+    assert.match(missingCss, /body\.dark-mode\s+\.missing-doc-dialog\s*\{[^}]*color-scheme:\s*dark/s);
+});

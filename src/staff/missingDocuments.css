@@ -147,6 +147,10 @@ body.dark-mode .staff-reminder-filter-chip:has(input:checked) {
     backdrop-filter: blur(2px);
 }
 
+body.dark-mode .missing-doc-dialog {
+    color-scheme: dark;
+}
+
 .missing-doc-card {
     display: flex;
     flex-direction: column;

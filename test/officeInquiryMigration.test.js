@@ -48,7 +48,9 @@ test('office_inquiries migration 0045 exists without version collision and creat
     assert.deepEqual(columns, [
         'id', 'first_name', 'last_name', 'phone', 'email', 'message',
         'language', 'status', 'handled_by_staff_id', 'handled_at', 'created_at', 'updated_at',
-        'staff_note', 'staff_note_updated_by_staff_id', 'staff_note_updated_at'
+        'staff_note', 'staff_note_updated_by_staff_id', 'staff_note_updated_at',
+        'reply_draft_kind', 'reply_draft_reason', 'reply_draft_text', 'reply_draft_application_id',
+        'reply_draft_phone_match', 'reply_draft_match_source', 'reply_draft_generated_at'
     ]);
     assert.ok(indexes.includes('idx_office_inquiries_status_created'));
 });

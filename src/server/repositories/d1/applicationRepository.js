@@ -532,6 +532,40 @@ export function createApplicationRepository(database) {
                 LIMIT 1
             `).bind(normalizedStudentNumber).first();
         },
+        /**
+         * Pasaport numarasına uyan, taslak olmayan ve silinmemiş başvuruların başvuru numaralarını döndürür.
+         * @param {string} passportNumber Aday pasaport numarası.
+         * @returns {Promise<string[]>} En çok 3 başvuru numarası.
+         */
+        async findTrackableReferenceNumbersByPassport(passportNumber) {
+            if (typeof passportNumber !== 'string' || !passportNumber.trim()) return [];
+            const result = await database.prepare(`
+                SELECT applications.reference_number
+                FROM applications
+                WHERE upper(trim(applications.passport_number)) = ?
+                  AND applications.reference_number IS NOT NULL
+                  AND applications.status <> 'draft'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM application_deletions
+                      WHERE application_deletions.application_id = applications.id
+                  )
+                ORDER BY applications.updated_at DESC
+                LIMIT 3
+            `).bind(passportNumber.trim().toUpperCase()).all();
+            return (result.results ?? []).map((row) => row.reference_number);
+        },
+        /**
+         * Başvuruda kayıtlı öğrenci telefonunu yalnızca personel karşılaştırması için okur.
+         * @param {string} referenceNumber ITU başvuru numarası.
+         * @returns {Promise<string|null>} Kayıtlı telefon veya null.
+         */
+        async findStudentPhoneByReferenceNumber(referenceNumber) {
+            if (typeof referenceNumber !== 'string') return null;
+            const row = await database.prepare(
+                'SELECT student_phone FROM applications WHERE upper(reference_number) = ? LIMIT 1'
+            ).bind(referenceNumber.trim().toUpperCase()).first();
+            return row?.student_phone ?? null;
+        },
         async hasOtherActiveApplicationForPassportIdentity(passportNumber, dateOfBirth, applicationId) {
             if (typeof passportNumber !== 'string' || !passportNumber.trim() || !dateOfBirth) return false;
             const normalizedPassportNumber = passportNumber.trim().toUpperCase();

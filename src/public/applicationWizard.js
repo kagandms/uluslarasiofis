@@ -1,6 +1,7 @@
 import { ACCOMMODATION_TYPES, DOCUMENT_ANSWER_FIELDS, DOCUMENT_ANSWER_OPTIONS, listRequiredDocumentAnswers, listMissingDocumentAnswers } from '../shared/document-conditions.js';
 import { PUBLIC_MESSAGES, SESSION3_MESSAGES, SUPPORTED_LOCALES } from './i18n/messages.js';
 import { createDraftAutosave } from './draftAutosave.js';
+import { showReferenceNumberNotice } from './referenceNumberNotice.js';
 import { createPhoneField } from './phoneField.js';
 import { createNationalityField } from './nationalityField.js';
 import { PILOT_UX_MESSAGES } from './i18n/pilotUxMessages.js';
@@ -2112,6 +2113,7 @@ async function saveStep(root, state, api) {
     state.isAdvancing = true;
     const hideStepWait = scheduleStepWaitOverlay(root.ownerDocument, readActiveLocale(root.ownerDocument));
     let failureStage = 'application_save';
+    let referenceNotice = null;
     try {
         let justCreatedDraft = false;
         if (state.step === 0 && !state.application) {
@@ -2160,6 +2162,13 @@ async function saveStep(root, state, api) {
             failureStage = 'requirements_refresh';
             await refreshRequirements(state, api);
         }
+        if (justCreatedDraft) {
+            // Numara bu "Devam et" ile oluştu; Topi öğrenciden numarayı kaydetmesini ister.
+            referenceNotice = {
+                referenceNumber: state.application.reference_number || state.application.access_credentials?.reference_number || '',
+                email: fields.student_email || state.application.student_email || ''
+            };
+        }
         state.step = Math.min(state.step + 1, STEP_KEYS.length - 1);
         rememberWizardStep(root.ownerDocument.defaultView, state.application, state.step);
         state._animateNextRender = true;
@@ -2189,6 +2198,12 @@ async function saveStep(root, state, api) {
         hideStepWait();
         state.isAdvancing = false;
         renderWizard(root, state);
+        if (referenceNotice?.referenceNumber) {
+            showReferenceNumberNotice(root.ownerDocument, {
+                ...referenceNotice,
+                locale: readActiveLocale(root.ownerDocument)
+            });
+        }
     }
 }
 

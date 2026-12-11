@@ -479,3 +479,139 @@ body.dark-mode .staff-inquiry-delete-btn {
         flex: 1 1 auto;
     }
 }
+
+/* Yanıt taslağı: kurallarla hazırlanan, personelin kontrol edip gönderdiği WhatsApp metni. */
+.staff-inquiry-draft {
+    display: grid;
+    gap: 0.5rem;
+    padding: 0.7rem 0.85rem;
+    border: 1px solid var(--card-border);
+    border-radius: 10px;
+    background: var(--bg-color);
+}
+
+.staff-inquiry-draft-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.staff-inquiry-draft-badge {
+    padding: 0.15rem 0.55rem;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: #fff;
+    background: #5f6b7a;
+}
+
+.staff-inquiry-draft-badge.is-ready { background: #1f7a4d; }
+.staff-inquiry-draft-badge.is-partial { background: #a86a00; }
+.staff-inquiry-draft-badge.is-manual { background: #a32035; }
+
+.staff-inquiry-draft-reason,
+.staff-inquiry-draft-waiting {
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: 0.82rem;
+}
+
+.staff-inquiry-draft-warning {
+    margin: 0;
+    padding: 0.4rem 0.6rem;
+    border-radius: 8px;
+    border: 1px solid #d9a441;
+    background: color-mix(in srgb, #d9a441 14%, var(--bg-color));
+    color: var(--text-primary);
+    font-size: 0.85rem;
+}
+
+.staff-inquiry-draft-text {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 0.6rem 0.7rem;
+    border: 1px solid var(--card-border);
+    border-radius: 8px;
+    background: var(--card-bg);
+    color: var(--text-primary);
+    font: inherit;
+    line-height: 1.45;
+    resize: vertical;
+}
+
+.staff-inquiry-draft-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.55rem;
+}
+
+.staff-inquiry-draft-send {
+    justify-self: start;
+}
+
+.staff-inquiry-ai-suggestion {
+    display: grid;
+    gap: 0.45rem;
+    padding: 0.65rem 0.8rem;
+    border: 1px dashed #3b6ea5;
+    border-radius: 9px;
+    background: color-mix(in srgb, #3b6ea5 9%, var(--card-bg));
+}
+
+.staff-inquiry-ai-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+}
+
+.staff-inquiry-ai-badge {
+    padding: 0.12rem 0.5rem;
+    border-radius: 999px;
+    background: #2b5c8f;
+    color: #fff;
+    font-size: 0.72rem;
+    font-weight: 700;
+}
+
+.staff-inquiry-ai-hint {
+    color: var(--text-secondary);
+    font-size: 0.78rem;
+}
+
+.staff-inquiry-ai-text {
+    margin: 0;
+    color: var(--text-primary);
+    font-size: 0.88rem;
+    line-height: 1.48;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.staff-inquiry-ai-apply {
+    justify-self: start;
+}
+
+.staff-inquiry-ai-error {
+    margin: 0;
+    padding: 0.45rem 0.65rem;
+    border: 1px solid #f5b7b1;
+    border-radius: 8px;
+    background: #fdf2f2;
+    color: #9b1c1c;
+    font-size: 0.82rem;
+    font-weight: 600;
+}
+
+body.dark-mode .staff-inquiry-ai-suggestion {
+    border-color: #5b8fc7;
+    background: color-mix(in srgb, #3b6ea5 18%, var(--card-bg));
+}
+
+body.dark-mode .staff-inquiry-ai-error {
+    border-color: #70404c;
+    background: #3d222a;
+    color: #f2bac5;
+}

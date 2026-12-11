@@ -148,7 +148,7 @@ test('GET /api/staff/inquiries lists inquiries with counts, filters by status, a
     assert.deepEqual(allPayload.items.map((item) => item.id), ['inq-3', 'inq-2', 'inq-1']);
     assert.deepEqual(Object.keys(allPayload.items[0]).sort(), [
         'created_at', 'email', 'first_name', 'handled_at', 'handled_by_name',
-        'id', 'language', 'last_name', 'message', 'phone',
+        'id', 'language', 'last_name', 'message', 'phone', 'reply_draft',
         'staff_note', 'staff_note_updated_at', 'staff_note_updated_by_name', 'status'
     ]);
 
@@ -478,4 +478,72 @@ test('public POST /api/public/inquiries response has no note fields and rejects 
     }), environment);
     assert.equal(injectedResponse.status, 400);
     assert.equal((await injectedResponse.json()).error.code, 'VALIDATION_ERROR');
+});
+
+test('POST /api/staff/inquiries/:id/ai-suggestion requires auth and same-origin, passes only question text, and handles missing AI', async () => {
+    const { environment, database } = createEnvironment();
+    const reviewerCookie = await seedStaff(environment, database, {
+        id: 'reviewer-ai',
+        username: 'reviewer-ai',
+        displayName: 'AI Görevli'
+    });
+    await seedInquiry(database, {
+        id: 'inq-ai-1',
+        firstName: 'GizliAd',
+        lastName: 'GizliSoyad',
+        phone: '+905559998877',
+        email: 'gizli@example.edu',
+        message: '1 aylık yerine 1 yıllık seçmek istiyordum nasıl düzeltebilirim?',
+        language: 'ru'
+    });
+
+    const unauth = await worker.fetch(createRequest('/api/staff/inquiries/inq-ai-1/ai-suggestion', {
+        method: 'POST'
+    }), environment);
+    assert.equal(unauth.status, 401);
+
+    const crossOrigin = await worker.fetch(createRequest('/api/staff/inquiries/inq-ai-1/ai-suggestion', {
+        method: 'POST',
+        cookie: reviewerCookie,
+        origin: 'https://attacker.test'
+    }), environment);
+    assert.equal(crossOrigin.status, 403);
+
+    const notFound = await worker.fetch(createRequest('/api/staff/inquiries/nonexistent/ai-suggestion', {
+        method: 'POST',
+        cookie: reviewerCookie
+    }), environment);
+    assert.equal(notFound.status, 404);
+
+    // Without AI binding, returns clean 503.
+    const noAi = await worker.fetch(createRequest('/api/staff/inquiries/inq-ai-1/ai-suggestion', {
+        method: 'POST',
+        cookie: reviewerCookie
+    }), environment);
+    assert.equal(noAi.status, 503);
+    assert.equal((await noAi.json()).error.code, 'AI_SUGGESTION_UNAVAILABLE');
+
+    // With mocked AI binding, only the question text is passed and suggestion is returned.
+    const aiCalls = [];
+    const envWithAi = {
+        ...environment,
+        AI: {
+            async run(model, payload) {
+                aiCalls.push({ model, payload });
+                return { response: 'Süre bilgisinin incelenmesi için ofisimizle iletişime geçebilirsiniz.' };
+            }
+        }
+    };
+    const okResponse = await worker.fetch(createRequest('/api/staff/inquiries/inq-ai-1/ai-suggestion', {
+        method: 'POST',
+        cookie: reviewerCookie
+    }), envWithAi);
+    assert.equal(okResponse.status, 200);
+    const payload = await okResponse.json();
+    assert.equal(payload.language, 'tr');
+    assert.equal(payload.suggestion, 'Süre bilgisinin incelenmesi için ofisimizle iletişime geçebilirsiniz.');
+    const sent = JSON.stringify(aiCalls[0].payload);
+    assert.equal(sent.includes('GizliAd'), false);
+    assert.equal(sent.includes('5559998877'), false);
+    assert.equal(sent.includes('gizli@example.edu'), false);
 });

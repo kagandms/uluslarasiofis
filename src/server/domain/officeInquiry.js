@@ -279,6 +279,16 @@ export function createInquiryDto(row) {
         staff_note: row.staff_note ?? null,
         staff_note_updated_by_name: row.staff_note_updated_by_name ?? null,
         staff_note_updated_at: row.staff_note_updated_at ?? null,
-        created_at: row.created_at
+        created_at: row.created_at,
+        reply_draft: row.reply_draft_generated_at
+            ? {
+                kind: row.reply_draft_kind,
+                reason: row.reply_draft_reason,
+                text: row.reply_draft_text,
+                phone_match: row.reply_draft_phone_match ?? 'unknown',
+                match_source: row.reply_draft_match_source ?? null,
+                generated_at: row.reply_draft_generated_at
+            }
+            : null
     };
 }
