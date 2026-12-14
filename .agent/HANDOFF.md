@@ -1,13 +1,13 @@
 # HANDOFF
 
-> Public repository: keep every entry public-safe (see `AGENTS.md` → redaction rule). Updated at the end of each session. Last update: 2026-12-11 · Antigravity (Gemini 4 Neon)
+> Public repository: keep every entry public-safe (see `AGENTS.md` → redaction rule). Updated at the end of each session. Last update: 2026-12-14 · Claude (status correction only)
 
 ## 1. Aktif Branch ve Son Commit
-- Worktree: `.claude/worktrees/yeni-domain-gorunurluk-35fcae` (sibling of the main checkout). Branch: `agent/inquiry-reply-drafts` (cut from `production` at `c61aba5`; Draft PR into `production`).
-- Nothing is released; nothing touched `production`.
+- `production` at `27efa1f` (Merge PR #101). The reply-draft work (PR #100, `68b7fa2`) and the baseline advance past migration 0052 (PR #101) are merged.
+- **Released 2026-12-11:** two `Production release (manual)` runs succeeded (`48735621110`, `48755052949`); migration `0052` is live. No open agent branch; no work in progress.
 
 ## 2. Tamamlananlar
-**Rule-based staff inbox reply drafts + Topi reference-number dialog (commit `7f6f8d6` + uncommitted owner-review updates ready to commit):**
+**Rule-based staff inbox reply drafts + Topi reference-number dialog (PR #100, merged and released 2026-12-11):**
 1. **Core rule engine & persistence:** `inquiryIdentifiers.js`, `inquiryTopics.js`, `inquiryLanguage.js`, `inquiryPersonLookupRepository.js`, `inquiryDraftService.js`, `inquiryReplyDraft.js`, `inquiryReplyTexts.js`, `migrations/0052_office_inquiry_reply_drafts.sql`.
 2. **Owner preview review fixes applied:**
    - Message-language detection (`inquiryLanguage.js`) so replies use the language actually written in the inquiry instead of the form UI language.
@@ -25,9 +25,8 @@
    - EN/RU/TK/AR reply drafts and Topi notice strings verified and refined against portal i18n labels, grammar, and register consistency.
 
 ## 3. Tam Kaldığımız Yer (Next Exact Step)
-1. Owner review and merge of the Draft PR (`agent/inquiry-reply-drafts` → `production`, merge commit only).
-2. Release via the **full path** (migration `0052`): `preflight`, evidence review, then `publish` — owner only.
-3. Remaining backlog items in `.agent/TASKS.md` (`INEFFECTIVE_DYNAMIC_IMPORT`, CI-only checks, docs page, stale `docs/README.md` line 13).
+1. Nothing pending from the reply-draft release. Watch how the office uses the drafts before deciding on any automatic student reply (owner).
+2. Backlog in `.agent/TASKS.md`: `INEFFECTIVE_DYNAMIC_IMPORT` warning, the two CI-only checks, the reply-draft rules docs page, stale `docs/README.md` line 13 (owner).
 
 ## 4. Denenip Başarısız Olanlar (Tekrar Etme)
 - `getPlatformProxy` from `wrangler` for scripted local D1 access picked a different local database file and tried a remote AI connection. Do not use it. Use Node's built-in `node:sqlite` with a minimal D1 adapter against the local sqlite file.
@@ -43,4 +42,4 @@
 - Not run: scanner/print-agent Python tests, `test:receipt-stability`, `npm audit`, any remote/dry-run command.
 
 ## 6. BLOCKED
-- None. Waiting on owner PR review, merge approval, and full-path release (`preflight` → `publish`).
+- None.
