@@ -29,7 +29,7 @@ export function initHomeResumeForm({ root = document, api, navigate, getMessage 
             submitButton.disabled = false;
             if (error?.status === 429 || error?.code === 'RATE_LIMITED') {
                 feedback.textContent = getMessage('trackingLookupRateLimited');
-            } else if (error?.status === 401 || error?.status === 404 || error?.code === 'INVALID_ACCESS_CREDENTIALS') {
+            } else if (error?.status === 401 || error?.status === 404 || error?.code === 'INVALID_CREDENTIALS' || error?.code === 'INVALID_ACCESS_CREDENTIALS') {
                 feedback.textContent = getMessage('accessInvalidCredentials');
             } else {
                 feedback.textContent = getMessage('applicationLoadFailed');

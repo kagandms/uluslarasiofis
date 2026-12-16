@@ -331,6 +331,29 @@ test('wrong credentials are neutral and allow a retry', async () => {
     document.defaultView.close();
 });
 
+test('server 401 INVALID_CREDENTIALS shows invalid credentials instead of sessionExpired loop', async () => {
+    const { document, root } = createTrackingRoot();
+    const api = {
+        async accessApplicationWithReference() {
+            throw Object.assign(new Error('Application request failed.'), { code: 'INVALID_CREDENTIALS', status: 401 });
+        },
+        async readCurrentApplicationTracking() {
+            assert.fail('Tracking endpoint must not be called when access fails');
+        }
+    };
+    await initializeApplicationTracking(root, api);
+    root.querySelector('input[name="reference_number"]').value = 'itu-7k9m-4x2p';
+    root.querySelector('[name=student_number]').value = '0000';
+    root.querySelector('.tracking-lookup-form').dispatchEvent(new document.defaultView.Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    const feedback = root.querySelector('[role=alert]');
+    assert.ok(feedback);
+    assert.match(feedback.textContent, /hatalı/i);
+    assert.doesNotMatch(feedback.textContent, /Oturum sona erdi/i);
+    document.defaultView.close();
+});
+
 test('tracking supports all locales and the public main entry keeps Arabic right-to-left', async (context) => {
     const requiredKeys = [
         'trackingPageTitle', 'trackingPageText', 'trackingSessionUnavailableHeading', 'trackingSessionUnavailableText',

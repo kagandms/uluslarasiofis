@@ -560,7 +560,7 @@ export async function initializeApplicationTracking(root, api) {
         if (state.kind === 'lookupLoading') return;
         state.studentNumber = studentNumber.trim();
         if (!state.studentNumber) return;
-        const submittedReference = referenceNumber.trim().toUpperCase();
+        const submittedReference = normalizeReferenceNumber(referenceNumber);
         const submittedStudentNumber = state.studentNumber;
         state.referenceNumber = submittedReference;
         state.payload = null;
@@ -692,7 +692,7 @@ async function attachMatchingOwnerSession(state, api, referenceNumber, render) {
 
 function lookupFailureKind(error) {
     if (error?.status === 429 || error?.code === 'RATE_LIMITED') return 'rateLimited';
-    if (error?.code === 'INVALID_ACCESS_CREDENTIALS') return 'invalidCredentials';
+    if (error?.code === 'INVALID_CREDENTIALS' || error?.code === 'INVALID_ACCESS_CREDENTIALS') return 'invalidCredentials';
     if (error?.status === 401 || error?.code === 'APPLICATION_SESSION_REQUIRED') return 'sessionExpired';
     return 'lookupError';
 }
