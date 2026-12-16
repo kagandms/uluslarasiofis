@@ -270,3 +270,17 @@ test('resubmission upload control links file input to status via aria-describedb
     const button = root.querySelector('.application-upload-control > button');
     assert.equal(button.getAttribute('aria-busy'), 'false');
 });
+
+test('home action buttons enter one after another, each with its own delay', () => {
+    const css = readFileSync(join(process.cwd(), 'src/public/public.css'), 'utf8');
+    const html = readFileSync(join(process.cwd(), 'index.html'), 'utf8');
+    const nav = html.slice(html.indexOf('<nav class="home-actions"'), html.indexOf('</nav>', html.indexOf('<nav class="home-actions"')));
+    const buttons = (nav.match(/class="home-cta /g) || []).length;
+    const delays = [600];
+    for (let i = 2; i <= buttons; i++) {
+        const m = css.match(new RegExp(`\\.home-actions > \\.home-cta:nth-child\\(${i}\\) \\{ animation-delay: (\\d+)ms; \\}`));
+        assert.ok(m, `missing staggered delay for home button ${i}`);
+        delays.push(Number(m[1]));
+    }
+    for (let i = 1; i < delays.length; i++) assert.ok(delays[i] > delays[i - 1], `button ${i + 1} must start after button ${i}`);
+});
