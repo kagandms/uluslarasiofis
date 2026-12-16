@@ -201,6 +201,7 @@ export function createApplicationRepository(database) {
                   AND academic_term = ?
                   AND deleted_at IS NULL
                   AND status NOT IN ('rejected', 'cancelled')
+                  AND processing_closed_at IS NULL
                 LIMIT 1
             `).bind(normalizedStudentNumber, academicTerm).first();
             return Boolean(physical);

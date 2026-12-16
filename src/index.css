@@ -3081,6 +3081,15 @@ body.dark-mode .staff-scanner-failure-item.is-danger {
     grid-template-columns: minmax(180px, 2fr) repeat(5, minmax(110px, 1fr)) auto;
 }
 
+/* Dönem inline editor form: same layout as .staff-detail-edit-form (home.css), under its own class so the
+   text field editor's selector never matches the Dönem row. */
+.staff-term-edit-form {
+    display: grid;
+    gap: 0.45rem;
+    min-width: 0;
+    width: 100%;
+}
+
 /* Dönem özet çubuğu: compact pills above the queue table; the active filter term is filled burgundy. */
 .staff-term-summary-bar {
     display: flex;

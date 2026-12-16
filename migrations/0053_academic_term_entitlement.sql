@@ -56,7 +56,8 @@ CREATE UNIQUE INDEX physical_intakes_one_active ON physical_intakes(student_numb
  WHERE student_number<>'' AND deleted_at IS NULL AND status NOT IN ('migration_approved','rejected','completed')
  AND processing_closed_at IS NULL AND coalesce(legacy_status,'')<>'completed';
 CREATE UNIQUE INDEX physical_intakes_one_per_student_term ON physical_intakes(student_number, academic_term)
- WHERE student_number<>'' AND deleted_at IS NULL AND academic_term IS NOT NULL AND status NOT IN ('rejected','cancelled');
+ WHERE student_number<>'' AND deleted_at IS NULL AND academic_term IS NOT NULL AND status NOT IN ('rejected','cancelled')
+ AND processing_closed_at IS NULL;
 CREATE INDEX idx_physical_intakes_academic_term ON physical_intakes(academic_term, updated_at DESC);
 
 -- Passport conflict: another record with the same passport/type/route blocks when it is open (migration_approved
@@ -68,7 +69,7 @@ CREATE TRIGGER physical_passport_insert BEFORE INSERT ON physical_intakes
  AND upper(trim(passport_number))=upper(trim(NEW.passport_number)) AND application_type=NEW.application_type
  AND application_route=NEW.application_route
  AND ((status NOT IN ('migration_approved','rejected','completed') AND processing_closed_at IS NULL AND coalesce(legacy_status,'')<>'completed')
-  OR (NEW.academic_term IS NOT NULL AND academic_term=NEW.academic_term AND status NOT IN ('rejected','cancelled'))))
+  OR (NEW.academic_term IS NOT NULL AND academic_term=NEW.academic_term AND status NOT IN ('rejected','cancelled') AND processing_closed_at IS NULL)))
  BEGIN SELECT RAISE(ABORT,'physical_active_passport_conflict'); END;
 
 CREATE TRIGGER physical_passport_update BEFORE UPDATE ON physical_intakes
@@ -82,5 +83,5 @@ CREATE TRIGGER physical_passport_update BEFORE UPDATE ON physical_intakes
  AND upper(trim(passport_number))=upper(trim(NEW.passport_number)) AND application_type=NEW.application_type
  AND application_route=NEW.application_route
  AND ((status NOT IN ('migration_approved','rejected','completed') AND processing_closed_at IS NULL AND coalesce(legacy_status,'')<>'completed')
-  OR (NEW.academic_term IS NOT NULL AND academic_term=NEW.academic_term AND status NOT IN ('rejected','cancelled'))))
+  OR (NEW.academic_term IS NOT NULL AND academic_term=NEW.academic_term AND status NOT IN ('rejected','cancelled') AND processing_closed_at IS NULL)))
  BEGIN SELECT RAISE(ABORT,'physical_active_passport_conflict'); END;

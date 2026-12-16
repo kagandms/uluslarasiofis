@@ -23,7 +23,9 @@ function createRecordingDatabase(pageRows, total) {
             }
             texts.push(text);
             // The pre-review progress aggregate also contains COUNT(*), so it is matched first.
-            sql.push(text.includes('COUNT(pre_review_level)') ? 'progress' : text.includes('COUNT(*)') ? 'count' : 'page');
+            sql.push(text.includes('COUNT(pre_review_level)') ? 'progress'
+                : text.includes('GROUP BY applications.academic_term') ? 'terms'
+                : text.includes('COUNT(*)') ? 'count' : 'page');
             const statement = {
                 bind: (...args) => {
                     bindings.push(args);
@@ -38,13 +40,14 @@ function createRecordingDatabase(pageRows, total) {
 }
 const query = { statuses: null, pageSize: 2, offset: 0 };
 // The filtered total is the only COUNT(*) without COUNT(pre_review_level); the progress aggregate is excluded.
-const isFilteredCount = (text) => text.includes('COUNT(*)') && !text.includes('COUNT(pre_review_level)');
+const isFilteredCount = (text) => text.includes('COUNT(*)') && !text.includes('COUNT(pre_review_level)')
+    && !text.includes('GROUP BY applications.academic_term');
 
 test('a short first page reports its own length and skips the COUNT scan', async () => {
     const database = createRecordingDatabase([{ id: 'a' }], 99);
     const result = await createApplicationRepository(database).queryStaffApplications(query);
     assert.equal(result.totalItems, 1);
-    assert.deepEqual(database.sql, ['progress', 'page']);
+    assert.deepEqual(database.sql, ['terms', 'progress', 'page']);
 });
 
 test('a full page runs COUNT once and reuses it for the same filter within the cache window', async () => {
@@ -52,8 +55,8 @@ test('a full page runs COUNT once and reuses it for the same filter within the c
     const repository = createApplicationRepository(database);
     assert.equal((await repository.queryStaffApplications(query)).totalItems, 7);
     assert.equal((await repository.queryStaffApplications(query)).totalItems, 7);
-    // Progress is uncached, so it runs on every call; only the COUNT is served from the cache.
-    assert.deepEqual(database.sql, ['progress', 'page', 'count', 'progress', 'page']);
+    // Term totals and progress are uncached, so they run on every call; only the COUNT is served from the cache.
+    assert.deepEqual(database.sql, ['terms', 'progress', 'page', 'count', 'terms', 'progress', 'page']);
     assert.equal((await repository.queryStaffApplications({ ...query, offset: 2 })).totalItems, 7);
     assert.equal(database.sql.filter((entry) => entry === 'count').length, 1);
     // The sqlite_master readiness probe is cached per binding, so it runs at most once across repeated list calls.

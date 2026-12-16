@@ -111,7 +111,8 @@ function createMinimalPhysicalIntakeDatabase() {
             registration_body_hash TEXT,
             processing_closed_at TEXT,
             processing_closed_by_staff_id TEXT,
-            processing_closure_reason TEXT
+            processing_closure_reason TEXT,
+            academic_term TEXT
         );
         CREATE TABLE physical_intake_receipts (
             intake_id TEXT,

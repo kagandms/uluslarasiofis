@@ -813,7 +813,8 @@ function appendAcademicTermEditItem(document, list, application, state, handlers
     definition.classList.add('is-editing-detail');
 
     const form = document.createElement('form');
-    form.className = 'staff-detail-edit-form staff-academic-term-form';
+    // Own class (not staff-detail-edit-form) so the text field editor's `.staff-detail-edit-form` query never matches this row.
+    form.className = 'staff-term-edit-form staff-academic-term-form';
     form.noValidate = true;
     const controls = document.createElement('div');
     controls.className = 'staff-detail-edit-controls';

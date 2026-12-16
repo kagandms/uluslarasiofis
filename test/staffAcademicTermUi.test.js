@@ -157,6 +157,8 @@ test('online detail shows the formatted Dönem and saves an edited term through 
     await settle();
 
     assert.ok(findDetailItem(root, 'Dönem'));
+    // Guardrail: the Dönem form must not share the text field editor's selector (it would hijack `.staff-detail-edit-form` queries).
+    assert.equal(root.querySelector('.staff-detail-edit-form'), null);
     const select = root.querySelector('.staff-academic-term-form select[name="academic_term"]');
     assert.equal(select.value, '2026-2027-fall');
     assert.equal(select.options[select.selectedIndex].textContent, '2026-2027 Güz');

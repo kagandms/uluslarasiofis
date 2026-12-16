@@ -113,17 +113,17 @@ function termOf(database, table, id) {
     return database.prepare(`SELECT academic_term FROM ${table} WHERE id = ?`).bind(id).first().academic_term;
 }
 
-test('migration 0053 is the 53rd migration and adds the term columns, indexes and CHECK', () => {
+test('migration 0053 is the 53rd migration and adds the term columns, indexes and CHECK', async () => {
     const files = migrationFiles();
     assert.equal(files.length, 53);
     assert.equal(files.at(-1), '0053_academic_term_entitlement.sql');
 
     const database = createDatabase();
     for (const table of ['applications', 'physical_intakes']) {
-        const columns = database.prepare(`PRAGMA table_info(${table})`).all().map((column) => column.name);
+        const columns = (await database.prepare(`PRAGMA table_info(${table})`).all()).results.map((column) => column.name);
         assert.ok(columns.includes('academic_term'), `${table} must have academic_term`);
     }
-    const indexes = database.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all().map((row) => row.name);
+    const indexes = (await database.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all()).results.map((row) => row.name);
     for (const name of [
         'idx_applications_one_active_per_student', 'idx_applications_one_submission_per_student_term',
         'idx_applications_academic_term_status', 'physical_intakes_one_active',

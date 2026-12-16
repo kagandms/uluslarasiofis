@@ -14,7 +14,7 @@ export async function assertTermEntitlementAvailable(database, input) {
     if (!input.studentNumber || !input.academicTerm) return;
     const physical = await database.prepare(`SELECT 1 AS found FROM physical_intakes
         WHERE student_number = ? AND academic_term = ? AND deleted_at IS NULL AND status NOT IN ('rejected', 'cancelled')
-        AND id <> ? LIMIT 1`).bind(input.studentNumber, input.academicTerm, input.excludeIntakeId ?? '').first();
+        AND processing_closed_at IS NULL AND id <> ? LIMIT 1`).bind(input.studentNumber, input.academicTerm, input.excludeIntakeId ?? '').first();
     if (physical) throw createTermEntitlementUsedError();
     const online = await database.prepare(`SELECT 1 AS found FROM applications a JOIN students s ON s.id = a.student_id
         WHERE upper(trim(s.student_number)) = ? AND a.academic_term = ? AND a.status NOT IN ('draft', 'cancelled', 'rejected')
