@@ -2,9 +2,11 @@
 // yalnızca kurallarla (yapay zekâ olmadan) ayıklar. Çıktı kesin eşleşme değil, aday listesidir;
 // kesin eşleşme başvuru kaydıyla karşılaştırılarak yapılır.
 
-const REFERENCE_PATTERN = /\bITU[\s-]?([2-9A-HJKMNP-Z]{4})[\s-]?([2-9A-HJKMNP-Z]{4})\b/giu;
+// Küçük harf "l" ile yazılmış "I" (ör. lTU) yaygın bir yazım hatasıdır; yalnızca ilk harf için hoşgörülür.
+const REFERENCE_PATTERN = /(?<![\p{L}\p{N}])[Iil]TU[\s-]?([2-9A-HJKMNP-Z]{4})[\s-]?([2-9A-HJKMNP-Z]{4})\b/giu;
 // Öğrenci numarası: 6-12 haneli, başka harf/rakama bitişik olmayan rakam dizisi.
-const STUDENT_NUMBER_PATTERN = /(?<![\p{L}\p{N}])\d{6,12}(?![\p{L}\p{N}])/gu;
+// "no", "no:", "numara", "numaram" gibi etiketlerin boşluksuz bitişik yazıldığı biçim de kabul edilir.
+const STUDENT_NUMBER_PATTERN = /(?<![\p{L}\p{N}])\d{6,12}(?![\p{L}\p{N}])|(?<=(?<![\p{L}\p{N}])(?:no|numara|numaram)[:.\-]?)\d{6,12}(?![\p{L}\p{N}])/giu;
 // Pasaport numarası: 1-2 harf + 6-9 rakam (ör. U12345678).
 const PASSPORT_PATTERN = /(?<![\p{L}\p{N}])[A-Z]{1,2}\d{6,9}(?![\p{L}\p{N}])/gu;
 

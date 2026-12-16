@@ -1,4 +1,5 @@
 import { extractInquiryIdentifiers } from '../../shared/inquiryIdentifiers.js';
+import { searchTokens } from '../../shared/searchFold.js';
 import { detectInquiryMessageLanguage } from '../domain/inquiryLanguage.js';
 import { buildInquiryReplyDraft } from '../domain/inquiryReplyDraft.js';
 import { classifyInquiryTopic } from '../domain/inquiryTopics.js';
@@ -102,15 +103,50 @@ async function resolveByIdentifiers(repositories, database, inquiry, identifiers
     return null;
 }
 
+function withinOneEdit(a, b) {
+    if (a === b) return true;
+    if (Math.abs(a.length - b.length) > 1) return false;
+    let i = 0;
+    while (i < a.length && i < b.length && a[i] === b[i]) i += 1;
+    if (a.length === b.length) return a.slice(i + 1) === b.slice(i + 1);
+    const [shorter, longer] = a.length < b.length ? [a, b] : [b, a];
+    return shorter.slice(i) === longer.slice(i + 1);
+}
+
+// Kısa olan adın tüm sözcükleri (en çok 1 harf farkla) uzun olan adda varsa iki ad aynı kişiye aittir.
+function namesMatch(tokensA, tokensB) {
+    if (tokensA.length === 0 || tokensB.length === 0) return false;
+    const [shorter, longer] = tokensA.length <= tokensB.length ? [tokensA, tokensB] : [tokensB, tokensA];
+    return shorter.every((token) => longer.some((other) => withinOneEdit(token, other)));
+}
+
+function nameTokensOf(record) {
+    return searchTokens(`${record?.first_name ?? ''} ${record?.last_name ?? ''}`);
+}
+
+// Aynı telefonda birden çok kayıt varsa önce ada göre daraltılır; aynı kişinin taslak + tek gönderilmiş kaydı gönderilmiş olana indirilir.
+function pickPhoneCandidate(byPhone, inquiry) {
+    if (byPhone.length === 1) return byPhone[0];
+    const inquiryTokens = nameTokensOf(inquiry);
+    const narrowed = byPhone.filter((row) => namesMatch(inquiryTokens, nameTokensOf(row)));
+    const pool = narrowed.length > 0 ? narrowed : byPhone;
+    if (pool.length === 1) return pool[0];
+    const firstTokens = nameTokensOf(pool[0]);
+    const sameName = pool.every((row) => namesMatch(firstTokens, nameTokensOf(row)));
+    const nonDraft = pool.filter((row) => row.status !== 'draft');
+    return sameName && nonDraft.length === 1 ? nonDraft[0] : null;
+}
+
 // Numara bulunamadıysa telefon, sonra ad-soyad ile aranır. Yalnızca tek kişiye eşleşirse kullanılır.
 async function resolveByPerson(repositories, inquiry) {
     const lookup = repositories.inquiryPersonLookup;
     const byPhone = await lookup.findByPhone(inquiry.phone);
     if (byPhone.length > 0) {
-        if (byPhone.length > 1) return { match: { ambiguous: true }, applicationId: null, phoneMatch: 'match', source: 'phone' };
+        const picked = pickPhoneCandidate(byPhone, inquiry);
+        if (!picked) return { match: { ambiguous: true }, applicationId: null, phoneMatch: 'match', source: 'phone' };
         return {
-            match: { found: true, application: { status: byPhone[0].status, updated_at: byPhone[0].updated_at ?? null } },
-            applicationId: byPhone[0].id,
+            match: { found: true, application: { status: picked.status, updated_at: picked.updated_at ?? null } },
+            applicationId: picked.id,
             phoneMatch: 'match',
             source: 'phone'
         };
@@ -136,7 +172,7 @@ async function resolveByPerson(repositories, inquiry) {
  * @param {object} repositories `createRepositories` çıktısı.
  * @param {D1Database} database D1 bağlamı.
  * @param {{id: string, message: string, language: string, phone: string, first_name?: string, last_name?: string}} inquiry Soru satırı.
- * @returns {Promise<{kind: string, reason: string, text: string, phone_match: string, match_source: string|null, generated_at: string}>} Kaydedilen taslak.
+ * @returns {Promise<{kind: string, reason: string, text: string, application_id: string|null, phone_match: string, match_source: string|null, generated_at: string}>} Kaydedilen taslak.
  */
 export async function prepareInquiryDraft(repositories, database, inquiry) {
     const identifiers = extractInquiryIdentifiers(inquiry.message);
@@ -167,6 +203,7 @@ export async function prepareInquiryDraft(repositories, database, inquiry) {
         kind: draft.kind,
         reason: draft.reason,
         text: draft.text,
+        application_id: resolved.applicationId ?? null,
         phone_match: resolved.phoneMatch,
         match_source: resolved.source,
         generated_at: nowIso

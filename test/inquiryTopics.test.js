@@ -4,8 +4,43 @@ import {
     classifyInquiryTopic,
     foldInquiryText,
     INQUIRY_TOPICS,
-    isMigrationDateQuestion
+    isMigrationDateQuestion,
+    isWrongContactForRecovery
 } from '../src/server/domain/inquiryTopics.js';
+
+test('classifyInquiryTopic covers additional real-world forgot_number, result_time, and upload_problem phrasings', () => {
+    const expectations = [
+        ['forgot_number', 'başvuru numaramı istiyorum'],
+        ['forgot_number', 'Başvuru numaram kaç?'],
+        ['forgot_number', 'E-posta yanlış girildiği için başvuru numarama ulaşamıyorum'],
+        ['result_time', 'Başvurum daha onaylanmadı'],
+        ['result_time', 'Henüz onaylanmadı'],
+        ['result_time', 'Kimliğim hala onaylanmadı'],
+        ['result_time', 'basuru durumu nedir'],
+        ['result_time', 'I am waiting for the message about my file'],
+        ['result_time', 'The message is not coming'],
+        ['upload_problem', 'Belgeleri değiştiremiyoruz'],
+        ['upload_problem', 'belgeyi değiştiremiyorum']
+    ];
+    for (const [topic, sample] of expectations) {
+        assert.equal(classifyInquiryTopic(sample), topic, `Expected ${topic} for: ${sample}`);
+    }
+});
+
+test('isWrongContactForRecovery detects wrong e-mail or phone mentions only', () => {
+    for (const sample of [
+        'E-posta adresimi yanlış girmişim',
+        'telefon numaram hatalı yazılmış',
+        'yanlış mail girdim',
+        'I typed the wrong email',
+        'The phone I entered is incorrect'
+    ]) {
+        assert.equal(isWrongContactForRecovery(sample), true, sample);
+    }
+    for (const sample of ['başvuru numaramı unuttum', 'Where is my application number?', '', null, undefined, 42]) {
+        assert.equal(isWrongContactForRecovery(sample), false, String(sample));
+    }
+});
 
 test('foldInquiryText normalizes Turkish casing, dotless i, Latin diacritics, and whitespace while keeping Cyrillic and Arabic intact', () => {
     assert.equal(foldInquiryText('BAŞVURUM'), 'basvurum');

@@ -598,3 +598,107 @@ test('prepareInquiryDraft passes updated_at from phone lookup so migration-date 
     assert.equal(result.reason, 'status_migration');
     assert.ok(result.text.includes('20.11.2026 tarihinde'));
 });
+
+function phoneRow(id, firstName, lastName, status) {
+    return {
+        source: 'online',
+        id,
+        reference_number: null,
+        status,
+        updated_at: '2026-11-20T10:00:00.000Z',
+        first_name: firstName,
+        last_name: lastName
+    };
+}
+
+const SHARED_PHONE_INQUIRY = Object.freeze({
+    language: 'en',
+    message: 'When will my application be completed?',
+    phone: '+90 555 010 23 45'
+});
+
+test('prepareInquiryDraft narrows shared-phone hits by the inquiry name and exposes application_id', async () => {
+    const { repositories, saveCalls } = createFakeRepositories({
+        phoneHits: [
+            phoneRow('app-other', 'Veli', 'Demir', 'under_review'),
+            phoneRow('app-self', 'Ali', 'Yilmaz', 'submitted')
+        ]
+    });
+
+    const result = await prepareInquiryDraft(repositories, null, {
+        ...SHARED_PHONE_INQUIRY,
+        id: 'inq-shared-name',
+        first_name: 'ALİ',
+        last_name: 'Yılmaz'
+    });
+
+    assert.equal(result.kind, 'ready');
+    assert.equal(result.reason, 'status_review');
+    assert.equal(result.application_id, 'app-self');
+    assert.equal(result.match_source, 'phone');
+    assert.equal(saveCalls[0].applicationId, 'app-self');
+});
+
+test('prepareInquiryDraft tolerates a one-letter name typo and name-token order when narrowing by phone', async () => {
+    const { repositories } = createFakeRepositories({
+        phoneHits: [
+            phoneRow('app-other', 'Veli', 'Demir', 'under_review'),
+            phoneRow('app-self', 'Ali Can', 'Yilmaz', 'submitted')
+        ]
+    });
+
+    const result = await prepareInquiryDraft(repositories, null, {
+        ...SHARED_PHONE_INQUIRY,
+        id: 'inq-shared-typo',
+        first_name: 'Ali',
+        last_name: 'Yilmas'
+    });
+
+    assert.equal(result.application_id, 'app-self');
+});
+
+test('prepareInquiryDraft picks the single non-draft record when the same person has drafts and one submitted application', async () => {
+    const { repositories } = createFakeRepositories({
+        phoneHits: [
+            phoneRow('app-draft-1', 'Ali', 'Yilmaz', 'draft'),
+            phoneRow('app-live', 'Ali', 'Yilmaz', 'sent_to_migration'),
+            phoneRow('app-draft-2', 'Ali', 'Yilmaz', 'draft')
+        ]
+    });
+
+    const result = await prepareInquiryDraft(repositories, null, {
+        ...SHARED_PHONE_INQUIRY,
+        id: 'inq-shared-drafts',
+        first_name: 'Ali',
+        last_name: 'Yilmaz'
+    });
+
+    assert.equal(result.application_id, 'app-live');
+    assert.equal(result.reason, 'status_migration');
+});
+
+test('prepareInquiryDraft stays ambiguous when shared-phone hits remain multiple distinct active records', async () => {
+    const sameNameTwoActive = createFakeRepositories({
+        phoneHits: [
+            phoneRow('app-a', 'Ali', 'Yilmaz', 'submitted'),
+            phoneRow('app-b', 'Ali', 'Yilmaz', 'under_review')
+        ]
+    });
+    const first = await prepareInquiryDraft(sameNameTwoActive.repositories, null, {
+        ...SHARED_PHONE_INQUIRY, id: 'inq-amb-1', first_name: 'Ali', last_name: 'Yilmaz'
+    });
+    assert.equal(first.reason, 'ambiguous_match');
+    assert.equal(first.application_id, null);
+
+    const differentPeople = createFakeRepositories({
+        phoneHits: [
+            phoneRow('app-c', 'Veli', 'Demir', 'submitted'),
+            phoneRow('app-d', 'Ayse', 'Kaya', 'draft')
+        ]
+    });
+    const second = await prepareInquiryDraft(differentPeople.repositories, null, {
+        ...SHARED_PHONE_INQUIRY, id: 'inq-amb-2', first_name: 'Ali', last_name: 'Yilmaz'
+    });
+    assert.equal(second.reason, 'ambiguous_match');
+    assert.equal(second.application_id, null);
+});

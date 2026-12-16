@@ -157,6 +157,7 @@ const TOPIC_RULES = Object.freeze([
             /\b(secure\s+)?session\s+(has\s+)?(expired|ended|timed\s+out|timeout)\b/,
             /\b(yuklap\s+bilemok|yuklenmeyar|ulgam\s+islanok|sahypa\s+acylanok|sessiya\s+gutard\w*)\b/,
             /не\s+(могу|получается|удается)\s+загрузить/,
+            /\b(belge|evrak)(yi|leri|ler)?\s+degistirem\w*\b/,
             /не\s+загружает/,
             /ошибка\s+(загрузки|сайта|системы)/,
             /(безопасная\s+)?сессия\s+(истекла|закончилась|завершена)/,
@@ -172,6 +173,8 @@ const TOPIC_RULES = Object.freeze([
         patterns: [
             /\b(basvuru|takip|kayit|referans|itu)\s*(numara\w*|numra\w*|no)\b.*\b(ogren\w*|unuttum|unttum|bilmiyorum|bulamiyorum|kaybettim|ihtiyac\w*|ulasam\w*|lazim|gerek|nerede|alabilir|verebilir|hatirlamiyorum)\b/,
             /\b(ogren\w*|unuttum|unttum|bilmiyorum|bulamiyorum|kaybettim|ulasam\w*|hatirlamiyorum)\b.*\b(basvuru|takip|kayit|referans|itu)\s*(numara\w*|numra\w*|no)\b/,
+            /\b(basvuru|takip|kayit|referans)\s*(numara\w*|numra\w*)\s+(istiyor\w*|kac|nedir)\b/,
+            /\b(e-?posta|mail|telefon)\w*\b.*\b(yanlis|hatali)\b.*\b(basvuru|takip)\s*(numara\w*|no)\b/,
             /\bitu\b.*\b(numara\w*|baslayan|kod\w*|takip|basvuru)\b/,
             /\b(numara\w*|kod\w*)\b.*\bitu\b/,
             /\b(basvur\w*|kayit\w*)\s+(yapmadim|etmedim|olusturmadim)\b.*\b(sistem\w*|gorunuyor|var|cikiyor)\b/,
@@ -211,6 +214,11 @@ const TOPIC_RULES = Object.freeze([
             /\bgoc\w*\s+idaresine\s+(gonderildi\s+mi|ne\s+zaman|hangi\s+tarih\w*)\b/,
             /\b(hicbir\s+sey|hic\s+bir\s+sey|hec\s+sye|haber|mesaj|cevap|bildirim|sonuc)\s+(gelmedi|cikmadi|yok)\b/,
             /\b(islem\w*\s+ne\s+oldu|gostermiyor|gorunmuyor)\b/,
+            /\b(daha|henuz)\s+onaylanmadi\b/,
+            /\bkimlig\w*\b.*\bonaylanmadi\b/,
+            /\bbasu?ru\s+durum\w*\b/,
+            /\bwaiting\s+for\b.*\bmessage\b/,
+            /\bmessage\b.*\bnot\s+(coming|arriv\w*)\b/,
             /\b(when|how\s+long)\b.*\b(finish|complete\w*|approv\w*|result\w*|ready|decision|process|take|sent|card)\b/,
             /\b(which|what)\s+date\b.*\b(sent|migration|immigration|approv\w*|process)\b/,
             /\b(why)\b.*\b(not\s+approved|long|delay\w*|pending|waiting|still)\b/,
@@ -259,6 +267,25 @@ export function isMigrationDateQuestion(message) {
     const folded = foldInquiryText(message);
     if (!folded) return false;
     return MIGRATION_DATE_PATTERNS.some((pattern) => pattern.test(folded));
+}
+
+const WRONG_CONTACT_PATTERNS = Object.freeze([
+    /\b(e-?posta|mail|telefon)\w*\b.*\b(yanlis|hatali)/,
+    /\b(yanlis|hatali)\w*\b.*\b(e-?posta|mail|telefon)/,
+    /\b(wrong|incorrect)\b.*\b(email|e-mail|phone)/,
+    /\b(email|e-mail|phone)\b.*\b(wrong|incorrect)\b/
+]);
+
+/**
+ * Returns true when the visitor says the e-mail or phone given during the application is wrong,
+ * so self-service recovery (resending the number) cannot reach them and staff must assist.
+ * @param {unknown} message Visitor question text.
+ * @returns {boolean} True when a wrong/incorrect contact detail is mentioned.
+ */
+export function isWrongContactForRecovery(message) {
+    const folded = foldInquiryText(message);
+    if (!folded) return false;
+    return WRONG_CONTACT_PATTERNS.some((pattern) => pattern.test(folded));
 }
 
 /**

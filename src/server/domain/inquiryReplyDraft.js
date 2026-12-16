@@ -1,7 +1,7 @@
 import { buildInquiryDraft } from '../../staff/inquiryWhatsAppDraft.js';
 import { CHATBOT_LANGUAGES } from './chatbotKnowledge.js';
 import { INQUIRY_REPLY_TEXTS, pickInquiryReplyText } from './inquiryReplyTexts.js';
-import { isMigrationDateQuestion } from './inquiryTopics.js';
+import { isMigrationDateQuestion, isWrongContactForRecovery } from './inquiryTopics.js';
 
 const APPLICATION_NOT_FOUND_TEXTS = Object.freeze({
     tr: 'Paylaştığınız numarayla eşleşen bir başvuru bulunamadı. Lütfen ITU başvuru numaranızı veya öğrenci numaranızı kontrol edip tekrar gönderin.',
@@ -103,6 +103,8 @@ export function buildInquiryReplyDraft({ language, message, topic = 'other', ide
         return ready('x', 'topic_payment', INQUIRY_REPLY_TEXTS.payment, lang, skeleton);
     }
     if (topic === 'duration_correction') return manual('needs_staff_topic');
+    // E-posta/telefon yanlış girildiyse numarayı yeniden göndermek işe yaramaz; personel kimliği doğrulayıp yardım eder.
+    if (topic === 'forgot_number' && isWrongContactForRecovery(message)) return manual('forgot_wrong_contact');
 
     const status = match?.found === true ? match.application?.status : null;
     if (status === 'draft') {
@@ -119,6 +121,9 @@ export function buildInquiryReplyDraft({ language, message, topic = 'other', ide
         }
         if (status === 'resubmission_required') {
             return ready(topic, 'status_resubmission', INQUIRY_REPLY_TEXTS.resubmission, lang, skeleton);
+        }
+        if (status === 'migration_approved') {
+            return ready(topic, 'status_migration_approved', INQUIRY_REPLY_TEXTS.migrationApproved, lang, skeleton);
         }
         if (status === 'sent_to_migration') {
             const migrationDate = isMigrationDateQuestion(message)

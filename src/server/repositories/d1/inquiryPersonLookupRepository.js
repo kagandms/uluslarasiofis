@@ -22,13 +22,14 @@ export function createInquiryPersonLookupRepository(database) {
         /**
          * Telefonun son 10 hanesine uyan online başvuruları döndürür (taslak dahil).
          * @param {string} phone Soru formundaki telefon.
-         * @returns {Promise<Array<{source: 'online', id: string, reference_number: string|null, status: string, updated_at: string}>>} En çok 5 aday.
+         * @returns {Promise<Array<{source: 'online', id: string, reference_number: string|null, status: string, updated_at: string, first_name: string|null, last_name: string|null}>>} En çok 5 aday.
          */
         async findByPhone(phone) {
             const digits = lastTenDigits(phone);
             if (digits.length < 10) return [];
             const result = await database.prepare(`
-                SELECT applications.id, applications.reference_number, applications.status, applications.updated_at
+                SELECT applications.id, applications.reference_number, applications.status, applications.updated_at,
+                       applications.first_name, applications.last_name
                 FROM applications
                 WHERE REPLACE(REPLACE(REPLACE(REPLACE(applications.student_phone, ' ', ''), '-', ''), '(', ''), ')', '') LIKE ?
                   AND ${NOT_DELETED_ONLINE}

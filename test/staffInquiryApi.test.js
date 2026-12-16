@@ -181,6 +181,30 @@ test('GET /api/staff/inquiries lists inquiries with counts, filters by status, a
     }
 });
 
+test('GET /api/staff/inquiries exposes reply_draft.application_id (null when no application matched)', async () => {
+    const { environment, database } = createEnvironment();
+    const reviewerCookie = await seedStaff(environment, database, {
+        id: 'reviewer-app-id',
+        username: 'reviewer-app-id',
+        role: 'reviewer',
+        displayName: 'Kimlik Görevli'
+    });
+    await seedInquiry(database, {
+        id: 'inq-app-id',
+        nowIso: '2026-11-19T08:00:00.000Z',
+        message: 'Sonuçlar ne zaman çıkacak?'
+    });
+
+    const response = await worker.fetch(createRequest('/api/staff/inquiries?status=all', {
+        cookie: reviewerCookie
+    }), environment);
+    assert.equal(response.status, 200);
+    const { items } = await response.json();
+    assert.ok(items[0].reply_draft, 'a draft is prepared for the new inquiry');
+    assert.equal(Object.hasOwn(items[0].reply_draft, 'application_id'), true);
+    assert.equal(items[0].reply_draft.application_id, null);
+});
+
 test('PATCH /api/staff/inquiries/:id updates status, validates inputs, enforces same-origin, and handles unknown ids', async () => {
     const { environment, database } = createEnvironment();
     const reviewerCookie = await seedStaff(environment, database, {
@@ -546,4 +570,96 @@ test('POST /api/staff/inquiries/:id/ai-suggestion requires auth and same-origin,
     assert.equal(sent.includes('GizliAd'), false);
     assert.equal(sent.includes('5559998877'), false);
     assert.equal(sent.includes('gizli@example.edu'), false);
+});
+
+test('GET /api/staff/inquiries returns reply_draft.application_id from a stored draft matched to an application', async () => {
+    const { environment, database } = createEnvironment();
+    const reviewerCookie = await seedStaff(environment, database, {
+        id: 'reviewer-stored-draft',
+        username: 'reviewer-stored-draft',
+        role: 'reviewer',
+        displayName: 'Taslak Görevli'
+    });
+    await seedStudentSession(database);
+    await seedInquiry(database, {
+        id: 'inq-stored-draft',
+        message: 'Başvuru durumum hakkında bilgi alabilir miyim?'
+    });
+    // Fresh stored draft (generated_at = now) so the list does not re-prepare it.
+    await createD1Repositories(database).officeInquiries.saveReplyDraft({
+        id: 'inq-stored-draft',
+        kind: 'partial',
+        reason: 'application_matched',
+        text: 'Taslak metni',
+        applicationId: 'app-1',
+        phoneMatch: 'match',
+        matchSource: 'student_number'
+    });
+
+    const response = await worker.fetch(createRequest('/api/staff/inquiries?status=all', {
+        cookie: reviewerCookie
+    }), environment);
+    assert.equal(response.status, 200);
+    const { items } = await response.json();
+    assert.equal(items[0].id, 'inq-stored-draft');
+    assert.ok(items[0].reply_draft, 'the stored draft is returned');
+    assert.equal(items[0].reply_draft.application_id, 'app-1');
+    assert.equal(items[0].reply_draft.phone_match, 'match');
+});
+
+test('POST /api/staff/inquiries/:id/ai-suggestion passes only PII-free application facts when a draft matched an application', async () => {
+    const { environment, database } = createEnvironment();
+    const reviewerCookie = await seedStaff(environment, database, {
+        id: 'reviewer-ai-facts',
+        username: 'reviewer-ai-facts',
+        displayName: 'Bağlam Görevli'
+    });
+    await seedStudentSession(database);
+    await seedInquiry(database, {
+        id: 'inq-ai-facts',
+        firstName: 'GizliAd',
+        lastName: 'GizliSoyad',
+        phone: '+905559990011',
+        email: 'gizli-facts@example.edu',
+        message: 'Başvurumun durumu hakkında bilgi alabilir miyim?',
+        language: 'tr'
+    });
+    await createD1Repositories(database).officeInquiries.saveReplyDraft({
+        id: 'inq-ai-facts',
+        kind: 'partial',
+        reason: 'application_matched',
+        text: 'Taslak metni',
+        applicationId: 'app-1',
+        phoneMatch: 'match',
+        matchSource: 'student_number'
+    });
+
+    const aiCalls = [];
+    const envWithAi = {
+        ...environment,
+        AI: {
+            async run(model, payload) {
+                aiCalls.push({ model, payload });
+                return { response: 'Başvurunuz ofisimiz tarafından incelenebilir.' };
+            }
+        }
+    };
+    const response = await worker.fetch(createRequest('/api/staff/inquiries/inq-ai-facts/ai-suggestion', {
+        method: 'POST',
+        cookie: reviewerCookie
+    }), envWithAi);
+    assert.equal(response.status, 200);
+    assert.equal(aiCalls.length, 1);
+
+    const sent = JSON.stringify(aiCalls[0].payload);
+    // Allowlisted, anonymous facts are forwarded.
+    assert.ok(sent.includes('Verified application facts (anonymous, read-only):'));
+    assert.ok(sent.includes('- Status: draft'));
+    assert.ok(sent.includes('- Application type: initial'));
+    assert.ok(sent.includes('- Draft (not submitted): yes'));
+    assert.ok(sent.includes('- Matched by: student_number'));
+    // Identifiers and contact data never reach the model.
+    for (const forbidden of ['GizliAd', 'GizliSoyad', '5559990011', 'gizli-facts@example.edu', '20260001', 'app-1']) {
+        assert.equal(sent.includes(forbidden), false, `payload must not contain ${forbidden}`);
+    }
 });
