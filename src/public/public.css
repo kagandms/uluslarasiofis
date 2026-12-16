@@ -1417,7 +1417,7 @@ body[data-page="home"] .status-timeline-step.scroll-reveal-item.is-revealed .sta
 .tracking-lookup-form .tracking-status-only input { width: auto; min-height: auto; }
 
 /* Document cards: two columns on wide screens, three on very wide ones */
-.application-document-list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); align-items: start; }
+.application-document-list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); align-items: stretch; }
 .application-document-card { display: flex; flex-direction: column; gap: 0.55rem; border: 1px solid var(--public-burgundy); }
 .application-document-actions { display: flex; flex-direction: column; gap: 0.55rem; }
 .application-policy-date-fields { grid-template-columns: minmax(0, 14rem) minmax(0, 1fr); align-items: center; gap: 0.75rem 1.25rem; border: 1px solid var(--public-burgundy); }
