@@ -3072,6 +3072,79 @@ body.dark-mode .staff-scanner-failure-item.is-danger {
     }
 }
 
+/* Dönem (academic term) filter: one extra column beside Durum; the 7-column variant also has Ön Kontrol (online queue). */
+.staff-applications-filters.has-academic-term-filter {
+    grid-template-columns: minmax(200px, 2fr) repeat(4, minmax(120px, 1fr)) auto;
+}
+
+.staff-applications-filters.has-academic-term-filter.has-pre-review-filter {
+    grid-template-columns: minmax(180px, 2fr) repeat(5, minmax(110px, 1fr)) auto;
+}
+
+/* Dönem özet çubuğu: compact pills above the queue table; the active filter term is filled burgundy. */
+.staff-term-summary-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+    margin: 0.5rem 0 0.75rem;
+}
+
+.staff-term-chip {
+    display: inline-flex;
+    align-items: center;
+    min-height: 32px;
+    padding: 0.3rem 0.8rem;
+    border-radius: 999px;
+    border: 1px solid var(--card-border);
+    background: var(--card-bg);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 0.85rem;
+    font-weight: 600;
+    line-height: 1.2;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.staff-term-chip:hover,
+.staff-term-chip:focus-visible {
+    border-color: var(--accent, #7e1830);
+}
+
+.staff-term-chip.is-active {
+    background: var(--accent, #7e1830);
+    border-color: var(--accent, #7e1830);
+    color: #ffffff;
+}
+
+body.dark-mode .staff-term-chip.is-active {
+    background: rgb(var(--accent-rgb, 126 24 48) / 85%);
+    border-color: var(--accent, #7e1830);
+    color: #ffffff;
+}
+
+@media (max-width: 900px) {
+    .staff-applications-filters.has-academic-term-filter,
+    .staff-applications-filters.has-academic-term-filter.has-pre-review-filter {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 600px) {
+    .staff-applications-filters.has-academic-term-filter,
+    .staff-applications-filters.has-academic-term-filter.has-pre-review-filter {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .staff-term-summary-bar {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        padding-bottom: 0.25rem;
+    }
+}
+
 .documents-workspace {
     padding: clamp(1rem, 2.5vw, 2rem);
 }

@@ -24,6 +24,12 @@ function sendJson(path, options) {
         body: JSON.stringify(options.body) });
 }
 
+/** The list request carries academic_term only when it narrows the list; the 'all' default is omitted. */
+function withAcademicTermFilter(query) {
+    const { academic_term: academicTerm, ...rest } = query || {};
+    return academicTerm && academicTerm !== 'all' ? { ...rest, academic_term: academicTerm } : rest;
+}
+
 /** Creates private staff receipt operations. @returns {object} Same-origin API client. */
 export function createPhysicalIntakeClient() {
     return Object.freeze({
@@ -38,7 +44,7 @@ export function createPhysicalIntakeClient() {
         printDocument: (id, receiptId, body) => sendJson(`/${id}/receipts/${receiptId}/print`, { body }),
         attempts: id => request(`/${id}/print-attempts`),
         printAction: (id, attemptId, action) => sendJson(`/${id}/print-attempts/${attemptId}/${action}`, { body: {} }),
-        query: body => sendJson('/query', { body }),
+        query: body => sendJson('/query', { body: withAcademicTermFilter(body) }),
         lookup: body => sendJson('/lookup', { body }),
         register: options => {
             const body = new FormData();

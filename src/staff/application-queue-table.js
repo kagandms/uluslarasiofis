@@ -2,6 +2,8 @@ import { formatApplicationTimestamp } from '../shared/application-timestamps.js'
 import { createRecordNoteButton, loadTableRecordNotes } from './record-note.js';
 import { formatDeadlineWithRemaining } from './yoksisExcelImport.js';
 import { formatIstanbulDateTime } from './missingDocumentDialog.js';
+import { formatAcademicTermLabel } from '../shared/academicTerm.js';
+import { ACADEMIC_TERM_ALL, readAcademicTermCounts } from './application-queue-filters.js';
 
 const HEADERS = ['Öğrenci No', 'Ad Soyad', 'Başvuru Türü', 'Durum', 'Gönderim Tarihi', 'Son Güncelleme', ''];
 /* Sütun başlıklarına göre masaüstü genişlik ve kaydırma CSS sınıflarını eşler. */
@@ -190,6 +192,38 @@ export function createStatusWithPreReviewBadge(document, statusValue, item, opti
         wrap.append(badge);
     }
     return wrap;
+}
+
+/**
+ * Compact, clickable Dönem summary above a queue table: "Tüm dönemler (total)" plus one pill per term with its count.
+ * The active filter gets `is-active`; a click calls onSelect with the pill's term ('all' or a canonical code).
+ * @param {Document} document Owner document.
+ * @param {{termCounts: unknown, activeTerm?: string, onSelect: (term: string) => void}} options Counts, active filter, click handler.
+ * @returns {HTMLDivElement} Summary bar.
+ */
+export function createAcademicTermSummaryBar(document, { termCounts, activeTerm = ACADEMIC_TERM_ALL, onSelect }) {
+    const counts = readAcademicTermCounts(termCounts);
+    const total = counts.reduce((sum, entry) => sum + entry.count, 0);
+    const pills = [
+        [ACADEMIC_TERM_ALL, `Tüm dönemler (${total})`],
+        ...counts.map(({ academic_term: term, count }) => [term, `${formatAcademicTermLabel(term, 'tr')} (${count})`])
+    ];
+    const bar = document.createElement('div');
+    bar.className = 'staff-term-summary-bar';
+    bar.setAttribute('role', 'group');
+    bar.setAttribute('aria-label', 'Dönem özeti');
+    for (const [term, label] of pills) {
+        const pill = document.createElement('button');
+        const isActive = term === activeTerm;
+        pill.type = 'button';
+        pill.className = isActive ? 'staff-term-chip is-active' : 'staff-term-chip';
+        pill.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+        pill.dataset.academicTerm = term;
+        pill.textContent = label;
+        pill.addEventListener('click', () => onSelect(term));
+        bar.append(pill);
+    }
+    return bar;
 }
 
 /** Formats a queue timestamp. @param {string} value ISO timestamp. @returns {string} Turkish date or placeholder. */
