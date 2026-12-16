@@ -7,7 +7,7 @@ import { createRateLimitRepository } from '../repositories/d1/rateLimitRepositor
 import { consumePublicRateLimit } from '../security/requestRateLimit.js';
 import { createPhysicalReceiptRepository } from '../repositories/d1/physical-receipt-repository.js';
 import { readIstanbulDay,readReceiptPortalOrigin,requireReceiptUuid,validateReceiptMetadata } from '../domain/physical-tracking-policy.js';
-import { requirePhysicalVersion,requirePhysicalRejectionReason } from '../domain/physical-intake-policy.js';
+import { requirePhysicalVersion,requirePhysicalRejectionReason,isTermEntitlementConflict,createTermEntitlementUsedError } from '../domain/physical-intake-policy.js';
 import { reservePhysicalReference,registerPhysicalReceipt } from './physical-receipt-registration.js';
 import { bindReceiptContent,readReceiptPdfBody,readStoredReceiptBytes } from '../services/physical-receipt-content.js';
 import { createReceiptPrint,resumeReceiptPrint,cancelReceiptPrint } from '../services/physical-receipt-print-service.js';
@@ -41,7 +41,7 @@ async function mutateMetadata(request,context,action) {
     try {
         if (action==='metadata') {
             const {lock_version: ignoredVersion,...fields}=body;
-            changed=await context.receipts.mutateMetadata({metadata:validateReceiptMetadata(fields),version,intakeId:context.intake.id,
+            changed=await context.receipts.mutateMetadata({metadata:validateReceiptMetadata(fields),version,intake:context.intake,intakeId:context.intake.id,
                 staffId:context.staff.id,requestId:context.requestId,now:context.now});
         } else {
             if (Object.keys(body).some(key=>!['lock_version','reason'].includes(key))) throw new ApiError(400,'VALIDATION_ERROR','İstek alanları geçersiz.');
@@ -51,6 +51,7 @@ async function mutateMetadata(request,context,action) {
         }
     } catch (error) {
         console.error('Physical metadata update failed.',{errorName:error.name});
+        if (isTermEntitlementConflict(error)) throw createTermEntitlementUsedError();
         if (/physical_active_passport_conflict|UNIQUE/.test(String(error.message))) throw new ApiError(409,'PHYSICAL_ALREADY_EXISTS','Bu pasaport/tür için aktif kayıt var.');
         throw error;
     }

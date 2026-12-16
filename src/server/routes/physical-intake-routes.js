@@ -6,7 +6,7 @@ import { readJsonBody } from '../http/requestBody.js';
 import { requireMethod, requireSameOrigin } from './shared.js';
 import { createPhysicalIntakeRepository } from '../repositories/d1/physical-intake-repository.js';
 import { normalizePhysicalStudentNumber, listPhysicalTransitions,
-    requirePhysicalVersion, requirePhysicalRejectionReason, PHYSICAL_STATUS_FILTERS } from '../domain/physical-intake-policy.js';
+    requirePhysicalVersion, requirePhysicalRejectionReason, readAcademicTermFilter, isTermEntitlementConflict, createTermEntitlementUsedError, PHYSICAL_STATUS_FILTERS } from '../domain/physical-intake-policy.js';
 import { savePhysicalPdf, openPhysicalPdf, removePhysicalPdf } from './physical-pdf-routes.js';
 import { purgePhysicalIntakeById } from '../services/physicalIntakePurge.js';
 
@@ -34,7 +34,8 @@ async function readDetail(repository, id) {
 }
 
 function readQuery(body) {
-    requireKeys(body, ['q', 'status', 'page', 'page_size', 'from_date', 'to_date', 'has_note', 'reminder']);
+    requireKeys(body, ['q', 'status', 'page', 'page_size', 'from_date', 'to_date', 'has_note', 'reminder', 'academic_term']);
+    const academicTerm = readAcademicTermFilter(body.academic_term);
     const q = body.q ?? '';
     const status = body.status ?? 'all';
     const hasNote = body.has_note === undefined ? 'all' : body.has_note;
@@ -62,9 +63,20 @@ function readQuery(body) {
         migrationMissingDocuments: status === 'migration_missing_documents',
         hasNote: hasNote === 'all' ? null : hasNote,
         reminder,
+        academicTerm,
         nowMs,
         fromDate, toDate, page, pageSize
     };
+}
+
+/** Maps GET query-string parameters onto the JSON body shape that `readQuery` validates. */
+function readQueryString(searchParams) {
+    const body = {};
+    for (const [key, value] of searchParams) {
+        if (Object.hasOwn(body, key)) throw new ApiError(400, 'VALIDATION_ERROR', 'İstek alanlarını kontrol edin.');
+        body[key] = key === 'page' || key === 'page_size' ? (/^\d{1,9}$/.test(value) ? Number(value) : NaN) : value;
+    }
+    return body;
 }
 
 function readOptionalDate(value, label) {
@@ -78,6 +90,7 @@ function readOptionalDate(value, label) {
 
 function translateWriteError(error) {
     console.error('Physical intake write failed.', { errorName: error.name });
+    if (isTermEntitlementConflict(error)) return createTermEntitlementUsedError();
     if (/UNIQUE constraint|physical_active_passport_conflict/.test(String(error.message))) return new ApiError(409, 'PHYSICAL_ALREADY_EXISTS', 'Bu öğrenci için aktif fiziksel teslim kaydı var. Mevcut kaydı açın.');
     return error;
 }
@@ -189,6 +202,9 @@ export async function handlePhysicalIntakes(request, environment, requestId) {
     const receiptResult = await handlePhysicalReceiptRoute(request, context, pathname);
     if (receiptResult !== null) return receiptResult;
     if (pathname === '/api/staff/physical-intakes/register') return readDetail(context.repository, await savePhysicalRegistration(request, context));
+    if (pathname === '/api/staff/physical-intakes' && request.method === 'GET') {
+        return context.repository.list(readQuery(readQueryString(new URL(request.url).searchParams)));
+    }
     if (pathname === '/api/staff/physical-intakes') throw new ApiError(400, 'PDF_REQUIRED', 'Fiziksel Dosya Gir ile PDF ve öğrenci bilgilerini birlikte kaydedin.');
     if (pathname === '/api/staff/physical-intakes/lookup') return lookupReceipt(request, context);
     if (pathname === '/api/staff/physical-intakes/query') {

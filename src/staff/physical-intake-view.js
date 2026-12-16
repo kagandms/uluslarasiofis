@@ -1,10 +1,20 @@
 import { PHYSICAL_STATUS_LABELS, PHYSICAL_PDF_EDIT_STATUSES } from '../config/physical-statuses.js';
 import { renderPhysicalReceiptDialog, closePhysicalReceiptDialog } from './physical-receipt-dialog.js';
 import { renderPhysicalReceiptDraft, renderPhysicalReceiptControls } from './physical-receipt-view.js';
-import { createApplicationQueueTable, createStatusWithMigrationBadge, createStudentNameWithMissingDocBadge, formatQueueDate } from './application-queue-table.js';
+import {
+    createApplicationQueueTable,
+    createStatusWithMigrationBadge,
+    createStudentNameWithMissingDocBadge,
+    formatQueueDate
+} from './application-queue-table.js';
 import { buildPhysicalPdfUrl } from './physical-intake-client.js';
 import { bindPhysicalUppercaseInput } from './physical-uppercase-input.js';
-import { createApplicationQueueFilters } from './application-queue-filters.js';
+import {
+    createAcademicTermEditSelect,
+    createAcademicTermPicker,
+    createApplicationQueueFilters
+} from './application-queue-filters.js';
+import { formatAcademicTermLabel } from '../shared/academicTerm.js';
 import { PHYSICAL_RECEIPT_TEMPLATE_VERSION } from '../shared/physical-receipt-version.js';
 import { createMissingDocumentDetailBanner, isMissingDocumentsEligible } from './missingDocumentDialog.js';
 
@@ -66,6 +76,19 @@ function formatDeliveryDate(document, item) {
     return cell;
 }
 
+/** Reads the physical filter controls. academic_term (kept by the picker, not a form field) is included only when it narrows the list. */
+function readFilterQuery(form, academicTerm = 'all') {
+    const query = {
+        q: form.querySelector('[name="q"]')?.value || '',
+        status: form.elements.namedItem('status')?.value || 'all',
+        from_date: form.elements.namedItem('from_date')?.value || '',
+        to_date: form.elements.namedItem('to_date')?.value || ''
+    };
+    if (form.elements.namedItem('reminder')?.checked) query.reminder = 'due';
+    if (academicTerm && academicTerm !== 'all') query.academic_term = academicTerm;
+    return query;
+}
+
 function createFilters(document, state, handlers) {
     const form = createApplicationQueueFilters(document, {
         query: state.query || { q: '', status: 'all', from_date: '', to_date: '', reminder: 'all' },
@@ -75,21 +98,12 @@ function createFilters(document, state, handlers) {
         onSubmit: handlers.search
     });
     const search = form.querySelector('[name="q"]');
+    const currentTerm = () => state.query?.academic_term || 'all';
     /* Çevrimiçi listeyle aynı canlı arama ve anlık filtreleme davranışını uygular. */
     if (typeof handlers.queryChange === 'function') {
-        const readQuery = () => {
-            const query = {
-                q: search?.value || '',
-                status: form.elements.namedItem('status')?.value || 'all',
-                from_date: form.elements.namedItem('from_date')?.value || '',
-                to_date: form.elements.namedItem('to_date')?.value || ''
-            };
-            if (form.elements.namedItem('reminder')?.checked) query.reminder = 'due';
-            return query;
-        };
-        search?.addEventListener('input', () => handlers.queryChange(readQuery(), true));
+        search?.addEventListener('input', () => handlers.queryChange(readFilterQuery(form, currentTerm()), true));
         form.querySelectorAll('select, input[type="date"], input[type="checkbox"]').forEach((input) => {
-            input.addEventListener('change', () => handlers.queryChange(readQuery(), false));
+            input.addEventListener('change', () => handlers.queryChange(readFilterQuery(form, currentTerm()), false));
         });
     }
     return form;
@@ -136,7 +150,8 @@ function renderQueue(document, panel, options) {
     const { state, handlers } = options;
     const createButton = button(document, 'Fiziksel Dosya Gir', handlers.newReceipt, 'btn btn-primary');
     createButton.dataset.action = 'new-physical-intake';
-    panel.append(createButton, createFilters(document, state, handlers));
+    const filters = createFilters(document, state, handlers);
+    panel.append(createButton, filters);
     if (state.receiptDelivery) {
         const links = document.createElement('div'); links.className = 'physical-pdf-actions';
         for (const [label, url] of [['PDF’i Aç', state.receiptDelivery.previewUrl], ['PDF İndir', state.receiptDelivery.downloadUrl]]) {
@@ -144,6 +159,11 @@ function renderQueue(document, panel, options) {
         }
         panel.append(links);
     }
+    panel.append(createAcademicTermPicker(document, {
+        termCounts: state.termCounts,
+        activeTerm: state.query?.academic_term || 'all',
+        onSelect: (term) => handlers.search(readFilterQuery(filters, term))
+    }));
     if (state.loading && !state.result) {
         panel.append(text(document, 'p', 'Fiziksel teslimler yükleniyor…', 'staff-applications-state'));
         return;
@@ -330,6 +350,22 @@ function createRejectionForm(document, options) {
     return form;
 }
 
+/**
+ * Adds the Dönem select to the metadata edit form that physical-receipt-view builds. The select writes into the same
+ * draft, so that form's submit saves it with the other metadata fields.
+ */
+function attachAcademicTermToMetadataForm(document, panel, state) {
+    const saveButton = [...panel.querySelectorAll('button[type="submit"]')].find((node) => node.textContent === 'Bilgileri Kaydet');
+    const form = saveButton?.form;
+    if (!form || form.querySelector('[name="academic_term"]')) return;
+    const label = text(document, 'label', 'Dönem');
+    const select = createAcademicTermEditSelect(document, state.metadataDraft.academic_term, { id: 'physical-academic-term' });
+    label.htmlFor = select.id;
+    select.addEventListener('change', () => { state.metadataDraft.academic_term = select.value; });
+    form.insertBefore(label, saveButton);
+    form.insertBefore(select, saveButton);
+}
+
 function renderDetail(document, panel, options) {
     const { state, handlers } = options;
     const detail = state.detail;
@@ -338,7 +374,8 @@ function renderDetail(document, panel, options) {
     panel.append(button(document, 'Listeye Dön', handlers.back),
         text(document, 'h3', `${intake.first_name} ${intake.last_name}`),
         text(document, 'p', `${intake.application_type === 'transition' ? 'Geçiş başvurusu' : intake.application_type === 'renewal' ? 'Uzatma' : 'İlk başvuru'} · ${STATUS_LABELS[intake.status]}`),
-        text(document, 'p', `Pasaport: ${intake.passport_number || '—'} · ${intake.linked_application_id ? 'Online başvuruya bağlı' : 'Bağımsız fiziksel teslim'}`));
+        text(document, 'p', `Pasaport: ${intake.passport_number || '—'} · ${intake.linked_application_id ? 'Online başvuruya bağlı' : 'Bağımsız fiziksel teslim'}`),
+        text(document, 'p', `Dönem: ${formatAcademicTermLabel(intake.academic_term, 'tr') || '—'}`));
     const actions = document.createElement('div');
     actions.className = 'physical-status-actions';
     for (const [status, label] of Object.entries(STATUS_LABELS)) {
@@ -388,6 +425,7 @@ function renderDetail(document, panel, options) {
     if (intake.rejection_reason) panel.append(text(document, 'p', `Ret gerekçesi: ${intake.rejection_reason}`));
     if (state.isRejecting) panel.append(createRejectionForm(document, { state, handlers }));
     renderPhysicalReceiptControls(panel, state, handlers);
+    if (state.isEditingMetadata && state.metadataDraft) attachAcademicTermToMetadataForm(document, panel, state);
     panel.append(createPdfControls(document, detail, handlers));
 }
 

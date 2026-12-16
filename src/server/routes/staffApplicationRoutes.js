@@ -2,6 +2,7 @@ import { DOCUMENT_ANSWER_FIELDS } from '../../shared/document-conditions.js';
 import { searchTokens } from '../../shared/searchFold.js';
 import { RISK_LEVELS } from '../../shared/documentPreReviewRules.js';
 import { computeMissingDocumentReminder } from '../../shared/missingDocumentReminders.js';
+import { compareAcademicTermsDesc, isValidAcademicTerm } from '../../shared/academicTerm.js';
 import { ApiError, ApplicationConflictError } from '../domain/errors.js';
 import { listApplicationDocumentPolicies } from '../domain/documentPolicy.js';
 import { evaluateApplicationTransition, listApplicationStatusTransitions } from '../domain/applicationStateMachine.js';
@@ -92,7 +93,7 @@ function nextCalendarDate(date) {
 }
 
 function readApplicationQuery(body) {
-    const allowedKeys = new Set(['q', 'status', 'page', 'page_size', 'from_date', 'to_date', 'has_note', 'pre_review', 'reminder']);
+    const allowedKeys = new Set(['q', 'status', 'page', 'page_size', 'from_date', 'to_date', 'has_note', 'pre_review', 'reminder', 'academic_term']);
     if (Object.keys(body).some((key) => !allowedKeys.has(key))) {
         throw new ApiError(400, 'VALIDATION_ERROR', 'Arama ve filtre bilgilerini kontrol edip tekrar deneyin.');
     }
@@ -112,6 +113,10 @@ function readApplicationQuery(body) {
     if (typeof reminderFilter !== 'string' || !['all', 'due'].includes(reminderFilter)) {
         throw new ApiError(400, 'VALIDATION_ERROR', 'Hatırlatma filtresini kontrol edip tekrar deneyin.');
     }
+    const academicTermFilter = body.academic_term ?? 'all';
+    if (academicTermFilter !== 'all' && !isValidAcademicTerm(academicTermFilter)) {
+        throw new ApiError(400, 'VALIDATION_ERROR', 'Akademik dönem filtresini kontrol edip tekrar deneyin.');
+    }
     const pageSize = readPageNumber(body.page_size, 25, MAX_PAGE_SIZE);
     const maximumPage = Math.floor(Number.MAX_SAFE_INTEGER / pageSize);
     const fromDate = readQueueDate(body.from_date);
@@ -130,6 +135,7 @@ function readApplicationQuery(body) {
         hasNote: noteFilter === 'all' ? null : noteFilter,
         preReview: preReviewFilter,
         reminder: reminderFilter,
+        academicTerm: academicTermFilter,
         nowMs,
         page: readPageNumber(body.page, 1, maximumPage),
         pageSize
@@ -259,6 +265,7 @@ function createQueueItemDto(application, nowMs = Date.now()) {
         submitted_at: application.submitted_at,
         created_at: application.created_at,
         updated_at: application.updated_at,
+        academic_term: application.academic_term ?? null,
         deletion_state: application.deletion_state ?? null,
         search_match_type: application.search_match_type ?? null,
         pre_review_level: application.pre_review_level ?? null,
@@ -296,6 +303,7 @@ function createApplicationDetailDto(application) {
         created_at: application.created_at,
         updated_at: application.updated_at,
         submitted_at: application.submitted_at,
+        academic_term: application.academic_term ?? null,
         first_name: application.first_name,
         last_name: application.last_name,
         email: application.student_email,
@@ -442,6 +450,7 @@ export async function queryStaffApplications(request, environment) {
         hasNote: query.hasNote,
         preReview: query.preReview,
         reminder: query.reminder,
+        academicTerm: query.academicTerm,
         nowMs: query.nowMs,
         pageSize: query.pageSize,
         offset
@@ -454,7 +463,10 @@ export async function queryStaffApplications(request, environment) {
             total_items: result.totalItems,
             total_pages: result.totalItems === 0 ? 0 : Math.ceil(result.totalItems / query.pageSize)
         },
-        pre_review_progress: serializePreReviewProgress(result.preReviewProgress)
+        pre_review_progress: serializePreReviewProgress(result.preReviewProgress),
+        term_counts: [...(result.termCounts ?? [])]
+            .sort((a, b) => compareAcademicTermsDesc(a.academic_term, b.academic_term))
+            .map((entry) => ({ academic_term: entry.academic_term, count: entry.count }))
     };
 }
 
@@ -565,6 +577,9 @@ export async function updateStaffApplicationFields(request, environment, applica
             auditId: crypto.randomUUID()
         });
     } catch (error) {
+        if (error instanceof ApplicationConflictError && error.code === 'TERM_ENTITLEMENT_USED') {
+            throw new ApiError(409, 'TERM_ENTITLEMENT_USED', 'Bu akademik dönem için başvuru hakkınızı zaten kullandınız.');
+        }
         if (error instanceof ApplicationConflictError && error.code === 'STUDENT_NUMBER_IN_USE') {
             throw new ApiError(409, 'STUDENT_NUMBER_IN_USE', 'Bu öğrenci numarası başka bir kayıtta kullanılıyor.');
         }

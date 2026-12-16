@@ -1,6 +1,43 @@
 import { PHYSICAL_STATUS_LABELS } from '../../config/physical-statuses.js';
 import { ApiError } from './errors.js';
 import { MAX_PHYSICAL_PDF_BYTES } from '../../config/physical-document-limits.js';
+import { deriveAcademicTermFromDate, isValidAcademicTerm } from '../../shared/academicTerm.js';
+
+export const TERM_ENTITLEMENT_USED_CODE = 'TERM_ENTITLEMENT_USED';
+export const TERM_ENTITLEMENT_USED_MESSAGE = 'Bu akademik dönem için başvuru hakkınızı zaten kullandınız.';
+
+/**
+ * SQL predicate for an open physical intake. migration_approved is closed, so it does not block a new-term intake.
+ * Unqualified column names: use it on a plain `FROM physical_intakes` query.
+ */
+export const OPEN_PHYSICAL_INTAKE_SQL = `deleted_at IS NULL AND processing_closed_at IS NULL AND coalesce(legacy_status,'')<>'completed'
+    AND status NOT IN ('migration_approved','completed','rejected')`;
+
+/** @returns {ApiError} 409 for a student who already used this academic term's entitlement. */
+export function createTermEntitlementUsedError() {
+    return new ApiError(409, TERM_ENTITLEMENT_USED_CODE, TERM_ENTITLEMENT_USED_MESSAGE);
+}
+
+/** @param {unknown} error Database error. @returns {boolean} True for the one-intake-per-student-term unique index. */
+export function isTermEntitlementConflict(error) {
+    return /physical_intakes_one_per_student_term|UNIQUE constraint failed:[^\n]*academic_term/.test(String(error?.message));
+}
+
+/**
+ * Picks the term for a new physical intake: a valid explicit override, otherwise the term of `now`.
+ * @param {string} now ISO timestamp of the request. @param {unknown} [explicit] Optional staff-chosen term.
+ * @returns {string|null} Term code, or null when `now` is outside the supported range.
+ */
+export function resolvePhysicalAcademicTerm(now, explicit) {
+    return isValidAcademicTerm(explicit) ? explicit : deriveAcademicTermFromDate(now);
+}
+
+/** @param {unknown} value Raw `academic_term` filter. @returns {string} 'all' or a valid term. @throws {ApiError} Invalid term. */
+export function readAcademicTermFilter(value) {
+    if (value === undefined || value === 'all') return 'all';
+    if (!isValidAcademicTerm(value)) throw new ApiError(400, 'VALIDATION_ERROR', 'Akademik dönem filtresini kontrol edin.');
+    return value;
+}
 
 function requireText(value, { field, maxLength }) {
     if (typeof value !== 'string' || !value.trim() || value.trim().length > maxLength) {
@@ -31,8 +68,9 @@ export function normalizePhysicalStudentNumber(value) {
 
 /** @param {object} body Staff form. @returns {object} Validated receipt. @throws {ApiError} Invalid fields. */
 export function validatePhysicalIntake(body) {
-    const keys = ['student_number', 'first_name', 'last_name', 'passport_number', 'application_type', 'linked_application_id'];
+    const keys = ['student_number', 'first_name', 'last_name', 'passport_number', 'application_type', 'linked_application_id', 'academic_term'];
     if (Object.keys(body).some(key => !keys.includes(key))) throw new ApiError(400, 'VALIDATION_ERROR', 'Kayıt alanlarını kontrol edin.');
+    if (body.academic_term !== undefined && !isValidAcademicTerm(body.academic_term)) throw new ApiError(400, 'VALIDATION_ERROR', 'Akademik dönemi kontrol edin.');
     if (body.student_number != null && typeof body.student_number !== 'string') throw new ApiError(400, 'VALIDATION_ERROR', 'Öğrenci numarasını kontrol edin.');
     if (!['initial', 'renewal', 'transition'].includes(body.application_type)) throw new ApiError(400, 'VALIDATION_ERROR', 'Başvuru türünü seçin.');
     const applicationRoute = body.application_type === 'transition' ? 'transition' : 'standard';
@@ -43,7 +81,8 @@ export function validatePhysicalIntake(body) {
         passport_number: requireText(body.passport_number, { field: 'Pasaport no', maxLength: 64 }).replace(/[a-z]/g, character => character.toUpperCase()),
         application_type: applicationRoute === 'transition' ? 'renewal' : body.application_type,
         application_route: applicationRoute,
-        linked_application_id: body.linked_application_id == null ? null : requireText(body.linked_application_id, { field: 'Bağlı başvuru', maxLength: 64 })
+        linked_application_id: body.linked_application_id == null ? null : requireText(body.linked_application_id, { field: 'Bağlı başvuru', maxLength: 64 }),
+        ...(body.academic_term === undefined ? {} : { academic_term: body.academic_term })
     };
 }
 

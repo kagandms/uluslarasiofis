@@ -2112,9 +2112,41 @@ body.dark-mode .history-badge {
     font-weight: 600;
 }
 
+/* Tüm filtre kontrolleri (metin, tarih, select) aynı 44px tek satır yüksekliğinde; üst satır etiketlerle hizalanır. */
 .staff-applications-filters .glass-input {
+    box-sizing: border-box;
+    height: 44px;
     margin-top: 0.3rem;
+    padding-bottom: 0;
+    padding-top: 0;
     width: 100%;
+}
+
+/* Select kutuları uzun seçenek metinlerinde (ör. "Tüm dönemler") 2 satıra sarmaz; taşan kısım üç nokta olur. */
+.staff-applications-filters select.glass-input {
+    min-height: 44px;
+    height: 44px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Gönder düğmesi filtre alanlarıyla aynı yükseklikte; alt kenar hizası align-items: end ile korunur. */
+.staff-applications-filters > .btn {
+    height: 44px;
+    padding-bottom: 0;
+    padding-top: 0;
+}
+
+/* "Hatırlatması olanlar" çipi: kendi satırında veya grid'in son hücresinde, alt kenarı kontrollerle hizalı. */
+.staff-applications-filters .physical-filter-reminder {
+    align-items: center;
+    display: flex;
+    min-width: 0;
+}
+
+.staff-applications-filters .physical-filter-reminder .staff-reminder-filter-chip {
+    min-height: 44px;
 }
 
 .staff-applications-table {
@@ -3069,6 +3101,195 @@ body.dark-mode .staff-scanner-failure-item.is-danger {
 
     .staff-applications-pagination {
         flex-wrap: wrap;
+    }
+}
+
+/* Dönem inline editor form: same layout as .staff-detail-edit-form (home.css), under its own class so the
+   text field editor's selector never matches the Dönem row. */
+.staff-term-edit-form {
+    display: grid;
+    gap: 0.45rem;
+    min-width: 0;
+    width: 100%;
+}
+
+/* Dönem picker: one compact trigger pill above the queue table that opens a floating listbox. */
+.staff-term-picker {
+    position: relative;
+    display: inline-block;
+    margin: 0.5rem 0 0.75rem;
+}
+
+.staff-term-picker-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 36px;
+    padding: 0.35rem 0.75rem;
+    border-radius: 999px;
+    border: 1px solid var(--card-border);
+    background: var(--card-bg);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 0.85rem;
+    line-height: 1.2;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.staff-term-picker-trigger:hover,
+.staff-term-picker-trigger:focus-visible,
+.staff-term-picker.is-open .staff-term-picker-trigger {
+    border-color: var(--accent, #7e1830);
+}
+
+.staff-term-picker-trigger:focus-visible {
+    outline: 2px solid rgb(var(--accent-rgb, 126 24 48) / 40%);
+    outline-offset: 2px;
+}
+
+.staff-term-picker-trigger.is-filtered {
+    border-color: var(--accent, #7e1830);
+    background: rgb(var(--accent-rgb, 126 24 48) / 8%);
+}
+
+body.dark-mode .staff-term-picker-trigger.is-filtered {
+    background: rgb(var(--accent-rgb, 126 24 48) / 22%);
+}
+
+.staff-term-picker-icon {
+    flex: none;
+    opacity: 0.75;
+}
+
+.staff-term-picker-caption {
+    color: var(--text-secondary, #6b7280);
+    font-weight: 500;
+}
+
+.staff-term-picker-value {
+    font-weight: 700;
+}
+
+.staff-term-picker-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.5rem;
+    padding: 0.05rem 0.45rem;
+    border-radius: 999px;
+    background: rgb(var(--accent-rgb, 126 24 48) / 12%);
+    color: var(--accent, #7e1830);
+    font-size: 0.75rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+body.dark-mode .staff-term-picker-badge {
+    background: rgb(var(--accent-rgb, 126 24 48) / 30%);
+    color: #f3d7de;
+}
+
+.staff-term-picker-chevron {
+    flex: none;
+    opacity: 0.7;
+    transition: transform 0.18s ease;
+}
+
+.staff-term-picker.is-open .staff-term-picker-chevron {
+    transform: rotate(180deg);
+}
+
+.staff-term-picker-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    z-index: 40;
+    min-width: 260px;
+    max-height: min(60vh, 380px);
+    overflow-y: auto;
+    padding: 0.35rem;
+    border-radius: 14px;
+    border: 1px solid var(--card-border);
+    background: var(--card-bg);
+    box-shadow: 0 1px 2px rgb(15 23 42 / 6%), 0 10px 28px rgb(15 23 42 / 14%);
+    backdrop-filter: blur(10px);
+}
+
+.staff-term-picker-menu[hidden] {
+    display: none;
+}
+
+body.dark-mode .staff-term-picker-menu {
+    box-shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 12px 32px rgb(0 0 0 / 50%);
+}
+
+.staff-term-picker-header {
+    padding: 0.4rem 0.65rem 0.3rem;
+    color: var(--text-secondary, #6b7280);
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.staff-term-picker-option {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+    padding: 0.5rem 0.65rem;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 0.875rem;
+    text-align: left;
+    cursor: pointer;
+}
+
+.staff-term-picker-option:hover,
+.staff-term-picker-option:focus-visible {
+    background: rgb(var(--accent-rgb, 126 24 48) / 8%);
+    outline: none;
+}
+
+.staff-term-picker-option.is-active {
+    background: rgb(var(--accent-rgb, 126 24 48) / 12%);
+    font-weight: 700;
+}
+
+body.dark-mode .staff-term-picker-option:hover,
+body.dark-mode .staff-term-picker-option:focus-visible {
+    background: rgb(var(--accent-rgb, 126 24 48) / 20%);
+}
+
+body.dark-mode .staff-term-picker-option.is-active {
+    background: rgb(var(--accent-rgb, 126 24 48) / 28%);
+}
+
+.staff-term-picker-check {
+    flex: none;
+    width: 1rem;
+    color: var(--accent, #7e1830);
+    font-weight: 800;
+    text-align: center;
+}
+
+body.dark-mode .staff-term-picker-check {
+    color: #f3d7de;
+}
+
+.staff-term-picker-option-label {
+    flex: 1;
+    min-width: 0;
+}
+
+@media (max-width: 600px) {
+    .staff-term-picker-menu {
+        min-width: min(260px, calc(100vw - 2rem));
     }
 }
 

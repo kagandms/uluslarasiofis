@@ -49,7 +49,8 @@ function createMinimalApplicationDatabase() {
             updated_at TEXT DEFAULT '2026-11-01T10:00:00.000Z',
             pre_review_level TEXT,
             pre_review_summary_json TEXT,
-            pre_review_updated_at TEXT
+            pre_review_updated_at TEXT,
+            academic_term TEXT
         );
         CREATE TABLE application_deletions (
             application_id TEXT
@@ -110,7 +111,8 @@ function createMinimalPhysicalIntakeDatabase() {
             registration_body_hash TEXT,
             processing_closed_at TEXT,
             processing_closed_by_staff_id TEXT,
-            processing_closure_reason TEXT
+            processing_closure_reason TEXT,
+            academic_term TEXT
         );
         CREATE TABLE physical_intake_receipts (
             intake_id TEXT,

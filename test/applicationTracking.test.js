@@ -318,7 +318,7 @@ test('public lookup selects an active non-draft application, or the newest termi
     const { environment, database } = createEnvironment();
     const firstCookie = await createApplicant(environment, 'LOOKUP-HISTORY');
     const firstId = findApplicationId(database, 'LOOKUP-HISTORY');
-    await database.prepare(`UPDATE applications SET status = 'completed', updated_at = '2026-09-28T10:00:00.000Z' WHERE id = ?`)
+    await database.prepare(`UPDATE applications SET status = 'completed', academic_term = '2025-2026-spring', updated_at = '2026-09-28T10:00:00.000Z' WHERE id = ?`)
         .bind(firstId).run();
     const secondCookie = await createApplicant(environment, 'LOOKUP-HISTORY', 'renewal');
     const secondId = findApplicationId(database, 'LOOKUP-HISTORY', 'renewal');

@@ -7,6 +7,7 @@ import { IS_PHYSICAL_INTAKE_ENABLED, MAX_PHYSICAL_PDF_BYTES } from '../config/ph
 import { buildPhysicalPdfUrl, createPhysicalIntakeClient } from './physical-intake-client.js';
 import { renderPhysicalIntakes } from './physical-intake-view.js';
 import { splitNoteStatus } from './application-queue-filters.js';
+import { isValidAcademicTerm } from '../shared/academicTerm.js';
 import { openPdfMergerModal } from '../ui/pdfMergerModal.js';
 import { showToast } from '../ui/toastManager.js';
 import { performPhysicalPermanentDelete } from './permanentDeleteDialog.js';
@@ -48,6 +49,23 @@ function showMessage(context, message) {
 
 function render(context) {
     renderPhysicalIntakes(context.root, context.state, context.handlers);
+}
+
+/** Stores a queue response and its per-term counts (the Dönem select and summary bar read them). */
+function storeQueueResult(context, result) {
+    context.state.result = result;
+    context.state.termCounts = Array.isArray(result?.term_counts) ? result.term_counts : [];
+}
+
+/** Merges a filter change into the query. A missing academic_term means 'all' (the filter omits the default). */
+function mergeFilterQuery(current, query) {
+    return {
+        ...current,
+        ...query,
+        reminder: query.reminder === 'due' ? 'due' : 'all',
+        academic_term: query.academic_term || 'all',
+        page: 1
+    };
 }
 
 function clearSearchTimer(context) {
@@ -106,7 +124,7 @@ async function loadQueue(context) {
     const requestId = ++context.queueRequestId;
     const result = await context.api.query(buildPhysicalQuery(context.state.query));
     if (requestId !== context.queueRequestId) return;
-    context.state.result = result;
+    storeQueueResult(context, result);
     context.state.recordNotesResult = null;
     context.state.recordNotes.clear();
     context.state.view = 'queue';
@@ -131,7 +149,7 @@ async function queryQueue(context) {
     try {
         const result = await context.api.query(buildPhysicalQuery(context.state.query));
         if (requestId !== context.queueRequestId) return;
-        context.state.result = result;
+        storeQueueResult(context, result);
         context.state.recordNotesResult = null;
         context.state.recordNotes.clear();
         context.state.view = 'queue';
@@ -152,12 +170,7 @@ function scheduleSearch(context, query, debounce) {
     if (context.isBusy) return;
     context.queueRequestId += 1;
     clearSearchTimer(context);
-    context.state.query = {
-        ...context.state.query,
-        ...query,
-        reminder: query.reminder === 'due' ? 'due' : 'all',
-        page: 1
-    };
+    context.state.query = mergeFilterQuery(context.state.query, query);
     if (!debounce) {
         void queryQueue(context);
         return;
@@ -357,12 +370,7 @@ function createHandlers(context) {
         open: id => run(() => openDetail(context, id)),
         search: query => {
             clearSearchTimer(context);
-            context.state.query = {
-                ...context.state.query,
-                ...query,
-                reminder: query.reminder === 'due' ? 'due' : 'all',
-                page: 1
-            };
+            context.state.query = mergeFilterQuery(context.state.query, query);
             return queryQueue(context);
         },
         queryChange: (query, debounce) => scheduleSearch(context, query, debounce),
@@ -395,7 +403,7 @@ function createHandlers(context) {
                     }
                     if (typeof context.api.query === 'function') {
                         try {
-                            context.state.result = await context.api.query(buildPhysicalQuery(context.state.query));
+                            storeQueueResult(context, await context.api.query(buildPhysicalQuery(context.state.query)));
                         } catch {
                             // Keep current detail open even if snapshot refresh fails.
                         }
@@ -434,7 +442,8 @@ export function initializePhysicalIntakeManager(root) {
             recordNotes: new Map(),
             recordNotesResult: null,
             missingDocuments: null,
-            query: { q: '', status: 'all', from_date: '', to_date: '', reminder: 'all', page: 1, page_size: 25 },
+            query: { q: '', status: 'all', from_date: '', to_date: '', reminder: 'all', academic_term: 'all', page: 1, page_size: 25 },
+            termCounts: [],
             result: null,
             detail: null,
             message: ''
@@ -476,8 +485,14 @@ function createMetadataHandlers(context,run) {
         saveMetadata: draft => run(async () => {
             const intake = context.state.detail.intake;
             const keys = ['first_name','last_name','passport_number','student_number','application_type','application_date'];
-            await context.api.metadata(intake.id, { lock_version: intake.lock_version, ...Object.fromEntries(keys.map(key => [key,draft[key]])) });
+            const body = { lock_version: intake.lock_version, ...Object.fromEntries(keys.map(key => [key,draft[key]])) };
+            // The Dönem select sends a term only when one is chosen; a record without a term keeps its state.
+            if (isValidAcademicTerm(draft.academic_term)) body.academic_term = draft.academic_term;
+            await context.api.metadata(intake.id, body);
             await openDetail(context,intake.id);
+            // The term may have moved the record between counts, so the queue snapshot is refreshed too.
+            try { storeQueueResult(context, await context.api.query(buildPhysicalQuery(context.state.query))); }
+            catch { /* The detail stays current; the queue reloads on the next query. */ }
         }),
 
     };

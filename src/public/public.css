@@ -645,6 +645,15 @@ html[dir="rtl"] .public-home-link:hover {
 .application-submission-confirmation h3,
 .application-submission-confirmation p { margin: 0; color: inherit; }
 .application-submission-confirmation h3 { font-size: 1.2rem; }
+.application-submission-confirmation-fullpage { display: block; padding: 0; border: 0; border-radius: 0; background: transparent; color: #241b22; }
+.application-submission-confirmation-fullpage p { color: inherit; }
+.application-submission-confirmation.application-submission-confirmation-fullpage button,
+.application-submission-confirmation.application-submission-confirmation-fullpage a { text-transform: none; }
+.application-panel.is-submitted { background: transparent; border: none; box-shadow: none; padding-block: 0.25rem 1rem; }
+.application-panel.is-submitted > .public-home-link,
+.application-panel.is-submitted > .public-eyebrow,
+.application-panel.is-submitted > #page-heading,
+.application-panel.is-submitted > #page-description { display: none; }
 .application-rating { display: grid; gap: 0.55rem; margin-block: 0.35rem; padding: 0.95rem 1rem; border: 1px solid var(--public-burgundy-border); border-radius: 0.75rem; background: #fff; color: var(--public-burgundy); }
 .application-rating h4 { margin: 0; font-size: 1.05rem; color: var(--public-burgundy); }
 .application-rating .application-rating-intro,

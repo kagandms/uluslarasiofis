@@ -211,6 +211,7 @@ test('online application queue uses physical search and date filter layout and s
     assert.ok(form.querySelector('#staff-application-to-date'));
 
     assert.equal(form.querySelector('select[name="has_note"]'), null);
+    // Durum and Ön Kontrol are the only selects on the online filter form.
     assert.equal(form.querySelectorAll('select').length, 2);
     assert.equal(form.classList.contains('has-note-filter'), false);
     const statusSelect = form.querySelector('select[name="status"]');

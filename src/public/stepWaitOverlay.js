@@ -11,7 +11,15 @@ export const STEP_WAIT_MESSAGES = Object.freeze({
     ar: 'لحظة من فضلك، جارٍ معالجة طلبك…'
 });
 
-const STYLE_ID = 'step-wait-overlay-styles';
+export const HOME_TRANSITION_MESSAGES = Object.freeze({
+    tr: 'Ana sayfaya yönlendiriliyorsunuz…',
+    en: 'Returning to the home page…',
+    ru: 'Переход на главную страницу…',
+    tk: 'Baş sahypa geçilýär…',
+    ar: 'جارٍ الانتقال إلى الصفحة الرئيسية…'
+});
+
+const STYLE_ID ='step-wait-overlay-styles';
 const STYLES = `
 .step-wait-overlay{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;
   background:rgba(255,255,255,.72);backdrop-filter:blur(2px)}
@@ -39,29 +47,42 @@ function ensureStyles(document) {
 export function scheduleStepWaitOverlay(document, locale, { delayMs = STEP_WAIT_DELAY_MS } = {}) {
     const view = document?.defaultView;
     if (!view || !document.body) return () => {};
-    let overlay = null;
+    let hide = null;
     const timer = view.setTimeout(() => {
-        ensureStyles(document);
-        ensureTopiStyles(document);
-        overlay = document.createElement('div');
-        overlay.className = 'step-wait-overlay';
-        overlay.dataset.stepWaitOverlay = 'true';
-        overlay.dir = locale === 'ar' ? 'rtl' : 'ltr';
-        const card = document.createElement('div');
-        card.className = 'step-wait-card';
-        const text = document.createElement('p');
-        text.className = 'step-wait-text';
-        // Only the sentence is announced; the mascot is decoration.
-        text.setAttribute('role', 'status');
-        text.setAttribute('aria-live', 'polite');
-        text.textContent = STEP_WAIT_MESSAGES[locale] || STEP_WAIT_MESSAGES.tr;
-        card.append(createTopi(document, { state: 'thinking', size: 72 }), text);
-        overlay.append(card);
-        document.body.append(overlay);
+        hide = showStepWaitOverlay(document, locale);
     }, delayMs);
     return () => {
         view.clearTimeout(timer);
-        overlay?.remove();
-        overlay = null;
+        hide?.();
+        hide = null;
     };
+}
+
+/**
+ * Shows the centred Topi overlay immediately (no delay).
+ * @param {Document} document Page document.
+ * @param {string} locale Active UI language.
+ * @param {{ message?: string, state?: string }} [options] Custom sentence and Topi state.
+ * @returns {() => void} Removes the overlay.
+ */
+export function showStepWaitOverlay(document, locale, { message, state = 'thinking' } = {}) {
+    if (!document?.body) return () => {};
+    ensureStyles(document);
+    ensureTopiStyles(document);
+    const overlay = document.createElement('div');
+    overlay.className = 'step-wait-overlay';
+    overlay.dataset.stepWaitOverlay = 'true';
+    overlay.dir = locale === 'ar' ? 'rtl' : 'ltr';
+    const card = document.createElement('div');
+    card.className = 'step-wait-card';
+    const text = document.createElement('p');
+    text.className = 'step-wait-text';
+    // Only the sentence is announced; the mascot is decoration.
+    text.setAttribute('role', 'status');
+    text.setAttribute('aria-live', 'polite');
+    text.textContent = message || STEP_WAIT_MESSAGES[locale] || STEP_WAIT_MESSAGES.tr;
+    card.append(createTopi(document, { state, size: 72 }), text);
+    overlay.append(card);
+    document.body.append(overlay);
+    return () => overlay.remove();
 }

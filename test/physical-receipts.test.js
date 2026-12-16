@@ -704,6 +704,8 @@ test('completed cases release the active identity but cannot reopen over a new c
         headers: { 'Content-Type': 'application/pdf', 'If-Match': '1', 'X-Pdf-Id': fileId }, body: await pdfBytes() });
     const closed = await json(context, `/${id}/status`, { lock_version: 2, status: 'completed' }, { method: 'PATCH' });
     assert.equal(closed.status, 200);
+    // A completed case in the same term holds that term's entitlement; move it to the prior term.
+    await context.database.prepare("UPDATE physical_intakes SET academic_term='2025-2026-spring' WHERE id=?").bind(id).run();
 
     const second = await register(context);
     const reopened = await json(context, `/${id}/status`, { lock_version: 3, status: 'under_review' }, { method: 'PATCH' });

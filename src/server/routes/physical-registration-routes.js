@@ -1,5 +1,5 @@
 import { ApiError } from '../domain/errors.js';
-import { validatePhysicalIntake, MAX_PHYSICAL_PDF_BYTES } from '../domain/physical-intake-policy.js';
+import { validatePhysicalIntake, MAX_PHYSICAL_PDF_BYTES, isTermEntitlementConflict, createTermEntitlementUsedError } from '../domain/physical-intake-policy.js';
 import { hashScannerValue } from '../domain/scanner-policy.js';
 import { requireMethod } from './shared.js';
 import { validatePhysicalPdf } from './physical-pdf-routes.js';
@@ -68,6 +68,7 @@ async function writeRegistration(context, payload) {
             catch (cleanupError) { console.error('Unregistered PDF cleanup failed.', { errorName: cleanupError.name }); }
         }
         if (await checkReplay(context, payload)) return payload.id;
+        if (isTermEntitlementConflict(error)) throw createTermEntitlementUsedError();
         if (/UNIQUE constraint|physical_active_passport_conflict/.test(String(error.message))) throw new ApiError(409, 'PHYSICAL_ALREADY_EXISTS', 'Bu öğrenci için aktif kayıt var. Mevcut kaydı açın.');
         throw error;
     }

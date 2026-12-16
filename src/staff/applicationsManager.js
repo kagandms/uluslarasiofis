@@ -11,15 +11,27 @@ import { readDocumentAccessMessage } from './documentAccessMessages.js';
 import { createApplicationPdfDownloadControl } from '../ui/applicationPdfDownloadControl.js';
 import { openTebligatDialog } from '../ui/tebligatDialog.js';
 import { canPrintTebligat } from '../shared/tebligatPage.js';
-import { createApplicationQueueFilters, PRE_REVIEW_FILTER_OPTIONS, splitNoteStatus } from './application-queue-filters.js';
-import { createPreReviewBadge, createStatusWithMigrationBadge, createStatusWithPreReviewBadge, createStudentNameWithMissingDocBadge } from './application-queue-table.js';
+import {
+    ACADEMIC_TERM_ALL,
+    createAcademicTermEditSelect,
+    createAcademicTermPicker,
+    createApplicationQueueFilters,
+    PRE_REVIEW_FILTER_OPTIONS,
+    splitNoteStatus
+} from './application-queue-filters.js';
+import {
+    createPreReviewBadge,
+    createStatusWithMigrationBadge,
+    createStatusWithPreReviewBadge,
+    createStudentNameWithMissingDocBadge
+} from './application-queue-table.js';
+import { formatAcademicTermLabel, isValidAcademicTerm } from '../shared/academicTerm.js';
 import { getSharedPdfWorker, runTwoStageApplicationPreReview } from './preReviewRunner.js';
 import { describeGocnetPreparationError, readRegistrationNumberFromForm, resolveRegistrationNumber } from './gocnet-transfer.js';
 import { currentIstanbulYear } from '../shared/istanbulYear.js';
 import { requestGocnetCorrection } from './gocnet-correction-dialog.js';
 import { createRecordNoteButton, loadTableRecordNotes } from './record-note.js';
 import { confirmPermanentDelete, formatPermanentDeleteError } from './permanentDeleteDialog.js';
-import { createDocumentKindMeasurementPanel } from './documentKindMeasurement.js';
 import {
     createMissingDocumentDetailBanner,
     formatIstanbulDateTime,
@@ -30,8 +42,12 @@ import {
 import {
     appendEditableDetailItem,
     createApplicationFieldEditController,
-    isApplicationFieldEditingAllowed
+    isApplicationFieldEditingAllowed,
+    readFieldEditErrorMessage
 } from './application-field-edit.js';
+
+/** Detail-grid key of the Dönem row; it is edited with its own select, not the text-field editor. */
+const ACADEMIC_TERM_DETAIL_KEY = 'academic_term';
 
 /**
  * Applications reviewed at the same time per tab. One at a time: a two-stage run already reads each PDF once, and a
@@ -164,13 +180,28 @@ function createSelect(document, name, value, options) {
  * so the default payload keeps its existing keys.
  */
 function buildQueueQuery(query) {
-    const { pre_review: preReview, reminder, ...rest } = query;
+    const { pre_review: preReview, reminder, academic_term: academicTerm, ...rest } = query;
     return {
         ...rest,
         ...splitNoteStatus(query.status),
         ...(preReview && preReview !== 'all' ? { pre_review: preReview } : {}),
-        ...(reminder === 'due' ? { reminder: 'due' } : {})
+        ...(reminder === 'due' ? { reminder: 'due' } : {}),
+        ...(academicTerm && academicTerm !== ACADEMIC_TERM_ALL ? { academic_term: academicTerm } : {})
     };
+}
+
+/** Reads every queue filter control of the online search form; the Dönem filter lives in the picker, so it is passed in. */
+function readSearchFormQuery(form, academicTerm = ACADEMIC_TERM_ALL) {
+    const query = {
+        q: form.querySelector('[name="q"]').value,
+        status: form.elements.namedItem('status').value,
+        from_date: form.elements.namedItem('from_date').value,
+        to_date: form.elements.namedItem('to_date').value,
+        pre_review: form.elements.namedItem('pre_review').value,
+        academic_term: academicTerm || ACADEMIC_TERM_ALL
+    };
+    if (form.elements.namedItem('reminder')?.checked) query.reminder = 'due';
+    return query;
 }
 
 function createSearchForm(document, state, onSubmit, onChange) {
@@ -184,20 +215,10 @@ function createSearchForm(document, state, onSubmit, onChange) {
         onSubmit
     });
     const search = form.querySelector('[name="q"]');
-    const readQuery = () => {
-        const query = {
-            q: search.value,
-            status: form.elements.namedItem('status').value,
-            from_date: form.elements.namedItem('from_date').value,
-            to_date: form.elements.namedItem('to_date').value,
-            pre_review: form.elements.namedItem('pre_review').value
-        };
-        if (form.elements.namedItem('reminder')?.checked) query.reminder = 'due';
-        return query;
-    };
-    search.addEventListener('input', () => onChange(readQuery(), true));
+    const currentTerm = () => state.query.academic_term || ACADEMIC_TERM_ALL;
+    search.addEventListener('input', () => onChange(readSearchFormQuery(form, currentTerm()), true));
     form.querySelectorAll('select, input[type="date"], input[type="checkbox"]').forEach(input => {
-        input.addEventListener('change', () => onChange(readQuery(), false));
+        input.addEventListener('change', () => onChange(readSearchFormQuery(form, currentTerm()), false));
     });
     return form;
 }
@@ -676,15 +697,21 @@ function renderQueue(root, state, handlers) {
     const panel = document.createElement('div');
     panel.className = 'staff-applications-queue';
     panel.setAttribute('aria-busy', state.loading ? 'true' : 'false');
-    panel.append(createSearchForm(document, state, handlers.onSearch, handlers.onQueryChange));
+    const searchForm = createSearchForm(document, state, handlers.onSearch, handlers.onQueryChange);
+    panel.append(searchForm);
     const batchBar = handlers.canRunBatchPreReview && state.result?.items?.length > 0
         ? createBatchPreReviewBar(document, state, handlers) : null;
     if (batchBar) panel.append(batchBar);
-    if (handlers.documentKindMeasurementPanel) panel.append(handlers.documentKindMeasurementPanel);
     if (state.query.status === 'migration' && handlers.onBulkMigrationExport) {
         panel.append(createMigrationBulkExportAction(document, state, handlers.onBulkMigrationExport));
         if (state.bulkExportReport) panel.append(createMigrationBulkExportReport(document, state.bulkExportReport));
     }
+    // A pick keeps what is typed in the other filters and replaces only the Dönem.
+    panel.append(createAcademicTermPicker(document, {
+        termCounts: state.termCounts,
+        activeTerm: state.query.academic_term || ACADEMIC_TERM_ALL,
+        onSelect: (term) => handlers.onSearch(readSearchFormQuery(searchForm, term))
+    }));
     if (state.loading && !state.result) {
         panel.append(createText(document, 'p', 'staff-applications-state', 'Başvurular yükleniyor…'));
     } else if (state.error) {
@@ -765,6 +792,66 @@ function shouldShowResidenceDates(application) {
     return isMinor && isPlausibleBirthDate(application.date_of_birth);
 }
 
+/**
+ * Dönem row in the detail grid, editable in place: a select of the selectable terms plus Kaydet. The save goes through
+ * saveAcademicTerm (the same PATCH as the field editor). Only the row that is being edited shows the saved error.
+ */
+function appendAcademicTermEditItem(document, list, application, state, handlers) {
+    const edit = state.academicTermEdit?.applicationId === application.id ? state.academicTermEdit : null;
+    const isPending = Boolean(edit?.pending);
+    const isDisabled = isPending || Boolean(state.actionPending);
+    const savedTerm = isValidAcademicTerm(application.academic_term) ? application.academic_term : '';
+    const item = document.createElement('div');
+    item.className = 'staff-application-detail-item is-editing';
+    const term = createText(document, 'dt', '', 'Dönem');
+    const definition = document.createElement('dd');
+    definition.classList.add('is-editing-detail');
+
+    const form = document.createElement('form');
+    // Own class (not staff-detail-edit-form) so the text field editor's `.staff-detail-edit-form` query never matches this row.
+    form.className = 'staff-term-edit-form staff-academic-term-form';
+    form.noValidate = true;
+    const controls = document.createElement('div');
+    controls.className = 'staff-detail-edit-controls';
+    const select = createAcademicTermEditSelect(document, edit ? edit.value : savedTerm, {
+        id: 'staff-application-academic-term',
+        className: 'glass-input staff-detail-edit-input staff-academic-term-select'
+    });
+    select.disabled = isDisabled;
+    select.setAttribute('aria-label', 'Dönem');
+    const actions = document.createElement('div');
+    actions.className = 'staff-detail-edit-actions';
+    const saveButton = document.createElement('button');
+    saveButton.type = 'submit';
+    saveButton.className = 'btn btn-primary staff-detail-save-btn';
+    saveButton.dataset.action = 'save-academic-term';
+    saveButton.textContent = isPending ? 'Kaydediliyor…' : 'Kaydet';
+    const syncSaveButton = () => {
+        saveButton.disabled = isDisabled || !isValidAcademicTerm(select.value) || select.value === savedTerm;
+    };
+    syncSaveButton();
+    select.addEventListener('change', syncSaveButton);
+    form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        if (isDisabled || !isValidAcademicTerm(select.value)) return;
+        handlers.onSaveAcademicTerm?.(select.value);
+    });
+    actions.append(saveButton);
+    controls.append(select, actions);
+    form.append(controls);
+    if (edit?.error) {
+        const error = createText(document, 'p', 'staff-detail-edit-error', edit.error);
+        error.id = 'staff-academic-term-error';
+        error.setAttribute('role', 'alert');
+        select.setAttribute('aria-invalid', 'true');
+        select.setAttribute('aria-describedby', error.id);
+        form.append(error);
+    }
+    definition.append(form);
+    item.append(term, definition);
+    list.append(item);
+}
+
 function createApplicationSummary(document, application, state = {}, handlers = {}) {
     const section = document.createElement('section');
     const details = document.createElement('dl');
@@ -773,6 +860,7 @@ function createApplicationSummary(document, application, state = {}, handlers = 
         ['Öğrenci No', application.student_number, 'student_number'],
         ['Durum', readStatusLabel(application.status)],
         ['Başvuru türü', application.application_type === 'transition' ? 'Geçiş başvurusu' : application.application_type === 'renewal' ? 'Uzatma' : 'İlk başvuru'],
+        ['Dönem', formatAcademicTermLabel(application.academic_term, 'tr') || '—', ACADEMIC_TERM_DETAIL_KEY],
         ['Ad', application.first_name, 'first_name'],
         ['Soyad', application.last_name, 'last_name'],
         ['E-posta', application.email, 'email'],
@@ -858,7 +946,13 @@ function createApplicationSummary(document, application, state = {}, handlers = 
     }
     details.className = 'staff-application-details-grid';
     const allowFieldEdit = isApplicationFieldEditingAllowed(application) && Boolean(handlers.onBeginFieldEdit);
+    const allowTermEdit = isApplicationFieldEditingAllowed(application) && typeof handlers.onSaveAcademicTerm === 'function';
     fields.forEach(([label, value, fieldKey]) => {
+        if (fieldKey === ACADEMIC_TERM_DETAIL_KEY) {
+            if (allowTermEdit) appendAcademicTermEditItem(document, details, application, state, handlers);
+            else appendDetail(document, details, label, value);
+            return;
+        }
         if (fieldKey && allowFieldEdit) {
             appendEditableDetailItem(document, details, {
                 label,
@@ -1568,6 +1662,8 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
         actionPending: null, actionError: null, actionNotice: null, scanQueuedCode: null, resubmissionDocument: null,
         resubmissionReason: '',
         fieldEdit: null, fieldEditNotice: null, fieldEditBannerError: null,
+        // Dönem edit of the open detail: { applicationId, value, pending, error }; null when none.
+        academicTermEdit: null,
         rejectionTarget: null, rejectionReason: '',
         preview: null, result: null, backgroundProgress: null, archiveApplicationId: null, archiveController: null,
         deletingApplicationId: null,
@@ -1582,7 +1678,9 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
         // Queue row whose reason card (Ön Kontrol Nedenleri) is open; null when none is.
         openPreReviewCardId: null,
         missingDocuments: null,
-        query: { q: '', status: 'all', from_date: '', to_date: '', pre_review: 'all', reminder: 'all', page: 1, page_size: 25 }
+        // Term counts of the last queue response; they drive the Dönem select and the summary bar.
+        termCounts: [],
+        query: { q: '', status: 'all', from_date: '', to_date: '', pre_review: 'all', reminder: 'all', academic_term: ACADEMIC_TERM_ALL, page: 1, page_size: 25 }
     };
     let queueRequestId = 0;
     let searchTimer = null;
@@ -1599,16 +1697,6 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
     const canRunPreReview = typeof api?.createArchiveManifest === 'function' && typeof api?.readArchiveFile === 'function'
         && typeof api?.savePreReview === 'function';
     const canRunBatchPreReview = typeof api?.getApplication === 'function' && canRunPreReview;
-    // Created once so a running measurement survives queue re-renders.
-    const documentKindMeasurementPanel = canRunBatchPreReview && typeof api?.queryApplications === 'function'
-        ? createDocumentKindMeasurementPanel(document, {
-            api,
-            loadPdfJs: async () => {
-                if (!document.defaultView.pdfjsLib?.getDocument) await import('./pdfjs-bootstrap.js');
-                return document.defaultView.pdfjsLib;
-            }
-        })
-        : null;
     const batchItemDelayMs = Number.isFinite(services?.batchPreReviewItemDelayMs)
         ? services.batchPreReviewItemDelayMs
         : BATCH_PRE_REVIEW_ITEM_DELAY_MS;
@@ -1662,6 +1750,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             onUpdateFieldDraft: fieldEditController.updateDraftValue,
             onSaveFieldEdit: fieldEditController.saveEdit,
             onCancelFieldEdit: fieldEditController.cancelEdit,
+            onSaveAcademicTerm: saveAcademicTerm,
             onOpenMissingDocuments: openMissingDocuments,
             onReadEIkametNo: typeof api?.createArchiveManifest === 'function'
                 ? (applicationId, signal) => readRegistrationNumberFromForm({ applicationId, api, signal })
@@ -1675,7 +1764,6 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             onSpreadsheetTransfer: transferApplicationToSpreadsheet, onGocnetTransfer: checkGocnetTransfer,
             onBulkMigrationExport: exportMigrationApplications,
             canRunBatchPreReview,
-            documentKindMeasurementPanel,
             onRunBatchPreReview: runBatchPreReviewManually, onStopBatchPreReview: stopBatchPreReview,
             onClosePreview: closePreview,
             onRetryPreview: () => openPreview(state.preview?.document, previewApplicationId),
@@ -2125,6 +2213,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             const result = await api.queryApplications(buildQueueQuery(state.query));
             if (requestId !== queueRequestId || state.view !== 'queue') return;
             state.result = result;
+            state.termCounts = Array.isArray(result?.term_counts) ? result.term_counts : [];
             if (result?.pre_review_progress) syncPreReviewProgress(result.pre_review_progress);
             state.recordNotesResult = null;
             state.recordNotes.clear();
@@ -2342,6 +2431,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             ...state.query,
             ...query,
             reminder: query.reminder === 'due' ? 'due' : 'all',
+            academic_term: query.academic_term || ACADEMIC_TERM_ALL,
             page: 1
         };
         if (!debounce) {
@@ -2353,7 +2443,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             if (state.view === 'queue') void submitSearch(state.query);
         }, 250);
     }
-    async function submitSearch({ q, status, from_date, to_date, pre_review: preReview, reminder }) {
+    async function submitSearch({ q, status, from_date, to_date, pre_review: preReview, reminder, academic_term: academicTerm }) {
         if (searchTimer !== null) document.defaultView.clearTimeout(searchTimer);
         searchTimer = null;
         if (state.actionPending) return;
@@ -2369,6 +2459,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             to_date,
             pre_review: preReview ?? state.query.pre_review,
             reminder: reminder === 'due' ? 'due' : 'all',
+            academic_term: academicTerm ?? state.query.academic_term ?? ACADEMIC_TERM_ALL,
             page: 1
         };
         await loadQueue();
@@ -2438,10 +2529,72 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             }
         });
     }
+    /**
+     * Saves the open application's Dönem through the same PATCH as the field editor (lock_version + fields).
+     * A lock conflict reloads the detail and keeps the chosen term in the select, so staff can save again.
+     */
+    async function saveAcademicTerm(academicTerm) {
+        const application = state.detail?.application;
+        if (!application || state.actionPending || state.fieldEdit?.pending || state.academicTermEdit?.pending) return;
+        const applicationId = application.id;
+        if (!isValidAcademicTerm(academicTerm)) {
+            state.academicTermEdit = { applicationId, value: '', pending: false, error: 'Geçerli bir dönem seçin.' };
+            render();
+            return;
+        }
+        if (academicTerm === application.academic_term) {
+            state.academicTermEdit = null;
+            render();
+            return;
+        }
+        if (typeof api?.updateApplicationFields !== 'function') {
+            state.academicTermEdit = { applicationId, value: academicTerm, pending: false, error: 'Alan güncelleme şu an kullanılamıyor.' };
+            render();
+            return;
+        }
+        state.academicTermEdit = { applicationId, value: academicTerm, pending: true, error: null };
+        state.fieldEditNotice = null;
+        render();
+        try {
+            const response = await api.updateApplicationFields(applicationId, application.lock_version, { academic_term: academicTerm });
+            if (state.detail?.application?.id !== applicationId) return;
+            const updated = response?.application && typeof response.application === 'object'
+                ? response.application
+                : { ...application, academic_term: academicTerm };
+            const savedTerm = updated.academic_term ?? academicTerm;
+            state.detail = { ...state.detail, application: { ...updated, academic_term: savedTerm } };
+            if (Array.isArray(state.result?.items)) {
+                state.result = {
+                    ...state.result,
+                    items: state.result.items.map((item) => (item?.id === applicationId ? { ...item, academic_term: savedTerm } : item))
+                };
+            }
+            state.academicTermEdit = null;
+            state.fieldEditNotice = 'Dönem kaydedildi';
+            const view = document.defaultView;
+            view?.setTimeout?.(() => {
+                if (state.fieldEditNotice !== 'Dönem kaydedildi') return;
+                state.fieldEditNotice = null;
+                if (state.view === 'detail') render();
+            }, 3500);
+            render();
+            void refreshQueueSnapshot();
+        } catch (error) {
+            if (state.detail?.application?.id !== applicationId) return;
+            const message = readFieldEditErrorMessage(error);
+            if (error?.code === 'APPLICATION_UPDATE_CONFLICT') {
+                await refreshDetail();
+                if (state.detail?.application?.id !== applicationId) return;
+            }
+            state.academicTermEdit = { applicationId, value: academicTerm, pending: false, error: message };
+            render();
+        }
+    }
     async function openDetail(applicationId) {
         if (state.actionPending || state.fieldEdit?.pending) return;
         queueRequestId += 1;
         fieldEditController.reset();
+        state.academicTermEdit = null;
         discardPreview();
         state.rejectionTarget = null;
         state.rejectionReason = '';
@@ -2490,6 +2643,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
         if (typeof api.queryApplications !== 'function') return;
         try {
             state.result = await api.queryApplications(buildQueueQuery(state.query));
+            state.termCounts = Array.isArray(state.result?.term_counts) ? state.result.term_counts : [];
             if (state.result?.pre_review_progress) syncPreReviewProgress(state.result.pre_review_progress);
             state.recordNotesResult = null;
             state.recordNotes.clear();
@@ -3068,7 +3222,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
                 state.resubmissionReason = '';
                 state.view = 'queue';
                 state.detail = null;
-                state.query = { ...state.query, q: referenceNumber, status: 'all', from_date: '', to_date: '', reminder: 'all', page: 1 };
+                state.query = { ...state.query, q: referenceNumber, status: 'all', from_date: '', to_date: '', reminder: 'all', academic_term: ACADEMIC_TERM_ALL, page: 1 };
                 await loadQueue();
                 if (state.view !== 'queue') return;
                 const wanted = referenceNumber.toUpperCase();

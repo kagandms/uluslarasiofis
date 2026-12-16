@@ -30,6 +30,8 @@ export function comparePhones(inquiryPhone, applicationPhone) {
 async function collectReferenceCandidates(repositories, identifiers) {
     const references = new Set(identifiers.referenceNumbers);
     for (const studentNumber of identifiers.studentNumbers) {
+        // Trackable lookup includes migration_approved (closed for new-term entitlement, but still answerable),
+        // preferring an open application over an approved one.
         const application = await repositories.applications.findTrackableByStudentNumber(studentNumber);
         if (application?.reference_number) references.add(String(application.reference_number).toUpperCase());
     }
@@ -80,6 +82,8 @@ async function resolveByIdentifiers(repositories, database, inquiry, identifiers
         return null;
     }
     for (const studentNumber of identifiers.studentNumbers) {
+        // findActiveByStudentNumber no longer returns migration_approved; only an unsent draft is handled here,
+        // and approved applications were already matched through the trackable lookup above.
         const active = await repositories.applications.findActiveByStudentNumber(studentNumber);
         if (active?.status === 'draft') {
             return {

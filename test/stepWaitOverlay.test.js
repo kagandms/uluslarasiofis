@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { STEP_WAIT_MESSAGES, scheduleStepWaitOverlay } from '../src/public/stepWaitOverlay.js';
+import { HOME_TRANSITION_MESSAGES, STEP_WAIT_MESSAGES, scheduleStepWaitOverlay, showStepWaitOverlay } from '../src/public/stepWaitOverlay.js';
 
 function createDocument(context) {
     const dom = new JSDOM('<!doctype html><html><head></head><body></body></html>', { pretendToBeVisual: true });
@@ -34,5 +34,20 @@ test('slow work shows a centred Topi overlay with the localized message, removed
 });
 
 test('all 5 languages have a wait message', () => {
-    for (const locale of ['tr', 'en', 'ru', 'tk', 'ar']) assert.ok(STEP_WAIT_MESSAGES[locale], locale);
+    for (const locale of ['tr', 'en', 'ru', 'tk', 'ar']) {
+        assert.ok(STEP_WAIT_MESSAGES[locale], locale);
+        assert.ok(HOME_TRANSITION_MESSAGES[locale], locale);
+    }
+});
+
+test('showStepWaitOverlay renders the home transition overlay immediately and removes it', (context) => {
+    const document = createDocument(context);
+    const hide = showStepWaitOverlay(document, 'en', { message: HOME_TRANSITION_MESSAGES.en, state: 'hello' });
+    const overlay = document.querySelector('[data-step-wait-overlay="true"]');
+    assert.ok(overlay);
+    assert.equal(overlay.dir, 'ltr');
+    assert.equal(overlay.querySelector('.step-wait-card [role="status"]').textContent, 'Returning to the home page…');
+    assert.ok(overlay.querySelector('svg'), 'Topi is rendered');
+    hide();
+    assert.equal(document.querySelector('[data-step-wait-overlay]'), null);
 });
