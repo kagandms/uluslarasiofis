@@ -336,8 +336,37 @@ test('treats multi-page PDF with different or unreadable pages as a combined PDF
     assert.equal(certSplitPdf.getPageCount(), 1);
     assert.deepEqual(certSplitPdf.getPage(0).getSize(), { width: 440, height: 200 });
 
-    // All assigned parts succeeded -> combined PDF & single item cleared even though p1 & p3 were unassigned
+    // Uploaded pages and the single file are cleared, but the combined PDF stays open with unassigned p1 & p3
+    assert.equal(mount.querySelectorAll('[data-bulk-select]').length, 0);
+    const remainingCombined = mount.querySelector('[data-combined-pdf="true"]');
+    assert.ok(remainingCombined);
+    assert.deepEqual(
+        [...remainingCombined.querySelectorAll('[data-page-select]')].map((s) => s.dataset.pageNumber),
+        ['1', '3']
+    );
+
+    // Second partial transfer from the remaining pages, without re-adding the PDF
+    const p1Select = mount.querySelector('[data-page-select][data-page-number="1"]');
+    p1Select.value = 'address_rental_contract';
+    p1Select.dispatchEvent(new window.Event('change', { bubbles: true }));
+    mount.querySelector('[data-action="confirm-assignments"]').click();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(assignedCalls.length, 4);
+    assert.equal(assignedCalls[3].code, 'address_rental_contract');
+    assert.deepEqual(
+        [...mount.querySelectorAll('[data-page-select]')].map((s) => s.dataset.pageNumber),
+        ['3']
+    );
+
+    // Final page uploaded -> combined PDF disappears
+    const lastSelect = mount.querySelector('[data-page-select][data-page-number="3"]');
+    lastSelect.value = 'passport';
+    lastSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
+    mount.querySelector('[data-action="confirm-assignments"]').click();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(assignedCalls.length, 5);
     assert.equal(mount.querySelectorAll('.bulk-drop-item').length, 0);
+    assert.equal(mount.querySelector('[data-combined-pdf="true"]'), null);
     controller.destroy();
 });
 

@@ -266,7 +266,7 @@ a { color: inherit; }
 .application-button-secondary:hover:not(:disabled) { background: #e5e7eb; }
 .application-document-list { display: grid; gap: 0.8rem; }
 .application-document-card { display: flex; flex-direction: column; gap: 0.55rem; min-width: 0; max-width: 100%; padding: 1rem; border: 1px solid #e0e3e8; border-radius: 0.75rem; background: #fff; transition: border-color 140ms ease, box-shadow 140ms ease; }
-.application-document-actions { display: flex; flex-direction: column; gap: 0.55rem; margin-top: auto; }
+.application-document-actions { display: flex; flex-direction: column; gap: 0.55rem; }
 .application-document-card:hover { border-color: var(--public-burgundy-border); }
 .application-document-card h3 { margin: 0; font-size: 1.05rem; overflow-wrap: anywhere; word-break: break-word; }
 .application-document-card > p:not(.document-upload-status), .application-document-actions > p:not(.document-upload-status) { margin: 0; color: #59616d; line-height: 1.55; overflow-wrap: anywhere; word-break: break-word; }
@@ -1417,9 +1417,9 @@ body[data-page="home"] .status-timeline-step.scroll-reveal-item.is-revealed .sta
 .tracking-lookup-form .tracking-status-only input { width: auto; min-height: auto; }
 
 /* Document cards: two columns on wide screens, three on very wide ones */
-.application-document-list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); align-items: stretch; }
+.application-document-list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); align-items: start; }
 .application-document-card { display: flex; flex-direction: column; gap: 0.55rem; border: 1px solid var(--public-burgundy); }
-.application-document-actions { display: flex; flex-direction: column; gap: 0.55rem; margin-top: auto; }
+.application-document-actions { display: flex; flex-direction: column; gap: 0.55rem; }
 .application-policy-date-fields { grid-template-columns: minmax(0, 14rem) minmax(0, 1fr); align-items: center; gap: 0.75rem 1.25rem; border: 1px solid var(--public-burgundy); }
 .application-policy-date-fields .application-policy-date-field { display: contents; }
 .application-policy-date-fields .application-policy-date-field > span { grid-column: 1 / -1; }

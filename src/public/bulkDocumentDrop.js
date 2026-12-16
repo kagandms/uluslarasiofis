@@ -1066,8 +1066,7 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
                 continue;
             }
             item.pages = item.pages.filter((page) => !uploadedPages.has(page.pageNumber));
-            const hasRemainingAssignedPages = item.pages.some((page) => page.assignedCode !== '');
-            if (hasRemainingAssignedPages) {
+            if (item.pages.length > 0) {
                 nextItems.push(item);
             } else {
                 item.thumbnailAbortController?.abort();
