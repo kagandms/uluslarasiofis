@@ -3,8 +3,8 @@
 > Public repository: keep every entry public-safe (see `AGENTS.md` → redaction rule). Updated at the end of each session. Last update: 2026-12-16 · Antigravity (Gemini 4 Neon)
 
 ## 1. Aktif Branch ve Son Commit
-- Branch: `agent/bulk-pdf-unreadable-fix` (cut from `production` at `4820682`, after PR #102 and PR #103 merged). Draft PR into `production` awaiting owner review of non-TR draft warning strings.
-- **Released 2026-12-11:** PR #100 (`68b7fa2`) and PR #101 (`27efa1f`, migration `0052`) are live. PR #103 (`home-cta-stagger`) is merged on `production` (`4820682`), code-only fast release pending.
+- Branch: `agent/ofis-olcum-docs-evrak-pdf` (cut from `production` at `5d5c78d`, after PRs #102–#107 merged). Waiting for local owner verification before merge.
+- **Released 2026-12-11:** PR #100 (`68b7fa2`) and PR #101 (`27efa1f`, migration `0052`) are live. PRs #103–#107 are merged on `production` (`5d5c78d`, code-only fast release pending).
 
 ## 2. Tamamlananlar
 **Rule-based staff inbox reply drafts + Topi reference-number dialog (PR #100, merged and released 2026-12-11):**

@@ -124,6 +124,8 @@ export function formatMeasurementCsv(report) {
  * @param {object} input
  * @param {{ queryApplications: Function, getApplication: Function, createArchiveManifest: Function, readArchiveFile: Function }} input.api
  * @param {object} input.pdfjsLib Configured PDF.js.
+ * @param {string} [input.fromDate] Optional inclusive start date (YYYY-MM-DD).
+ * @param {string} [input.toDate] Optional inclusive end date (YYYY-MM-DD).
  * @param {(report: object, progress: { done: number, total: number }) => void} [input.onProgress]
  * @param {() => boolean} [input.shouldStop] Returns true to stop after the applications in flight.
  * @param {Function} [input.collect] Observation collector (tests inject a fake).
@@ -132,16 +134,23 @@ export function formatMeasurementCsv(report) {
 export async function runDocumentKindMeasurement({
     api,
     pdfjsLib,
+    fromDate = '',
+    toDate = '',
     onProgress = () => {},
     shouldStop = () => false,
     collect = collectDocumentKindObservations
 }) {
+    const normalizedFrom = typeof fromDate === 'string' ? fromDate.trim() : '';
+    const normalizedTo = typeof toDate === 'string' ? toDate.trim() : '';
     const report = createMeasurementReport();
     let done = 0;
     let total = 0;
     let page = 1;
     while (!shouldStop()) {
-        const result = await api.queryApplications({ status: 'all', page, page_size: MEASUREMENT_PAGE_SIZE });
+        const query = { status: 'all', page, page_size: MEASUREMENT_PAGE_SIZE };
+        if (normalizedFrom) query.from_date = normalizedFrom;
+        if (normalizedTo) query.to_date = normalizedTo;
+        const result = await api.queryApplications(query);
         const items = Array.isArray(result?.items) ? result.items : [];
         const reportedTotal = result?.pagination?.total_items;
         if (typeof reportedTotal === 'number') total = reportedTotal;
@@ -226,8 +235,28 @@ export function createDocumentKindMeasurementPanel(document, { api, loadPdfJs })
     const intro = cell(document, 'p',
         'Kayıtlı başvurulardaki belgeleri bu bilgisayarda okur ve otomatik evrak tanımanın hangi belge türünde ne kadar doğru çalıştığını sayar. '
         + 'Belge içeriği veya öğrenci bilgisi kaydedilmez ve hiçbir yere gönderilmez; sonuç yalnızca sayılardan oluşur. '
-        + 'Yazı katmanı olmayan taranmış belgeler "Metin yok" sayılır (OCR kullanılmaz).',
+        + 'Yazı katmanı olmayan taranmış belgeler "Metin yok" sayılır (OCR kullanılmaz). '
+        + 'Toplu belge bırakma (10 Ara sonrası) ile eski sıralı yükleme dönemini ayırmak için tarih aralığı seçebilirsiniz.',
         'doc-kind-measurement-intro');
+    const filters = document.createElement('div');
+    filters.className = 'doc-kind-measurement-filters';
+    const makeDateField = (labelText, name) => {
+        const field = document.createElement('label');
+        field.className = 'doc-kind-measurement-date-field';
+        const caption = cell(document, 'span', labelText);
+        const input = document.createElement('input');
+        input.type = 'date';
+        input.name = name;
+        field.append(caption, input);
+        return { field, input };
+    };
+    const { field: fromField, input: fromInput } = makeDateField('Başlangıç tarihi', 'measurement_from_date');
+    const { field: toField, input: toInput } = makeDateField('Bitiş tarihi', 'measurement_to_date');
+    const clearDates = document.createElement('button');
+    clearDates.type = 'button';
+    clearDates.className = 'btn btn-secondary doc-kind-measurement-clear-dates';
+    clearDates.textContent = 'Tarihi temizle';
+    filters.append(fromField, toField, clearDates);
     const status = cell(document, 'p', '', 'doc-kind-measurement-status');
     status.setAttribute('role', 'status');
     status.textContent = '';
@@ -250,15 +279,23 @@ export function createDocumentKindMeasurementPanel(document, { api, loadPdfJs })
     actions.append(start, stop, download);
     const output = document.createElement('div');
     output.className = 'doc-kind-measurement-output';
-    panel.append(summary, intro, actions, status, output);
+    panel.append(summary, intro, filters, actions, status, output);
 
     let stopRequested = false;
     let lastReport = null;
+    let lastRange = { fromDate: '', toDate: '' };
     let lastRender = 0;
+
+    const formatRangeNote = ({ fromDate, toDate }) => {
+        if (fromDate && toDate) return ` (${fromDate} – ${toDate})`;
+        if (fromDate) return ` (${fromDate} ve sonrası)`;
+        if (toDate) return ` (${toDate} ve öncesi)`;
+        return '';
+    };
 
     const show = (report, { done, total }, final = false) => {
         lastReport = report;
-        status.textContent = `${final ? 'Tamamlandı' : 'Ölçülüyor'}: ${done}${total ? ` / ${total}` : ''} başvuru · `
+        status.textContent = `${final ? 'Tamamlandı' : 'Ölçülüyor'}${formatRangeNote(lastRange)}: ${done}${total ? ` / ${total}` : ''} başvuru · `
             + `${report.documents} belge · atlanan başvuru: ${report.skippedApplications}`;
         const now = Date.now();
         if (!final && now - lastRender < 1500) return;
@@ -266,9 +303,24 @@ export function createDocumentKindMeasurementPanel(document, { api, loadPdfJs })
         output.replaceChildren(renderReportTable(document, report));
     };
 
+    clearDates.addEventListener('click', () => {
+        fromInput.value = '';
+        toInput.value = '';
+    });
+
     start.addEventListener('click', async () => {
+        const fromDate = fromInput.value.trim();
+        const toDate = toInput.value.trim();
+        if (fromDate && toDate && fromDate > toDate) {
+            status.textContent = 'Başlangıç tarihi bitiş tarihinden sonra olamaz.';
+            return;
+        }
         stopRequested = false;
+        lastRange = { fromDate, toDate };
         start.disabled = true;
+        fromInput.disabled = true;
+        toInput.disabled = true;
+        clearDates.disabled = true;
         stop.hidden = false;
         stop.disabled = false;
         download.hidden = true;
@@ -280,6 +332,9 @@ export function createDocumentKindMeasurementPanel(document, { api, loadPdfJs })
         } catch {
             status.textContent = 'Ölçüm başlatılamadı: PDF okuyucu yüklenemedi.';
             start.disabled = false;
+            fromInput.disabled = false;
+            toInput.disabled = false;
+            clearDates.disabled = false;
             stop.hidden = true;
             return;
         }
@@ -288,6 +343,8 @@ export function createDocumentKindMeasurementPanel(document, { api, loadPdfJs })
             const { report, stopped } = await runDocumentKindMeasurement({
                 api,
                 pdfjsLib,
+                fromDate,
+                toDate,
                 shouldStop: () => stopRequested,
                 onProgress: (report, next) => {
                     progress = next;
@@ -295,12 +352,15 @@ export function createDocumentKindMeasurementPanel(document, { api, loadPdfJs })
                 }
             });
             show(report, progress, true);
-            if (stopped) status.textContent = `Durduruldu. ${status.textContent.replace(/^Tamamlandı: /, '')}`;
+            if (stopped) status.textContent = `Durduruldu. ${status.textContent.replace(/^Tamamlandı/, '')}`;
             download.hidden = report.documents === 0;
         } catch {
             status.textContent = 'Ölçüm sırasında başvuru listesi okunamadı. Sayfayı yenileyip tekrar deneyin.';
         } finally {
             start.disabled = false;
+            fromInput.disabled = false;
+            toInput.disabled = false;
+            clearDates.disabled = false;
             start.textContent = 'Yeniden ölç';
             stop.hidden = true;
         }
@@ -317,7 +377,10 @@ export function createDocumentKindMeasurementPanel(document, { api, loadPdfJs })
         const url = view.URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;
-        link.download = `evrak-tanima-olcumu-${new Date().toISOString().slice(0, 10)}.csv`;
+        const suffix = lastRange.fromDate || lastRange.toDate
+            ? `${lastRange.fromDate || 'baslangic'}_${lastRange.toDate || 'bugun'}`
+            : new Date().toISOString().slice(0, 10);
+        link.download = `evrak-tanima-olcumu-${suffix}.csv`;
         document.body.append(link);
         link.click();
         link.remove();

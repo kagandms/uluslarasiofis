@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { JSDOM } from 'jsdom';
 import {
     addObservations,
+    createDocumentKindMeasurementPanel,
     createMeasurementReport,
     formatMeasurementCsv,
     runDocumentKindMeasurement,
@@ -92,4 +94,64 @@ test('measurement walks every page, counts unreadable applications as skipped an
     });
     assert.equal(stoppedRun.stopped, true);
     assert.ok(stoppedRun.report.applications < 50);
+});
+
+test('runDocumentKindMeasurement forwards optional fromDate and toDate to queryApplications', async () => {
+    const queries = [];
+    const api = {
+        async queryApplications(query) {
+            queries.push(query);
+            return { items: [], pagination: { total_items: 0 } };
+        }
+    };
+    await runDocumentKindMeasurement({ api, pdfjsLib: {}, fromDate: '2026-12-10', toDate: '2026-12-16' });
+    await runDocumentKindMeasurement({ api, pdfjsLib: {}, fromDate: '2026-12-10' });
+    await runDocumentKindMeasurement({ api, pdfjsLib: {} });
+
+    assert.deepEqual(queries[0], { status: 'all', page: 1, page_size: 50, from_date: '2026-12-10', to_date: '2026-12-16' });
+    assert.deepEqual(queries[1], { status: 'all', page: 1, page_size: 50, from_date: '2026-12-10' });
+    assert.deepEqual(queries[2], { status: 'all', page: 1, page_size: 50 });
+});
+
+test('measurement panel renders date inputs, rejects inverted range, and clears dates', async () => {
+    const dom = new JSDOM('<!doctype html><html><body></body></html>');
+    const queries = [];
+    const api = {
+        async queryApplications(query) {
+            queries.push(query);
+            return { items: [], pagination: { total_items: 0 } };
+        }
+    };
+    const panel = createDocumentKindMeasurementPanel(dom.window.document, {
+        api,
+        loadPdfJs: async () => ({})
+    });
+    const fromInput = panel.querySelector('input[name="measurement_from_date"]');
+    const toInput = panel.querySelector('input[name="measurement_to_date"]');
+    const clearBtn = panel.querySelector('.doc-kind-measurement-clear-dates');
+    const startBtn = panel.querySelector('.doc-kind-measurement-actions button');
+    const status = panel.querySelector('.doc-kind-measurement-status');
+
+    assert.ok(fromInput && toInput && clearBtn);
+
+    fromInput.value = '2026-12-16';
+    toInput.value = '2026-12-10';
+    startBtn.click();
+    await new Promise((r) => setImmediate(r));
+    assert.equal(queries.length, 0);
+    assert.match(status.textContent, /sonra olamaz/i);
+
+    fromInput.value = '2026-12-10';
+    toInput.value = '2026-12-16';
+    startBtn.click();
+    await new Promise((r) => setImmediate(r));
+    assert.equal(queries.length, 1);
+    assert.equal(queries[0].from_date, '2026-12-10');
+    assert.equal(queries[0].to_date, '2026-12-16');
+    assert.match(status.textContent, /2026-12-10 – 2026-12-16/);
+
+    clearBtn.click();
+    assert.equal(fromInput.value, '');
+    assert.equal(toInput.value, '');
+    dom.window.close();
 });
