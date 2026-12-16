@@ -13,7 +13,7 @@ import { createDocumentCard, createDocumentPreviewLink, openRequirementDocumentC
 import { createApplicationPdfDownloadControl } from '../ui/applicationPdfDownloadControl.js';
 import { createApplicationRatingSection } from './applicationRating.js';
 import { mountBulkDocumentDrop } from './bulkDocumentDrop.js';
-import { scheduleStepWaitOverlay } from './stepWaitOverlay.js';
+import { HOME_TRANSITION_MESSAGES, scheduleStepWaitOverlay, showStepWaitOverlay } from './stepWaitOverlay.js';
 import { createBulkDocumentTextReader, createBulkDocumentThumbnailReader } from './bulkDocumentText.js';
 
 export { createDocumentPreviewLink };
@@ -2327,14 +2327,18 @@ async function submitApplication(root, state, api) {
         if (submitted && state.application?.reference_number) {
             const noticeLocale = readActiveLocale(root.ownerDocument);
             // Modal body.append edildiği için root'u yeniden çizmek açık modalı bozmadan arka plandaki onay ekranını eşitler.
+            let noticeHandle = null;
             const ratingSection = typeof api?.saveCurrentApplicationRating === 'function'
                 ? createApplicationRatingSection(root.ownerDocument, api, {
                     compact: true,
                     locale: noticeLocale,
-                    onSaved: () => renderWizard(root, state)
+                    onSaved: () => {
+                        noticeHandle?.showRatingThankYou?.();
+                        renderWizard(root, state);
+                    }
                 })
                 : null;
-            showSubmissionSuccessNotice(root.ownerDocument, {
+            noticeHandle = showSubmissionSuccessNotice(root.ownerDocument, {
                 referenceNumber: state.application.reference_number,
                 email: state.application.student_email,
                 locale: noticeLocale,
@@ -2342,7 +2346,23 @@ async function submitApplication(root, state, api) {
                 pdfControl: createApplicationPdfDownloadControl(
                     root.ownerDocument, state.application, readMessages(root.ownerDocument), 'submission-notice-pdf-control'
                 ),
-                onGoHome: () => state.navigateHome?.('/'),
+                onGoHome: () => {
+                    const view = root.ownerDocument.defaultView;
+                    const hideOverlay = showStepWaitOverlay(root.ownerDocument, noticeLocale, {
+                        message: HOME_TRANSITION_MESSAGES[noticeLocale] || HOME_TRANSITION_MESSAGES.tr,
+                        state: 'hello'
+                    });
+                    const delay = Number.isFinite(state.homeTransitionDelayMs) ? state.homeTransitionDelayMs : 450;
+                    const go = () => {
+                        if (typeof state.navigateHome === 'function') {
+                            state.navigateHome('/');
+                        } else {
+                            hideOverlay();
+                        }
+                    };
+                    if (delay <= 0) go();
+                    else view.setTimeout(go, delay);
+                },
                 onGoToRating: () => {
                     const rating = root.querySelector('.application-rating');
                     rating?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
@@ -2487,6 +2507,7 @@ export async function initializeApplicationWizard(root, api, options = {}) {
         navigateToTracking: typeof api.navigateToTracking === 'function'
             ? api.navigateToTracking
             : (path) => root.ownerDocument.defaultView.location.assign(path),
+        homeTransitionDelayMs: Number.isFinite(options.homeTransitionDelayMs) ? options.homeTransitionDelayMs : 450,
         openPdfMergerModal: options.openPdfMergerModal,
         bulkDropController: null,
         readBulkFileText: typeof options.readFileText === 'function' ? options.readFileText : null,

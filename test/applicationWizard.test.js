@@ -1451,13 +1451,24 @@ test('successful submit shows the inline rating widget in the success modal and 
     assert.equal(saved.length, 1);
     assert.equal(saved[0].rating, 4);
     assert.ok(document.querySelector('[data-submission-notice="true"]'), 'modal stays open after saving');
+    const thanks = notice.querySelector('[data-submission-notice-thanks="true"]');
+    assert.ok(thanks, 'Topi thank-you card replaces the rating form');
+    assert.ok(thanks.textContent.includes('Değerlendirmeniz için teşekkürler!'));
+    assert.ok(notice.querySelector('.application-rating').hidden);
     assert.ok(notice.querySelector('.submission-notice-pdf [data-action="download-application-pdf"]'), 'PDF download is embedded');
     const closeButton = document.querySelector('[data-submission-notice-close="true"]');
     assert.equal(closeButton.textContent, 'Ana sayfaya dön');
     let destination = null;
-    state.navigateHome = (path) => { destination = path; };
+    let overlayAtNavigation = null;
+    state.homeTransitionDelayMs = 0;
+    state.navigateHome = (path) => {
+        destination = path;
+        overlayAtNavigation = document.querySelector('[data-step-wait-overlay="true"]');
+    };
     closeButton.click();
     assert.equal(document.querySelector('[data-submission-notice="true"]'), null);
+    assert.ok(overlayAtNavigation, 'Topi transition overlay is visible when navigating');
+    assert.equal(overlayAtNavigation.querySelector('.step-wait-text').textContent, 'Ana sayfaya yönlendiriliyorsunuz…');
     assert.equal(destination, '/');
     document.defaultView.close();
 });

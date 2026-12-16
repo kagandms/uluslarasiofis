@@ -62,8 +62,11 @@ const SUBMISSION_NOTICE_MESSAGES = Object.freeze({
         lead: 'Başvurunuz ofisimize ulaştı. Takip kodunuzu saklayın.',
         nextSteps: [
             'Başka işlem gerekmez; evraklarınız sizde kalır.',
-            'Mesajlarınızı takip edip haftada birkaç kez kodunuzla durumunuzu sorgulamanız yeterlidir.'
+            'Mesajlarınızı takip edip haftada birkaç kez ana sayfadaki «Başvurumu Sorgula» bölümünden kodunuz ve öğrenci numaranızla durumunuzu kontrol edin.'
         ],
+        thanksTitle: 'Değerlendirmeniz için teşekkürler!',
+        thanksBody: 'Görüşleriniz bize ulaştı; sistemimizi geliştirmek için mutlaka dikkate alınacaktır.',
+        editRating: 'Değerlendirmeyi düzenle',
         numberLabel: 'Başvuru numaranız', copy: 'Kopyala', copied: 'Kopyalandı',
         rate: 'Değerlendirme bırak', close: 'Ana sayfaya dön'
     },
@@ -73,8 +76,11 @@ const SUBMISSION_NOTICE_MESSAGES = Object.freeze({
         lead: 'Your application reached our office. Keep your tracking code safe.',
         nextSteps: [
             'No further action is needed; keep your original documents.',
-            'Check your messages and check your status online a few times a week with your code.'
+            'Check your messages and visit "Track My Application" on the home page a few times a week with your code and student number.'
         ],
+        thanksTitle: 'Thank you for your feedback!',
+        thanksBody: 'We received your feedback and will carefully consider it to improve our system.',
+        editRating: 'Edit feedback',
         numberLabel: 'Your application number', copy: 'Copy', copied: 'Copied',
         rate: 'Leave a rating', close: 'Back to home'
     },
@@ -84,8 +90,11 @@ const SUBMISSION_NOTICE_MESSAGES = Object.freeze({
         lead: 'Ваша заявка поступила в офис. Сохраните код отслеживания.',
         nextSteps: [
             'Больше ничего делать не нужно; документы остаются у вас.',
-            'Следите за сообщениями и пару раз в неделю проверяйте статус на сайте по коду.'
+            'Следите за сообщениями и пару раз в неделю проверяйте статус в разделе «Проверить заявку» на главной странице по коду и номеру студента.'
         ],
+        thanksTitle: 'Спасибо за ваш отзыв!',
+        thanksBody: 'Мы получили ваш отзыв и обязательно учтём его для улучшения системы.',
+        editRating: 'Изменить отзыв',
         numberLabel: 'Номер вашей заявки', copy: 'Копировать', copied: 'Скопировано',
         rate: 'Оставить отзыв', close: 'На главную'
     },
@@ -95,8 +104,11 @@ const SUBMISSION_NOTICE_MESSAGES = Object.freeze({
         lead: 'Arzaňyz ofisimize ýetdi. Yzarlaýyş koduňyzy saklaň.',
         nextSteps: [
             'Başga amal gerek däl; resminamalaryňyz özüňizde galar.',
-            'Habarlaryňyzy yzarlaň we hepdede birnäçe gezek koduňyz bilen ýagdaýyňyzy barlaň.'
+            'Habarlaryňyzy yzarlaň we hepdede birnäçe gezek baş sahypadaky «Arzamy Barla» bölüminden koduňyz we talyp belgiňiz bilen ýagdaýyňyzy barlaň.'
         ],
+        thanksTitle: 'Pikiriňiz üçin sag boluň!',
+        thanksBody: 'Pikiriňiz bize gowuşdy; ulgamymyzy kämilleşdirmek üçin hökman göz öňünde tutular.',
+        editRating: 'Pikiri üýtget',
         numberLabel: 'Arza belgiňiz', copy: 'Göçür', copied: 'Göçürildi',
         rate: 'Baha ber', close: 'Baş sahypa dolan'
     },
@@ -106,8 +118,11 @@ const SUBMISSION_NOTICE_MESSAGES = Object.freeze({
         lead: 'وصل طلبك إلى مكتبنا. احتفظ برمز المتابعة.',
         nextSteps: [
             'لا حاجة لأي إجراء آخر؛ احتفظ بمستنداتك معك.',
-            'تابع رسائلك وتحقق من حالة طلبك عبر الموقع برمزك عدة مرات أسبوعياً.'
+            'تابع رسائلك وتحقق عدة مرات أسبوعياً من قسم «الاستعلام عن طلبي» في الصفحة الرئيسية برمزك ورقم الطالب.'
         ],
+        thanksTitle: 'شكراً لتقييمك!',
+        thanksBody: 'وصلنا تقييمك وسنأخذه بعين الاعتبار لتطوير نظامنا.',
+        editRating: 'تعديل التقييم',
         numberLabel: 'رقم طلبك', copy: 'نسخ', copied: 'تم النسخ',
         rate: 'اترك تقييماً', close: 'العودة للرئيسية'
     }
@@ -156,6 +171,16 @@ const STYLES = `
 .submission-notice-rating .application-rating.is-compact{gap:.35rem;padding:.65rem .85rem;margin-block:0}
 .submission-notice-rating .application-rating.is-compact h4{font-size:.98rem}
 .submission-notice-rating .application-rating.is-compact .application-rating-intro{display:none}
+@keyframes submissionThanksIn{from{opacity:0;transform:translateY(8px) scale(.98)}to{opacity:1;transform:none}}
+.submission-notice-thanks{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:.5rem .85rem;padding:.9rem 1rem;
+  background:linear-gradient(135deg,#f0fdf4 0%,#fffbf8 100%);border:1px solid #bbf7d0;border-radius:.75rem;
+  animation:submissionThanksIn 320ms cubic-bezier(.22,1,.36,1) both}
+.submission-notice-rating [hidden]{display:none !important}
+.submission-notice-thanks-text{display:grid;gap:.2rem;min-width:0}
+.submission-notice-thanks-title{margin:0;font-size:1.02rem;font-weight:800;color:#065f46}
+.submission-notice-thanks-body{margin:0;font-size:.86rem;line-height:1.4;color:#334155}
+.submission-notice-thanks-edit{grid-column:1 / -1;justify-self:start;padding:0;border:0;background:none;cursor:pointer;
+  font:inherit;font-size:.8rem;color:var(--public-burgundy,#7e1830);text-decoration:underline}
 .submission-notice-pdf .application-pdf-required-note{display:none}
 .submission-notice-pdf .application-pdf-download-control{display:grid;gap:.3rem}
 .submission-notice-pdf [data-action="download-application-pdf"]{width:100%;justify-content:center}
@@ -165,7 +190,7 @@ const STYLES = `
 .submission-notice-rating .application-rating.is-compact p{margin-block:.25rem}
 .submission-notice-footer{flex-shrink:0;display:flex;justify-content:flex-end;gap:.6rem;flex-wrap:wrap;padding:.65rem 1.25rem;border-top:1px solid #f0e4e7;background:#fff}
 @media (prefers-reduced-motion: reduce){
-  .reference-notice-overlay,.reference-notice-card,.submission-notice-badge{animation:none !important}
+  .reference-notice-overlay,.reference-notice-card,.submission-notice-badge,.submission-notice-thanks{animation:none !important}
 }
 @media (max-width:520px){
   .submission-notice-hero{padding:1rem}.submission-notice-body{padding:1rem}
@@ -292,7 +317,7 @@ export function showReferenceNumberNotice(document, { referenceNumber, email = '
  * Başvuru gönderildiğinde Topi'nin tebrik ve değerlendirme daveti penceresini açar.
  * @param {Document} document Sayfa belgesi.
  * @param {{referenceNumber: string, email?: string, locale?: string, pdfControl?: HTMLElement|null, ratingSection?: HTMLElement|null, onGoToRating?: () => void, onGoHome?: () => void, onClose?: () => void}} options Numara, e-posta, dil, PDF indirme denetimi, gömülü değerlendirme bölümü ve işlevler.
- * @returns {{close: () => void}|null} Pencereyi kapatma tutamacı; numara yoksa `null`.
+ * @returns {{close: () => void, showRatingThankYou: () => void}|null} Pencereyi kapatma ve teşekkür kartını gösterme tutamacı; numara yoksa `null`.
  */
 export function showSubmissionSuccessNotice(document, {
     referenceNumber, email = '', locale = 'tr', pdfControl = null, ratingSection = null, onGoToRating, onGoHome, onClose
@@ -396,11 +421,47 @@ export function showSubmissionSuccessNotice(document, {
         body.append(pdfSlot);
     }
     body.append(nextList);
+    let ratingSlot = null;
+    let thanksCard = null;
     if (ratingSection) {
-        const ratingSlot = document.createElement('div');
+        ratingSlot = document.createElement('div');
         ratingSlot.className = 'submission-notice-rating';
         ratingSlot.append(ratingSection);
         body.append(ratingSlot);
+    }
+
+    function showRatingThankYou() {
+        if (!ratingSlot || !ratingSection) return;
+        ratingSection.hidden = true;
+        if (thanksCard) {
+            thanksCard.hidden = false;
+            return;
+        }
+        thanksCard = document.createElement('div');
+        thanksCard.className = 'submission-notice-thanks';
+        thanksCard.dataset.submissionNoticeThanks = 'true';
+        thanksCard.setAttribute('role', 'status');
+        thanksCard.setAttribute('aria-live', 'polite');
+        const thanksText = document.createElement('div');
+        thanksText.className = 'submission-notice-thanks-text';
+        const thanksTitle = document.createElement('p');
+        thanksTitle.className = 'submission-notice-thanks-title';
+        thanksTitle.textContent = texts.thanksTitle;
+        const thanksBody = document.createElement('p');
+        thanksBody.className = 'submission-notice-thanks-body';
+        thanksBody.textContent = texts.thanksBody;
+        thanksText.append(thanksTitle, thanksBody);
+        const editButton = document.createElement('button');
+        editButton.type = 'button';
+        editButton.className = 'submission-notice-thanks-edit';
+        editButton.dataset.submissionNoticeEditRating = 'true';
+        editButton.textContent = texts.editRating;
+        editButton.addEventListener('click', () => {
+            thanksCard.hidden = true;
+            ratingSection.hidden = false;
+        });
+        thanksCard.append(createTopi(document, { state: 'understood', size: 56 }), thanksText, editButton);
+        ratingSlot.append(thanksCard);
     }
     card.append(hero, body, footer);
     overlay.append(card);
@@ -424,5 +485,5 @@ export function showSubmissionSuccessNotice(document, {
     overlay.addEventListener('keydown', (event) => {
         if (event.key === 'Escape') close();
     });
-    return { close: () => close() };
+    return { close: () => close(), showRatingThankYou };
 }

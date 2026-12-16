@@ -82,6 +82,8 @@ test('submission notice renders in all five locales with RTL only for Arabic', (
         assert.equal(nextItems.length, 2, `${locale} has two reassurance items`);
         assert.ok(nextItems.every((text) => text.length > 20), locale);
         nextSets.add(nextItems.join('|'));
+        const trackSection = { tr: 'Başvurumu Sorgula', en: 'Track My Application', ru: 'Проверить заявку', tk: 'Arzamy Barla', ar: 'الاستعلام عن طلبي' }[locale];
+        assert.ok(nextItems[1].includes(trackSection), `${locale} names the status-check section`);
         if (locale === 'tr') {
             assert.match(nextItems[0], /evraklarınız sizde kalır/u);
             assert.match(nextItems[1], /haftada birkaç kez/u);
@@ -109,7 +111,9 @@ test('submission notice injects gentle entrance animations with a reduced-motion
     assert.match(css, /@keyframes referenceNoticeCardIn\{from\{opacity:0;transform:translateY\(16px\) scale\(\.975\)\}to\{opacity:1;transform:translateY\(0\) scale\(1\)\}\}/u);
     assert.match(css, /animation:submissionBadgeIn 360ms cubic-bezier\(\.22,1,\.36,1\) 200ms both/u);
     assert.match(css, /@keyframes submissionBadgeIn\{from\{opacity:0;transform:translateY\(4px\) scale\(\.96\)\}to\{opacity:1;transform:none\}\}/u);
-    assert.match(css, /@media \(prefers-reduced-motion: reduce\)\{\s*\.reference-notice-overlay,\.reference-notice-card,\.submission-notice-badge\{animation:none !important\}/u);
+    assert.match(css, /@media \(prefers-reduced-motion: reduce\)\{\s*\.reference-notice-overlay,\.reference-notice-card,\.submission-notice-badge,\.submission-notice-thanks\{animation:none !important\}/u);
+    assert.match(css, /animation:submissionThanksIn 320ms cubic-bezier\(\.22,1,\.36,1\) both/u);
+    assert.match(css, /\.submission-notice-thanks\{[^}]*background:linear-gradient\(135deg,#f0fdf4 0%,#fffbf8 100%\);border:1px solid #bbf7d0;border-radius:\.75rem/u);
     assert.match(css, /\.submission-notice-next\{[^}]*font-size:\.82rem;line-height:1\.38;padding:\.55rem \.75rem;/u);
 });
 
@@ -136,6 +140,32 @@ test('submission notice embeds the rating section and saves a rating inside the 
     assert.deepEqual(saved, [{ rating: 4.5, feedback: 'Very clear' }]);
     assert.equal(syncs, 1);
     assert.ok(document.querySelector('[data-submission-notice="true"]'), 'modal stays open after saving');
+});
+
+test('showRatingThankYou swaps the rating form for a Topi thank-you card and can toggle back', (context) => {
+    const document = createDocument(context);
+    const ratingSection = createApplicationRatingSection(document, { saveCurrentApplicationRating: async () => ({}) }, { compact: true });
+    const handle = showSubmissionSuccessNotice(document, { referenceNumber: 'ITU-ABCD-2345', locale: 'tr', ratingSection });
+    assert.equal(typeof handle.showRatingThankYou, 'function');
+    const overlay = document.querySelector('[data-submission-notice="true"]');
+    assert.equal(overlay.querySelector('[data-submission-notice-thanks="true"]'), null);
+    handle.showRatingThankYou();
+    const thanks = overlay.querySelector('.submission-notice-rating [data-submission-notice-thanks="true"]');
+    assert.ok(thanks);
+    assert.equal(thanks.getAttribute('role'), 'status');
+    assert.equal(thanks.getAttribute('aria-live'), 'polite');
+    assert.ok(thanks.querySelector('svg'), 'Topi is rendered');
+    assert.match(thanks.textContent, /Değerlendirmeniz için teşekkürler!/u);
+    assert.match(thanks.textContent, /dikkate alınacaktır/u);
+    assert.equal(ratingSection.hidden, true);
+    handle.showRatingThankYou();
+    assert.equal(overlay.querySelectorAll('[data-submission-notice-thanks="true"]').length, 1);
+    thanks.querySelector('[data-submission-notice-edit-rating="true"]').click();
+    assert.equal(thanks.hidden, true);
+    assert.equal(ratingSection.hidden, false);
+    handle.showRatingThankYou();
+    assert.equal(thanks.hidden, false);
+    assert.equal(ratingSection.hidden, true);
 });
 
 test('submission notice falls back to Turkish and returns null without a number', (context) => {
