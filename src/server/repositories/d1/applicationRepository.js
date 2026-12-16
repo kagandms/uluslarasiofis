@@ -10,6 +10,7 @@ import { extractPhoneSearchDigits, hasFuzzyNameQuery, rankSimilarNameMatches } f
 import { RISK_LEVELS } from '../../../shared/documentPreReviewRules.js';
 import { buildReminderDueSqlPredicate, hasMissingDocumentCasesTable } from './missingDocumentsReader.js';
 import { buildNameSearchClause } from './search-fold-sql.js';
+import { compareAcademicTermsDesc } from '../../../shared/academicTerm.js';
 
 const PRE_REVIEW_LEVEL_VALUES = Object.freeze(Object.values(RISK_LEVELS));
 
@@ -46,8 +47,18 @@ const PUBLIC_APPLICATION_FIELDS = Object.freeze({
     declarationAcceptedAt: 'declaration_accepted_at'
 });
 
+// The per-term unique index also names applications.student_id, so it must be recognised first.
+function isTermEntitlementConflict(error) {
+    return /unique constraint failed: applications\.student_id, applications\.academic_term/i.test(String(error?.message));
+}
+
 function isActiveApplicationConflict(error) {
-    return /unique constraint failed: applications\.student_id/i.test(String(error?.message));
+    return !isTermEntitlementConflict(error)
+        && /unique constraint failed: applications\.student_id/i.test(String(error?.message));
+}
+
+function toTermEntitlementError() {
+    return new ApplicationConflictError('TERM_ENTITLEMENT_USED', 'The academic term entitlement is already used.');
 }
 
 function isReferenceConflict(error) {
@@ -69,7 +80,8 @@ const STAFF_EDITABLE_APPLICATION_COLUMNS = new Set([
     'residence_application_date',
     'transition_foreign_id',
     'transition_card_serial',
-    'transition_card_number'
+    'transition_card_number',
+    'academic_term'
 ]);
 
 /**
@@ -156,7 +168,44 @@ async function readApplicationRowsByIds(database, pageRowsSql, ids) {
 
 export function createApplicationRepository(database) {
     return Object.freeze({
-        async createDraft({ applicationId, studentId, studentNumber, applicationType, applicationRoute = 'standard', studentEmail, studentPhone }) {
+        /**
+         * Checks whether the student's single submission for an academic term is already used, online or physical.
+         * Drafts, cancelled/rejected and soft-deleted records do not consume the entitlement.
+         * @param {{studentNumber: string, academicTerm: string|null, excludeApplicationId?: string|null}} input Student, term, and the application being submitted.
+         * @returns {Promise<boolean>} True when another online or physical record holds the term.
+         */
+        async hasConsumedAcademicTerm({ studentNumber, academicTerm, excludeApplicationId = null }) {
+            if (!academicTerm || typeof studentNumber !== 'string') return false;
+            let normalizedStudentNumber;
+            try {
+                normalizedStudentNumber = normalizeStudentNumber(studentNumber);
+            } catch {
+                return false;
+            }
+            const online = await database.prepare(`
+                SELECT 1 AS found
+                FROM applications
+                JOIN students ON students.id = applications.student_id
+                WHERE students.normalized_student_number = ?
+                  AND applications.academic_term = ?
+                  AND applications.status NOT IN ('draft', 'cancelled', 'rejected')
+                  AND applications.id <> ?
+                  AND NOT EXISTS (SELECT 1 FROM application_deletions WHERE application_id = applications.id)
+                LIMIT 1
+            `).bind(normalizedStudentNumber, academicTerm, excludeApplicationId ?? '').first();
+            if (online) return true;
+            const physical = await database.prepare(`
+                SELECT 1 AS found
+                FROM physical_intakes
+                WHERE student_number = ?
+                  AND academic_term = ?
+                  AND deleted_at IS NULL
+                  AND status NOT IN ('rejected', 'cancelled')
+                LIMIT 1
+            `).bind(normalizedStudentNumber, academicTerm).first();
+            return Boolean(physical);
+        },
+        async createDraft({ applicationId, studentId, studentNumber, applicationType, applicationRoute = 'standard', studentEmail, studentPhone, academicTerm = null }) {
             const normalizedStudentNumber = normalizeStudentNumber(studentNumber);
             const statements = [
                 database.prepare(`
@@ -166,11 +215,11 @@ export function createApplicationRepository(database) {
                 `).bind(studentId, studentNumber.trim(), normalizedStudentNumber),
                 database.prepare(`
                     INSERT INTO applications (
-                        id, student_id, application_type, application_route, student_email, student_phone, retention_due_at
+                        id, student_id, application_type, application_route, student_email, student_phone, retention_due_at, academic_term
                     )
-                    SELECT ?, id, ?, ?, ?, ?, datetime('now', '+30 days')
+                    SELECT ?, id, ?, ?, ?, ?, datetime('now', '+30 days'), ?
                     FROM students WHERE normalized_student_number = ?
-                `).bind(applicationId, applicationType, applicationRoute, studentEmail, studentPhone, normalizedStudentNumber)
+                `).bind(applicationId, applicationType, applicationRoute, studentEmail, studentPhone, academicTerm, normalizedStudentNumber)
             ];
 
             try {
@@ -185,6 +234,7 @@ export function createApplicationRepository(database) {
         },
         async createDraftWithSession({
             applicationId, studentId, studentNumber, applicationType, applicationRoute = 'standard', studentEmail, studentPhone,
+            academicTerm = null,
             sessionId, tokenHash, expiresAt, createdAt, auditEventId, requestId,
             referenceNumber = null, accessCodeHash = null
         }) {
@@ -202,11 +252,12 @@ export function createApplicationRepository(database) {
                     database.prepare(`
                         INSERT INTO applications (
                             id, student_id, reference_number, access_code_hash, access_code_created_at,
-                            access_code_version, lock_version, application_type, application_route, student_email, student_phone, retention_due_at
+                            access_code_version, lock_version, application_type, application_route, student_email, student_phone, retention_due_at,
+                            academic_term
                         )
-                        SELECT ?, id, ?, ?, ?, 1, 1, ?, ?, ?, ?, datetime(?, '+30 days')
+                        SELECT ?, id, ?, ?, ?, 1, 1, ?, ?, ?, ?, datetime(?, '+30 days'), ?
                         FROM students WHERE normalized_student_number = ?
-                    `).bind(applicationId, finalReference, accessCodeHash, createdAt, applicationType, applicationRoute, studentEmail, studentPhone, createdAt, normalizedStudentNumber),
+                    `).bind(applicationId, finalReference, accessCodeHash, createdAt, applicationType, applicationRoute, studentEmail, studentPhone, createdAt, academicTerm, normalizedStudentNumber),
                     database.prepare(`
                         INSERT INTO application_sessions (id, application_id, token_hash, expires_at, created_at)
                         VALUES (?, ?, ?, ?, ?)
@@ -289,7 +340,11 @@ export function createApplicationRepository(database) {
                       WHERE application_deletions.application_id = applications.id
                   )
                 ORDER BY
-                    CASE WHEN applications.status IN ('completed', 'cancelled', 'rejected') THEN 1 ELSE 0 END,
+                    CASE
+                        WHEN applications.status IN ('completed', 'cancelled', 'rejected') THEN 2
+                        WHEN applications.status = 'migration_approved' THEN 1
+                        ELSE 0
+                    END,
                     applications.updated_at DESC,
                     applications.created_at DESC,
                     applications.id DESC
@@ -315,8 +370,20 @@ export function createApplicationRepository(database) {
             if (!selected) return null;
             return this.findById(selected.id);
         },
-        async queryStaffApplications({ statuses, isDraft = false, migrationMissingDocuments = false, searchPattern, searchNameTokens, rawSearchTerm = null, submittedAtFrom = null, submittedAtUntil = null, hasNote = null, preReview = 'all', reminder = 'all', nowMs = null, pageSize, offset }) {
+        async queryStaffApplications({ statuses, isDraft = false, migrationMissingDocuments = false, searchPattern, searchNameTokens, rawSearchTerm = null, submittedAtFrom = null, submittedAtUntil = null, hasNote = null, preReview = 'all', reminder = 'all', academicTerm = 'all', nowMs = null, pageSize, offset }) {
             const hasMissingDocsTable = await hasMissingDocumentCasesTable(database);
+            // Per-term totals ignore every queue filter: non-draft, non-deleted online applications only.
+            const termCountRows = await database.prepare(`
+                SELECT applications.academic_term AS academic_term, COUNT(*) AS count
+                FROM applications
+                WHERE applications.status <> 'draft'
+                  AND applications.academic_term IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM application_deletions WHERE application_id = applications.id)
+                GROUP BY applications.academic_term
+            `).all();
+            const termCounts = (termCountRows.results ?? [])
+                .map((row) => ({ academic_term: row.academic_term, count: Number(row.count) }))
+                .sort((a, b) => compareAcademicTermsDesc(a.academic_term, b.academic_term));
             // Global pre-review progress ignores the queue filters but matches the non-draft online queue base:
             // drafts and soft-deleted applications are excluded. It is one small aggregate and is not cached,
             // so a pre-review saved a moment ago is reflected in the very next queue response.
@@ -339,13 +406,17 @@ export function createApplicationRepository(database) {
                 highRisk: Number(progressRow?.high_risk ?? 0)
             };
             if (reminder === 'due' && !hasMissingDocsTable) {
-                return { totalItems: 0, items: [], preReviewProgress };
+                return { totalItems: 0, items: [], preReviewProgress, termCounts };
             }
             const conditions = [
                 isDraft ? "applications.status = 'draft'" : "applications.status <> 'draft'",
                 'NOT EXISTS (SELECT 1 FROM application_deletions WHERE application_id=applications.id)'
             ];
             const queryValues = [];
+            if (academicTerm && academicTerm !== 'all') {
+                conditions.push('applications.academic_term = ?');
+                queryValues.push(academicTerm);
+            }
             if (statuses?.length) {
                 conditions.push(`applications.status IN (${statuses.map(() => '?').join(', ')})`);
                 queryValues.push(...statuses);
@@ -438,7 +509,7 @@ export function createApplicationRepository(database) {
             const pageRowsSql = `
                 SELECT applications.id, students.student_number, applications.passport_number AS passport_number, applications.first_name,
                        applications.last_name, applications.application_type, applications.application_route, applications.status,
-                       applications.submitted_at, applications.created_at, applications.updated_at,
+                       applications.submitted_at, applications.created_at, applications.updated_at, applications.academic_term,
                        applications.pre_review_level, applications.pre_review_summary_json, applications.pre_review_updated_at,
                        application_spreadsheet_records.state AS spreadsheet_state,
                        application_spreadsheet_records.sheet_name AS spreadsheet_sheet_name,
@@ -466,7 +537,7 @@ export function createApplicationRepository(database) {
                 ? await readSimilarApplicationMatches(database, { baseWhere, baseValues, whereClause, queryValues, rawQuery })
                 : [];
             if (similarMatches.length === 0) {
-                return { totalItems: exactTotal, items: pageResult.results, preReviewProgress };
+                return { totalItems: exactTotal, items: pageResult.results, preReviewProgress, termCounts };
             }
             const similarStart = Math.max(0, offset - exactTotal);
             const similarSlots = pageSize - pageResult.results.length;
@@ -475,7 +546,8 @@ export function createApplicationRepository(database) {
             return {
                 totalItems: exactTotal + similarMatches.length,
                 items: [...pageResult.results, ...similarRows.map((row) => ({ ...row, search_match_type: 'similar' }))],
-                preReviewProgress
+                preReviewProgress,
+                termCounts
             };
         },
         async acceptContactResponsibilityAcknowledgement({ applicationId, version, acceptedAt, requestId }) {
@@ -506,12 +578,14 @@ export function createApplicationRepository(database) {
                 WHERE id = ?
             `).bind(applicationId).first();
         },
-        async submitDraft({ applicationId, expectedLockVersion = null, ownerSessionId = null, requiredDocumentCodes = [], submittedAt, auditEventId, requestId }) {
-            const results = await database.batch([
+        async submitDraft({ applicationId, expectedLockVersion = null, ownerSessionId = null, requiredDocumentCodes = [], submittedAt, academicTerm = null, auditEventId, requestId }) {
+            let results;
+            try {
+                results = await database.batch([
                 database.prepare(`
                     UPDATE applications
                     SET status = 'under_review', submitted_at = ?, updated_at = ?, last_activity_at = ?,
-                        terminal_at = NULL, retention_due_at = NULL
+                        terminal_at = NULL, retention_due_at = NULL, academic_term = COALESCE(?, academic_term)
                     WHERE id = ? AND status = 'draft'
                       AND (? IS NULL OR lock_version = ?)
                       AND (? IS NULL OR EXISTS (
@@ -537,7 +611,7 @@ export function createApplicationRepository(database) {
                               AND intents.status = 'completed'
                           )
                       )
-                `).bind(submittedAt, submittedAt, submittedAt, applicationId, expectedLockVersion,
+                `).bind(submittedAt, submittedAt, submittedAt, academicTerm, applicationId, expectedLockVersion,
                     expectedLockVersion, ownerSessionId, ownerSessionId, submittedAt,
                     JSON.stringify(requiredDocumentCodes)),
                 database.prepare(`
@@ -546,7 +620,11 @@ export function createApplicationRepository(database) {
                     ) SELECT ?, 'application.submitted', 'student', ?, ?, '{"applicationStatus":"under_review"}', ?
                     WHERE changes() = 1
                 `).bind(auditEventId, applicationId, requestId, submittedAt)
-            ]);
+                ]);
+            } catch (error) {
+                if (isTermEntitlementConflict(error)) throw toTermEntitlementError();
+                throw error;
+            }
             if (results[0]?.meta?.changes !== 1) return null;
             if (results[1]?.meta?.changes !== 1) throw new Error('Application submit audit did not complete.');
             return this.findById(applicationId);
@@ -577,7 +655,7 @@ export function createApplicationRepository(database) {
                 FROM applications
                 JOIN students ON students.id = applications.student_id
                 WHERE students.normalized_student_number = ?
-                  AND applications.status NOT IN ('completed', 'cancelled', 'rejected')
+                  AND applications.status NOT IN ('migration_approved', 'completed', 'cancelled', 'rejected')
                   AND NOT EXISTS (
                       SELECT 1 FROM application_deletions
                       WHERE application_deletions.application_id = applications.id
@@ -593,7 +671,7 @@ export function createApplicationRepository(database) {
             } catch {
                 return null;
             }
-            // Yalnızca tamamlanmamış/iptal edilmemiş ve arşivlenmemiş tek aktif başvuruyu döndürür.
+            // Önce açık başvuru, yoksa en yeni migration_approved (kapalı sayılsa da erişim kurtarma için korunur).
             return database.prepare(`
                 SELECT applications.id, applications.reference_number, applications.student_email,
                        applications.student_phone, applications.access_code_version,
@@ -608,6 +686,11 @@ export function createApplicationRepository(database) {
                       SELECT 1 FROM application_deletions
                       WHERE application_deletions.application_id = applications.id
                   )
+                ORDER BY
+                    CASE WHEN applications.status = 'migration_approved' THEN 1 ELSE 0 END,
+                    applications.updated_at DESC,
+                    applications.created_at DESC,
+                    applications.id DESC
                 LIMIT 1
             `).bind(normalizedStudentNumber).first();
         },
@@ -655,8 +738,12 @@ export function createApplicationRepository(database) {
                   AND date_of_birth = ?
                   AND id <> ?
                   AND status NOT IN ('completed', 'cancelled', 'rejected')
+                  AND (
+                      status <> 'migration_approved'
+                      OR academic_term = (SELECT current.academic_term FROM applications AS current WHERE current.id = ?)
+                  )
                 LIMIT 1
-            `).bind(normalizedPassportNumber, dateOfBirth, applicationId).first();
+            `).bind(normalizedPassportNumber, dateOfBirth, applicationId, applicationId).first();
             return Boolean(match);
         },
         async updateDraft(applicationId, changes, auditContext = null, expectedLockVersion = null) {
@@ -890,6 +977,19 @@ export function createApplicationRepository(database) {
                 }
             }
 
+            const termChange = changeEntries.find(([column]) => column === 'academic_term');
+            if (termChange) {
+                // The unique index covers online duplicates; physical records need an explicit cross-channel check.
+                const owner = await this.findById(applicationId);
+                if (owner && await this.hasConsumedAcademicTerm({
+                    studentNumber: studentNumber ?? owner.student_number,
+                    academicTerm: termChange[1],
+                    excludeApplicationId: applicationId
+                })) {
+                    throw toTermEntitlementError();
+                }
+            }
+
             const assignments = changeEntries.map(([column]) => `${column} = ?`);
             assignments.push('lock_version = lock_version + 1', 'updated_at = ?', 'last_activity_at = ?');
             const values = [...changeEntries.map(([, value]) => value), now, now];
@@ -942,6 +1042,7 @@ export function createApplicationRepository(database) {
             try {
                 results = await database.batch(statements);
             } catch (error) {
+                if (isTermEntitlementConflict(error)) throw toTermEntitlementError();
                 if (isStudentNumberConflict(error)) {
                     throw new ApplicationConflictError('STUDENT_NUMBER_IN_USE');
                 }

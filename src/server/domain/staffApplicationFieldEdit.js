@@ -1,5 +1,6 @@
 import { calculateUnder18, isPlausibleBirthDate, readIstanbulDate } from '../../shared/age.js';
 import { isValidPhoneNumber, normalizePhoneNumber } from '../../shared/phoneNumber.js';
+import { isValidAcademicTerm } from '../../shared/academicTerm.js';
 import { normalizeStudentNumber } from '../repositories/d1/studentRepository.js';
 import { ApiError } from './errors.js';
 
@@ -31,7 +32,8 @@ export const STAFF_EDITABLE_FIELD_COLUMNS = Object.freeze({
     residence_application_date: 'residence_application_date',
     transition_foreign_id: 'transition_foreign_id',
     transition_card_serial: 'transition_card_serial',
-    transition_card_number: 'transition_card_number'
+    transition_card_number: 'transition_card_number',
+    academic_term: 'academic_term'
 });
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -161,7 +163,15 @@ function validateTransitionTextField(value) {
     });
 }
 
+function validateAcademicTermField(value) {
+    if (typeof value !== 'string' || !isValidAcademicTerm(value)) {
+        throw new ApiError(400, 'VALIDATION_ERROR', 'Akademik dönemi kontrol edip tekrar deneyin.');
+    }
+    return value;
+}
+
 const FIELD_VALIDATORS = Object.freeze({
+    academic_term: (value) => validateAcademicTermField(value),
     student_number: (value) => validateStudentNumberField(value),
     first_name: (value) => validateNameField(value),
     last_name: (value) => validateNameField(value),

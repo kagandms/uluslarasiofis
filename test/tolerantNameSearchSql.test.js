@@ -49,7 +49,8 @@ function createMinimalApplicationDatabase() {
             updated_at TEXT DEFAULT '2026-11-01T10:00:00.000Z',
             pre_review_level TEXT,
             pre_review_summary_json TEXT,
-            pre_review_updated_at TEXT
+            pre_review_updated_at TEXT,
+            academic_term TEXT
         );
         CREATE TABLE application_deletions (
             application_id TEXT

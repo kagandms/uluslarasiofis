@@ -12,6 +12,7 @@ import { normalizeStudentNumber } from '../repositories/d1/studentRepository.js'
 import { isValidPhoneNumber } from '../../shared/phoneNumber.js';
 import { calculateUnder18, readIstanbulDate, requiresResidenceApplicationDate } from '../../shared/age.js';
 import { CURRENT_ACADEMIC_YEAR_START_DATE } from '../../shared/academic-calendar.js';
+import { deriveAcademicTermFromDate } from '../../shared/academicTerm.js';
 import { readJsonBody } from '../http/requestBody.js';
 import { routeResult } from '../http/routeResult.js';
 import { readSubmissionReadiness } from '../services/submissionReadiness.js';
@@ -164,14 +165,21 @@ function readNewDraft(body) {
     return { studentNumber, ...applicationType, studentEmail, studentPhone };
 }
 
+const TERM_ENTITLEMENT_USED_MESSAGE = 'Bu akademik dönem için başvuru hakkınızı zaten kullandınız.';
+
 async function persistDraftWithSession(repositories, draft, requestId) {
     const token = createOpaqueSessionToken();
     const accessCode = generateAccessCode();
     const accessCodeHash = await hashAccessCode(accessCode);
     const createdAt = new Date().toISOString();
+    const academicTerm = deriveAcademicTermFromDate(createdAt);
+    if (await repositories.applications.hasConsumedAcademicTerm({ studentNumber: draft.studentNumber, academicTerm })) {
+        throw new ApiError(409, 'TERM_ENTITLEMENT_USED', TERM_ENTITLEMENT_USED_MESSAGE);
+    }
     try {
         const application = await repositories.applications.createDraftWithSession({
             ...draft,
+            academicTerm,
             applicationId: crypto.randomUUID(),
             studentId: crypto.randomUUID(),
             sessionId: crypto.randomUUID(),
@@ -653,6 +661,15 @@ export async function submitCurrentApplication(request, environment, requestId) 
     if (!application) throw new ApiError(404, 'APPLICATION_NOT_FOUND', 'Başvuru bulunamadı.');
     if (application.status !== 'draft') throw new ApiError(409, 'APPLICATION_NOT_SUBMITTABLE', 'Bu başvuru gönderim için uygun durumda değil.');
 
+    const submittedAt = new Date().toISOString();
+    const academicTerm = deriveAcademicTermFromDate(submittedAt);
+    const draftRecord = await repositories.applications.findById(session.application_id);
+    if (draftRecord && await repositories.applications.hasConsumedAcademicTerm({
+        studentNumber: draftRecord.student_number, academicTerm, excludeApplicationId: session.application_id
+    })) {
+        throw new ApiError(409, 'TERM_ENTITLEMENT_USED', TERM_ENTITLEMENT_USED_MESSAGE);
+    }
+
     const readiness = await readSubmissionReadiness(
         session.application_id,
         environment,
@@ -662,16 +679,25 @@ export async function submitCurrentApplication(request, environment, requestId) 
         throw new ApiError(409, 'SUBMISSION_NOT_READY', 'Başvuru bilgileri ve gerekli belgeler tamamlanmadığı için gönderim yapılamıyor.');
     }
 
-    const submitted = await repositories.applications.submitDraft({
-        applicationId: session.application_id,
-        expectedLockVersion: application.lock_version,
-        ownerSessionId: session.session_id,
-        requiredDocumentCodes: listApplicationDocumentPolicies(application)
-            .filter((policy) => policy.required).map((policy) => policy.code),
-        submittedAt: new Date().toISOString(),
-        auditEventId: crypto.randomUUID(),
-        requestId
-    });
+    let submitted;
+    try {
+        submitted = await repositories.applications.submitDraft({
+            applicationId: session.application_id,
+            expectedLockVersion: application.lock_version,
+            ownerSessionId: session.session_id,
+            requiredDocumentCodes: listApplicationDocumentPolicies(application)
+                .filter((policy) => policy.required).map((policy) => policy.code),
+            submittedAt,
+            academicTerm,
+            auditEventId: crypto.randomUUID(),
+            requestId
+        });
+    } catch (error) {
+        if (error instanceof ApplicationConflictError && error.code === 'TERM_ENTITLEMENT_USED') {
+            throw new ApiError(409, 'TERM_ENTITLEMENT_USED', TERM_ENTITLEMENT_USED_MESSAGE);
+        }
+        throw error;
+    }
     if (!submitted) throw new ApiError(409, 'APPLICATION_NOT_SUBMITTABLE', 'Bu başvuru gönderim için uygun durumda değil.');
     return { application: createApplicationDto(submitted, environment) };
 }
