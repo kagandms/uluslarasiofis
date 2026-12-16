@@ -67,7 +67,7 @@ const SUBMISSION_NOTICE_MESSAGES = Object.freeze({
         thanksTitle: 'Değerlendirmeniz için teşekkürler!',
         thanksBody: 'Görüşleriniz bize ulaştı; sistemimizi geliştirmek için mutlaka dikkate alınacaktır.',
         editRating: 'Değerlendirmeyi düzenle',
-        numberLabel: 'Başvuru numaranız', copy: 'Kopyala', copied: 'Kopyalandı',
+        numberLabel: 'Başvuru numaranız', studentNumber: 'Öğrenci no', copy: 'Kopyala', copied: 'Kopyalandı',
         rate: 'Değerlendirme bırak', close: 'Ana sayfaya dön'
     },
     en: {
@@ -81,7 +81,7 @@ const SUBMISSION_NOTICE_MESSAGES = Object.freeze({
         thanksTitle: 'Thank you for your feedback!',
         thanksBody: 'We received your feedback and will carefully consider it to improve our system.',
         editRating: 'Edit feedback',
-        numberLabel: 'Your application number', copy: 'Copy', copied: 'Copied',
+        numberLabel: 'Your application number', studentNumber: 'Student no', copy: 'Copy', copied: 'Copied',
         rate: 'Leave a rating', close: 'Back to home'
     },
     ru: {
@@ -95,7 +95,7 @@ const SUBMISSION_NOTICE_MESSAGES = Object.freeze({
         thanksTitle: 'Спасибо за ваш отзыв!',
         thanksBody: 'Мы получили ваш отзыв и обязательно учтём его для улучшения системы.',
         editRating: 'Изменить отзыв',
-        numberLabel: 'Номер вашей заявки', copy: 'Копировать', copied: 'Скопировано',
+        numberLabel: 'Номер вашей заявки', studentNumber: 'Номер студента', copy: 'Копировать', copied: 'Скопировано',
         rate: 'Оставить отзыв', close: 'На главную'
     },
     tk: {
@@ -109,7 +109,7 @@ const SUBMISSION_NOTICE_MESSAGES = Object.freeze({
         thanksTitle: 'Pikiriňiz üçin sag boluň!',
         thanksBody: 'Pikiriňiz bize gowuşdy; ulgamymyzy kämilleşdirmek üçin hökman göz öňünde tutular.',
         editRating: 'Pikiri üýtget',
-        numberLabel: 'Arza belgiňiz', copy: 'Göçür', copied: 'Göçürildi',
+        numberLabel: 'Arza belgiňiz', studentNumber: 'Talyp belgisi', copy: 'Göçür', copied: 'Göçürildi',
         rate: 'Baha ber', close: 'Baş sahypa dolan'
     },
     ar: {
@@ -123,7 +123,7 @@ const SUBMISSION_NOTICE_MESSAGES = Object.freeze({
         thanksTitle: 'شكراً لتقييمك!',
         thanksBody: 'وصلنا تقييمك وسنأخذه بعين الاعتبار لتطوير نظامنا.',
         editRating: 'تعديل التقييم',
-        numberLabel: 'رقم طلبك', copy: 'نسخ', copied: 'تم النسخ',
+        numberLabel: 'رقم طلبك', studentNumber: 'رقم الطالب', copy: 'نسخ', copied: 'تم النسخ',
         rate: 'اترك تقييماً', close: 'العودة للرئيسية'
     }
 });
@@ -189,6 +189,14 @@ const STYLES = `
 .submission-notice-rating .application-rating.is-compact h4,
 .submission-notice-rating .application-rating.is-compact p{margin-block:.25rem}
 .submission-notice-footer{flex-shrink:0;display:flex;justify-content:flex-end;gap:.6rem;flex-wrap:wrap;padding:.65rem 1.25rem;border-top:1px solid #f0e4e7;background:#fff}
+.submission-notice-student{display:block;margin-top:.15rem;font-size:.76rem;color:#5f6b7a}
+.submission-notice-callout-slot .submission-notification-callout{margin:0;padding:0 .15rem;font-size:.78rem;line-height:1.4;color:#5f6b7a;text-transform:none}
+.reference-notice-card.submission-notice-card.is-inline{max-height:none;width:min(40rem,100%);margin:0 auto;overflow:hidden;
+  box-shadow:0 10px 30px rgba(36,27,34,.08)}
+.is-inline .submission-notice-body{overflow:visible}
+.is-inline .submission-notice-footer{justify-content:space-between;align-items:center}
+.is-inline .submission-notice-footer .application-button{text-transform:none}
+.is-inline .submission-notice-track-link{text-decoration:none}
 @media (prefers-reduced-motion: reduce){
   .reference-notice-overlay,.reference-notice-card,.submission-notice-badge,.submission-notice-thanks{animation:none !important}
 }
@@ -314,26 +322,42 @@ export function showReferenceNumberNotice(document, { referenceNumber, email = '
 }
 
 /**
- * Başvuru gönderildiğinde Topi'nin tebrik ve değerlendirme daveti penceresini açar.
+ * Topi'nin başvuru tamamlandı kartını üretir; sayfa içine (`inline`) ya da açılır pencereye yerleştirilebilir.
  * @param {Document} document Sayfa belgesi.
- * @param {{referenceNumber: string, email?: string, locale?: string, pdfControl?: HTMLElement|null, ratingSection?: HTMLElement|null, onGoToRating?: () => void, onGoHome?: () => void, onClose?: () => void}} options Numara, e-posta, dil, PDF indirme denetimi, gömülü değerlendirme bölümü ve işlevler.
- * @returns {{close: () => void, showRatingThankYou: () => void}|null} Pencereyi kapatma ve teşekkür kartını gösterme tutamacı; numara yoksa `null`.
+ * @param {object} [options] Kart seçenekleri.
+ * @param {string} [options.referenceNumber] Takip kodu; boşsa kod satırı gösterilmez.
+ * @param {string} [options.studentNumber] Öğrenci numarası; verilirse kodun altında küçük bir satır olarak gösterilir.
+ * @param {string} [options.studentNumberLabel] Öğrenci numarası etiketi; boşsa dile göre varsayılan kullanılır.
+ * @param {string} [options.locale] Arayüz dili.
+ * @param {boolean} [options.inline] Doğruysa kart sayfa içinde, pencere olmadan çizilir.
+ * @param {HTMLElement|null} [options.pdfControl] Gömülü PDF indirme denetimi.
+ * @param {HTMLElement|null} [options.ratingSection] Gömülü değerlendirme bölümü.
+ * @param {HTMLElement|null} [options.notificationCallout] Değerlendirmenin altında sessiz bir not olarak gösterilen öğe.
+ * @param {string} [options.trackingHref] Takip bağlantısı (yalnız `inline` kipinde).
+ * @param {string} [options.trackingLabel] Takip bağlantısı metni; boşsa bağlantı gösterilmez.
+ * @param {() => void} [options.onGoToRating] Yedek "değerlendirme bırak" düğmesi işlevi.
+ * @param {() => void} [options.onGoHome] "Ana sayfaya dön" düğmesi işlevi.
+ * @returns {{card: HTMLElement, showRatingThankYou: () => void, closeButton: HTMLElement, rateButton: HTMLElement|null}} Kart ve tutamaçlar.
  */
-export function showSubmissionSuccessNotice(document, {
-    referenceNumber, email = '', locale = 'tr', pdfControl = null, ratingSection = null, onGoToRating, onGoHome, onClose
+export function createSubmissionSuccessCard(document, {
+    referenceNumber = '', studentNumber = '', studentNumberLabel = '', locale = 'tr', inline = false, pdfControl = null,
+    ratingSection = null, notificationCallout = null, trackingHref = '/basvurum/', trackingLabel = '',
+    onGoToRating, onGoHome
 } = {}) {
-    if (!document?.body || !referenceNumber) return null;
     const texts = SUBMISSION_NOTICE_MESSAGES[locale] || SUBMISSION_NOTICE_MESSAGES.tr;
     ensureStyles(document);
     ensureTopiStyles(document);
-    const overlay = document.createElement('div');
-    overlay.className = 'reference-notice-overlay';
-    overlay.dataset.submissionNotice = 'true';
-    overlay.dir = locale === 'ar' ? 'rtl' : 'ltr';
     const card = document.createElement('div');
-    card.className = 'reference-notice-card submission-notice-card';
-    card.setAttribute('role', 'dialog');
-    card.setAttribute('aria-modal', 'true');
+    card.className = `reference-notice-card submission-notice-card${inline ? ' is-inline' : ''}`;
+    if (inline) {
+        card.dataset.submissionNotice = 'true';
+        card.dir = locale === 'ar' ? 'rtl' : 'ltr';
+        card.setAttribute('role', 'status');
+        card.tabIndex = -1;
+    } else {
+        card.setAttribute('role', 'dialog');
+        card.setAttribute('aria-modal', 'true');
+    }
 
     const hero = document.createElement('div');
     hero.className = 'submission-notice-hero';
@@ -357,18 +381,42 @@ export function showSubmissionSuccessNotice(document, {
     const body = document.createElement('div');
     body.className = 'submission-notice-body';
 
-    const codeRow = document.createElement('div');
-    codeRow.className = 'submission-notice-code-row';
-    const numberWrap = document.createElement('div');
-    const label = document.createElement('span');
-    label.className = 'reference-notice-label';
-    label.textContent = texts.numberLabel;
-    const number = document.createElement('p');
-    number.className = 'submission-notice-code';
-    number.dataset.submissionNoticeNumber = 'true';
-    number.dir = 'ltr';
-    number.textContent = referenceNumber;
-    numberWrap.append(label, number);
+    let codeRow = null;
+    if (referenceNumber) {
+        codeRow = document.createElement('div');
+        codeRow.className = 'submission-notice-code-row';
+        const numberWrap = document.createElement('div');
+        const label = document.createElement('span');
+        label.className = 'reference-notice-label';
+        label.textContent = texts.numberLabel;
+        const number = document.createElement('p');
+        number.className = 'submission-notice-code';
+        number.dataset.submissionNoticeNumber = 'true';
+        number.dir = 'ltr';
+        number.textContent = referenceNumber;
+        numberWrap.append(label, number);
+        if (studentNumber) {
+            const student = document.createElement('span');
+            student.className = 'submission-notice-student';
+            student.dataset.submissionNoticeStudent = 'true';
+            student.textContent = `${studentNumberLabel || texts.studentNumber}: ${studentNumber}`;
+            numberWrap.append(student);
+        }
+        const copyButton = document.createElement('button');
+        copyButton.type = 'button';
+        copyButton.className = 'application-button';
+        copyButton.dataset.submissionNoticeCopy = 'true';
+        copyButton.textContent = texts.copy;
+        copyButton.addEventListener('click', async () => {
+            try {
+                await document.defaultView?.navigator?.clipboard?.writeText(referenceNumber);
+                copyButton.textContent = texts.copied;
+            } catch {
+                // Kopyalama engellenirse numara zaten seçilebilir ve görünür durumdadır.
+            }
+        });
+        codeRow.append(numberWrap, copyButton);
+    }
 
     const nextList = document.createElement('ul');
     nextList.className = 'submission-notice-next';
@@ -378,23 +426,16 @@ export function showSubmissionSuccessNotice(document, {
         nextList.append(item);
     });
 
-    const copyButton = document.createElement('button');
-    copyButton.type = 'button';
-    copyButton.className = 'application-button';
-    copyButton.dataset.submissionNoticeCopy = 'true';
-    copyButton.textContent = texts.copy;
-    copyButton.addEventListener('click', async () => {
-        try {
-            await document.defaultView?.navigator?.clipboard?.writeText(referenceNumber);
-            copyButton.textContent = texts.copied;
-        } catch {
-            // Kopyalama engellenirse numara zaten seçilebilir ve görünür durumdadır.
-        }
-    });
-    codeRow.append(numberWrap, copyButton);
-
     const footer = document.createElement('div');
     footer.className = 'submission-notice-footer';
+    if (inline && trackingHref && trackingLabel) {
+        const trackLink = document.createElement('a');
+        trackLink.className = 'application-button submission-notice-track-link';
+        trackLink.href = trackingHref;
+        trackLink.dataset.i18n = 'trackingViewAction';
+        trackLink.textContent = trackingLabel;
+        footer.append(trackLink);
+    }
     const closeButton = document.createElement('button');
     closeButton.type = 'button';
     closeButton.className = 'application-button application-button-primary';
@@ -413,7 +454,7 @@ export function showSubmissionSuccessNotice(document, {
     }
     footer.append(closeButton);
 
-    body.append(codeRow);
+    if (codeRow) body.append(codeRow);
     if (pdfControl) {
         const pdfSlot = document.createElement('div');
         pdfSlot.className = 'submission-notice-pdf';
@@ -463,11 +504,32 @@ export function showSubmissionSuccessNotice(document, {
         thanksCard.append(createTopi(document, { state: 'understood', size: 56 }), thanksText, editButton);
         ratingSlot.append(thanksCard);
     }
+    if (notificationCallout) {
+        const calloutSlot = document.createElement('div');
+        calloutSlot.className = 'submission-notice-callout-slot';
+        calloutSlot.append(notificationCallout);
+        body.append(calloutSlot);
+    }
     card.append(hero, body, footer);
-    overlay.append(card);
-    document.body.append(overlay);
-    (rateButton || closeButton).focus();
+    rateButton?.addEventListener('click', () => onGoToRating?.());
+    closeButton.addEventListener('click', () => onGoHome?.());
+    return { card, showRatingThankYou, closeButton, rateButton };
+}
 
+/**
+ * Başvuru gönderildiğinde Topi'nin tebrik ve değerlendirme daveti penceresini açar.
+ * @param {Document} document Sayfa belgesi.
+ * @param {{referenceNumber: string, email?: string, locale?: string, pdfControl?: HTMLElement|null, ratingSection?: HTMLElement|null, onGoToRating?: () => void, onGoHome?: () => void, onClose?: () => void}} options Numara, e-posta, dil, PDF indirme denetimi, gömülü değerlendirme bölümü ve işlevler.
+ * @returns {{close: () => void, showRatingThankYou: () => void}|null} Pencereyi kapatma ve teşekkür kartını gösterme tutamacı; numara yoksa `null`.
+ */
+export function showSubmissionSuccessNotice(document, {
+    referenceNumber, email = '', locale = 'tr', pdfControl = null, ratingSection = null, onGoToRating, onGoHome, onClose
+} = {}) {
+    if (!document?.body || !referenceNumber) return null;
+    const overlay = document.createElement('div');
+    overlay.className = 'reference-notice-overlay';
+    overlay.dataset.submissionNotice = 'true';
+    overlay.dir = locale === 'ar' ? 'rtl' : 'ltr';
     let closed = false;
     function close(callback = onClose) {
         if (closed) return;
@@ -475,13 +537,19 @@ export function showSubmissionSuccessNotice(document, {
         overlay.remove();
         callback?.();
     }
-    rateButton?.addEventListener('click', () => close(onGoToRating));
-    // Düğme ana sayfaya döndürür; Escape yalnız kapatır, böylece arkadaki onay ekranına bakılabilir.
-    closeButton.addEventListener('click', () => {
-        const wasOpen = !closed;
-        close();
-        if (wasOpen) onGoHome?.();
+    const { card, showRatingThankYou, closeButton, rateButton } = createSubmissionSuccessCard(document, {
+        referenceNumber, locale, pdfControl, ratingSection,
+        onGoToRating: onGoToRating ? () => close(onGoToRating) : undefined,
+        // Düğme ana sayfaya döndürür; Escape yalnız kapatır, böylece arkadaki onay ekranına bakılabilir.
+        onGoHome: () => {
+            const wasOpen = !closed;
+            close();
+            if (wasOpen) onGoHome?.();
+        }
     });
+    overlay.append(card);
+    document.body.append(overlay);
+    (rateButton || closeButton).focus();
     overlay.addEventListener('keydown', (event) => {
         if (event.key === 'Escape') close();
     });

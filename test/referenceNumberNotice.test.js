@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
 import { createApplicationRatingSection } from '../src/public/applicationRating.js';
-import { maskEmailForNotice, showReferenceNumberNotice, showSubmissionSuccessNotice } from '../src/public/referenceNumberNotice.js';
+import {
+    createSubmissionSuccessCard, maskEmailForNotice, showReferenceNumberNotice, showSubmissionSuccessNotice
+} from '../src/public/referenceNumberNotice.js';
 
 function createDocument(context) {
     const dom = new JSDOM('<!doctype html><html><head></head><body></body></html>', { pretendToBeVisual: true });
@@ -242,6 +244,66 @@ test('submission notice footer button closes and goes home; pdfControl is mounte
     overlay.querySelector('[data-submission-notice-close="true"]').click();
     assert.equal(document.querySelector('[data-submission-notice]'), null);
     assert.equal(home, 1);
+});
+
+test('inline completion card renders on the page with student number, track link, callout and home button', (context) => {
+    const document = createDocument(context);
+    let home = 0;
+    const callout = document.createElement('p');
+    callout.className = 'submission-notification-callout';
+    callout.textContent = 'note';
+    const { card, closeButton } = createSubmissionSuccessCard(document, {
+        referenceNumber: 'ITU-ABCD-2345', studentNumber: 'STU-1', locale: 'tr', inline: true,
+        notificationCallout: callout, trackingHref: '/basvurum/', trackingLabel: 'Başvurumu takip et',
+        onGoHome: () => { home += 1; }
+    });
+    document.body.append(card);
+    assert.equal(document.querySelector('.reference-notice-overlay'), null);
+    assert.equal(card.dataset.submissionNotice, 'true');
+    assert.equal(card.getAttribute('role'), 'status');
+    assert.equal(card.tabIndex, -1);
+    assert.ok(card.classList.contains('is-inline'));
+    assert.equal(card.querySelector('[data-submission-notice-number="true"]').textContent, 'ITU-ABCD-2345');
+    assert.equal(card.querySelector('[data-submission-notice-student="true"]').textContent, 'Öğrenci no: STU-1');
+    assert.match(card.querySelector('.submission-notice-next').textContent, /«Başvurumu Sorgula»/u);
+    assert.ok(card.querySelector('.submission-notice-body').contains(callout));
+    const footer = card.querySelector('.submission-notice-footer');
+    const track = footer.querySelector('a.submission-notice-track-link');
+    assert.equal(track.getAttribute('href'), '/basvurum/');
+    assert.equal(track.textContent, 'Başvurumu takip et');
+    assert.equal(footer.firstElementChild, track);
+    assert.equal(footer.lastElementChild, closeButton);
+    closeButton.click();
+    assert.equal(home, 1);
+    assert.ok(document.body.contains(card), 'inline card is not removed on home');
+    const css = document.getElementById('reference-number-notice-styles').textContent;
+    assert.match(css, /\.is-inline \.submission-notice-body\{overflow:visible\}/u);
+});
+
+test('inline completion card omits the code row without a number and the track link in modal mode', (context) => {
+    const document = createDocument(context);
+    const inlineCard = createSubmissionSuccessCard(document, { inline: true, locale: 'en' }).card;
+    assert.equal(inlineCard.querySelector('.submission-notice-code-row'), null);
+    assert.equal(inlineCard.querySelector('.submission-notice-track-link'), null);
+    const modalCard = createSubmissionSuccessCard(document, {
+        referenceNumber: 'ITU-ABCD-2345', trackingHref: '/basvurum/', trackingLabel: 'Track'
+    }).card;
+    assert.equal(modalCard.querySelector('.submission-notice-track-link'), null);
+    assert.equal(modalCard.getAttribute('role'), 'dialog');
+});
+
+test('inline completion card thank-you swap works without a popup', (context) => {
+    const document = createDocument(context);
+    const ratingSection = document.createElement('section');
+    ratingSection.className = 'application-rating';
+    const { card, showRatingThankYou } = createSubmissionSuccessCard(document, {
+        referenceNumber: 'ITU-ABCD-2345', inline: true, ratingSection
+    });
+    showRatingThankYou();
+    assert.equal(ratingSection.hidden, true);
+    assert.match(card.querySelector('[data-submission-notice-thanks="true"]').textContent, /Değerlendirmeniz için teşekkürler!/u);
+    card.querySelector('[data-submission-notice-edit-rating="true"]').click();
+    assert.equal(ratingSection.hidden, false);
 });
 
 test('Escape closes the notice', (context) => {

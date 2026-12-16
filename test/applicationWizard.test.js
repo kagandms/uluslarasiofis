@@ -1117,8 +1117,8 @@ test('wizard autosaves editable fields, accepts declaration on Review, and resum
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(acceptedVersion, 'ack-v1');
     assert.equal(state.step, 3);
-    assert.match(root.textContent, /Başvuru bilgilendirmesi mevcut sürüm için onaylandı/);
-    assert.match(root.textContent, /Başvurunuz gönderildi/);
+    assert.ok(root.querySelector('[data-submission-notice="true"]'));
+    assert.match(root.textContent, /Başvurunuz başarıyla tamamlandı!/);
 
     window.close();
 });
@@ -1333,19 +1333,21 @@ test('Review submits once, keeps four steps, and shows student-safe confirmation
     root.querySelector('[data-action="submit-application"]').click();
     assert.equal(submitCalls, 1);
     finishSubmission({
-        ...state.application, status: 'submitted', submitted_at: '2026-09-30T10:01:00.000Z'
+        ...state.application, status: 'submitted', reference_number: 'ITU-7K9M-4X2P',
+        submitted_at: '2026-09-30T10:01:00.000Z'
     });
     await new Promise((resolve) => setImmediate(resolve));
 
     assert.equal(state.step, 3);
-    assert.match(root.textContent, /Başvurunuz gönderildi/);
-    assert.match(root.textContent, /S3-FP-1/);
+    assert.match(root.textContent, /Başvurunuz başarıyla tamamlandı/);
+    assert.match(root.querySelector('[data-submission-notice-student="true"]').textContent, /S3-FP-1/);
     assert.doesNotMatch(root.textContent, /2026-09-30T10:00:00\.000Z/);
-    assert.match(root.querySelector('[data-i18n="submissionNewStudentApplicationAction"]')?.textContent || '', /Farklı öğrenci için/);
     assert.equal(root.querySelector('a[data-i18n="trackingViewAction"]')?.getAttribute('href'), '/basvurum/');
-    assert.match(root.textContent, /ITU kodunuzla “Başvurumu sorgula” bölümünden/i);
+    assert.match(root.textContent, /«Başvurumu Sorgula»/);
     assert.equal(root.querySelector('[data-action="submit-application"]'), null);
-    assert.equal(root.querySelector('.application-progress li').parentElement.children.length, 4);
+    // Single-screen completion: no draft stepper or review wall remains.
+    assert.equal(root.querySelector('.application-progress'), null);
+    assert.equal(root.querySelectorAll('[data-submission-notice="true"]').length, 1);
     document.defaultView.close();
 });
 
@@ -1372,16 +1374,12 @@ test('submitted and under_review responses are terminal while draft remains unco
 
         assert.equal(submitCalls, 1);
         assert.equal(state.step, 3);
-        if (returnedStatus === 'under_review') {
-            assert.match(root.textContent, /Başvurunuz gönderildi/);
-            assert.equal(root.querySelector('[data-action="submit-application"]'), null);
-            assert.equal(root.querySelector('[data-action="previous"]'), null);
-        } else if (returnedStatus === 'submitted') {
-            assert.match(root.textContent, /Başvurunuz gönderildi/);
+        if (returnedStatus === 'under_review' || returnedStatus === 'submitted') {
+            assert.ok(root.querySelector('[data-submission-notice="true"]'));
             assert.equal(root.querySelector('[data-action="submit-application"]'), null);
             assert.equal(root.querySelector('[data-action="previous"]'), null);
         } else {
-            assert.doesNotMatch(root.textContent, /Başvurunuz gönderildi/);
+            assert.equal(root.querySelector('[data-submission-notice="true"]'), null);
             assert.ok(root.querySelector('[data-action="submit-application"]'));
             assert.ok(root.querySelector('[data-action="previous"]'));
         }
@@ -1389,7 +1387,7 @@ test('submitted and under_review responses are terminal while draft remains unco
     }
 });
 
-test('successful submit opens the Topi success notice and the rate button closes it', async () => {
+test('successful submit renders the single full-page Topi completion card without a popup', async () => {
     const { document, root, state, api } = await createFingerprintWizard('registered', 'FP-A/42');
     api.acceptCurrentApplicationDeclaration = async (version) => {
         state.application.declaration = {
@@ -1402,24 +1400,35 @@ test('successful submit opens the Topi success notice and the rate button closes
         ...state.application, status: 'submitted', reference_number: 'ITU-7K9M-4X2P',
         submitted_at: '2026-09-30T10:01:00.000Z'
     });
+    const panelShell = document.createElement('main');
+    panelShell.className = 'application-panel';
+    document.body.append(panelShell);
+    panelShell.append(root);
     await advanceWizardToReview(root, state);
     assert.equal(document.querySelector('[data-submission-notice="true"]'), null);
+    assert.equal(panelShell.classList.contains('is-submitted'), false);
     root.querySelector('[data-action="submit-application"]').click();
     await new Promise((resolve) => setImmediate(resolve));
     await new Promise((resolve) => setImmediate(resolve));
 
-    const notice = document.querySelector('[data-submission-notice="true"]');
-    assert.ok(notice);
+    assert.equal(document.querySelector('.reference-notice-overlay'), null, 'no popup overlay');
+    assert.equal(root.querySelectorAll('[data-submission-notice="true"]').length, 1);
+    assert.equal(panelShell.classList.contains('is-submitted'), true);
+    assert.ok(root.querySelector('.application-wizard.application-wizard-submitted'));
+    assert.equal(root.querySelector('.application-progress'), null);
+    assert.equal(root.querySelector('[data-action="submit-application"]'), null);
+    const notice = root.querySelector('[data-submission-notice="true"]');
     assert.equal(notice.querySelector('[data-submission-notice-number="true"]').textContent, 'ITU-7K9M-4X2P');
     assert.ok(notice.querySelector('.submission-notice-badge'));
-    // Minimal mock API has no rating methods: fallback rate button is shown instead of the inline widget.
+    assert.ok(notice.querySelector('.submission-notice-pdf [data-action="download-application-pdf"]'));
+    assert.ok(notice.querySelector('.submission-notification-callout'));
+    assert.equal(notice.querySelector('.submission-notice-track-link').getAttribute('href'), '/basvurum/');
+    // Minimal mock API has no rating methods, so no rating widget is embedded.
     assert.equal(notice.querySelector('.application-rating'), null);
-    notice.querySelector('[data-submission-notice-rate="true"]').click();
-    assert.equal(document.querySelector('[data-submission-notice="true"]'), null);
     document.defaultView.close();
 });
 
-test('successful submit shows the inline rating widget in the success modal and closes cleanly', async () => {
+test('full-page completion card embeds rating, swaps to the Topi thank-you card, and goes home with KVKK acknowledged', async () => {
     const { document, root, state, api } = await createFingerprintWizard('registered', 'FP-A/42');
     api.acceptCurrentApplicationDeclaration = async (version) => {
         state.application.declaration = {
@@ -1431,6 +1440,16 @@ test('successful submit shows the inline rating widget in the success modal and 
     api.submitCurrentApplication = async () => ({
         ...state.application, status: 'submitted', reference_number: 'ITU-7K9M-4X2P',
         submitted_at: '2026-09-30T10:01:00.000Z'
+    });
+    // The test DOM has an opaque origin, so give it an in-memory localStorage to observe KVKK persistence.
+    const storageEntries = new Map();
+    Object.defineProperty(document.defaultView, 'localStorage', {
+        configurable: true,
+        value: {
+            getItem: (key) => (storageEntries.has(key) ? storageEntries.get(key) : null),
+            setItem: (key, value) => { storageEntries.set(key, String(value)); },
+            removeItem: (key) => { storageEntries.delete(key); }
+        }
     });
     const saved = [];
     api.saveCurrentApplicationRating = async (input) => {
@@ -1442,7 +1461,8 @@ test('successful submit shows the inline rating widget in the success modal and 
     await new Promise((resolve) => setImmediate(resolve));
     await new Promise((resolve) => setImmediate(resolve));
 
-    const notice = document.querySelector('[data-submission-notice="true"]');
+    assert.equal(document.querySelector('.reference-notice-overlay'), null);
+    const notice = root.querySelector('[data-submission-notice="true"]');
     assert.ok(notice.querySelector('.submission-notice-rating .application-rating.is-compact'));
     assert.equal(notice.querySelector('[data-submission-notice-rate="true"]'), null);
     notice.querySelector('[data-half="8"]').click();
@@ -1450,13 +1470,17 @@ test('successful submit shows the inline rating widget in the success modal and 
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(saved.length, 1);
     assert.equal(saved[0].rating, 4);
-    assert.ok(document.querySelector('[data-submission-notice="true"]'), 'modal stays open after saving');
+    assert.equal(root.querySelectorAll('[data-submission-notice="true"]').length, 1, 'same single card after saving');
+    assert.ok(root.contains(notice), 'card is not re-rendered when the rating is saved');
     const thanks = notice.querySelector('[data-submission-notice-thanks="true"]');
     assert.ok(thanks, 'Topi thank-you card replaces the rating form');
     assert.ok(thanks.textContent.includes('Değerlendirmeniz için teşekkürler!'));
     assert.ok(notice.querySelector('.application-rating').hidden);
     assert.ok(notice.querySelector('.submission-notice-pdf [data-action="download-application-pdf"]'), 'PDF download is embedded');
-    const closeButton = document.querySelector('[data-submission-notice-close="true"]');
+    assert.equal(document.defaultView.localStorage.getItem('portal.privacy-notice.acknowledged'), 'topkapi-privacy-summary-v1',
+        'KVKK is acknowledged right after submit');
+    document.defaultView.localStorage.removeItem('portal.privacy-notice.acknowledged');
+    const closeButton = root.querySelector('[data-submission-notice-close="true"]');
     assert.equal(closeButton.textContent, 'Ana sayfaya dön');
     let destination = null;
     let overlayAtNavigation = null;
@@ -1466,7 +1490,8 @@ test('successful submit shows the inline rating widget in the success modal and 
         overlayAtNavigation = document.querySelector('[data-step-wait-overlay="true"]');
     };
     closeButton.click();
-    assert.equal(document.querySelector('[data-submission-notice="true"]'), null);
+    assert.equal(document.defaultView.localStorage.getItem('portal.privacy-notice.acknowledged'), 'topkapi-privacy-summary-v1',
+        '"Ana sayfaya dön" acknowledges KVKK too');
     assert.ok(overlayAtNavigation, 'Topi transition overlay is visible when navigating');
     assert.equal(overlayAtNavigation.querySelector('.step-wait-text').textContent, 'Ana sayfaya yönlendiriliyorsunuz…');
     assert.equal(destination, '/');

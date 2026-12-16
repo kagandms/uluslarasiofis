@@ -1,7 +1,8 @@
 import { ACCOMMODATION_TYPES, DOCUMENT_ANSWER_FIELDS, DOCUMENT_ANSWER_OPTIONS, listRequiredDocumentAnswers, listMissingDocumentAnswers } from '../shared/document-conditions.js';
 import { PUBLIC_MESSAGES, SESSION3_MESSAGES, SUPPORTED_LOCALES } from './i18n/messages.js';
 import { createDraftAutosave } from './draftAutosave.js';
-import { showReferenceNumberNotice, showSubmissionSuccessNotice } from './referenceNumberNotice.js';
+import { showReferenceNumberNotice, createSubmissionSuccessCard } from './referenceNumberNotice.js';
+import { acknowledgePrivacyNotice } from './privacyNoticeModal.js';
 import { createPhoneField } from './phoneField.js';
 import { createNationalityField } from './nationalityField.js';
 import { PILOT_UX_MESSAGES } from './i18n/pilotUxMessages.js';
@@ -1412,6 +1413,61 @@ function restoreActiveControl(root, captured) {
     }
 }
 
+/**
+ * Builds the single full-page Topi completion screen shown once an application is submitted.
+ * @param {HTMLElement} root Wizard root.
+ * @param {object} state Wizard state.
+ * @param {Record<string, string>} messages Active locale messages.
+ * @returns {HTMLElement} Confirmation section containing the completion card.
+ */
+function createSubmittedScreen(root, state, messages) {
+    const document = root.ownerDocument;
+    const locale = readActiveLocale(document);
+    const section = document.createElement('section');
+    section.className = 'application-submission-confirmation application-submission-confirmation-fullpage';
+    section.tabIndex = -1;
+    let cardHandle = null;
+    const ratingSection = typeof state.api?.saveCurrentApplicationRating === 'function'
+        ? createApplicationRatingSection(document, state.api, {
+            compact: true,
+            locale,
+            onSaved: () => { cardHandle?.showRatingThankYou(); }
+        })
+        : null;
+    const notificationCallout = createTranslatedElement(
+        document, 'p', 'submissionNotificationCallout', messages.submissionNotificationCallout
+    );
+    notificationCallout.className = 'submission-notification-callout';
+    cardHandle = createSubmissionSuccessCard(document, {
+        inline: true,
+        referenceNumber: state.application.reference_number,
+        studentNumber: state.application.student_number || '',
+        locale,
+        pdfControl: createApplicationPdfDownloadControl(document, state.application, messages, 'submission-notice-pdf-control'),
+        ratingSection,
+        notificationCallout,
+        trackingHref: '/basvurum/',
+        trackingLabel: messages.trackingViewAction,
+        onGoHome: () => {
+            const view = document.defaultView;
+            acknowledgePrivacyNotice(view);
+            const hideOverlay = showStepWaitOverlay(document, locale, {
+                message: HOME_TRANSITION_MESSAGES[locale] || HOME_TRANSITION_MESSAGES.tr,
+                state: 'hello'
+            });
+            const delay = Number.isFinite(state.homeTransitionDelayMs) ? state.homeTransitionDelayMs : 450;
+            const go = () => {
+                if (typeof state.navigateHome === 'function') state.navigateHome('/');
+                else hideOverlay();
+            };
+            if (delay <= 0) go();
+            else view.setTimeout(go, delay);
+        }
+    });
+    section.append(cardHandle.card);
+    return section;
+}
+
 function renderWizard(root, state) {
     destroyBulkDocumentDrop(state);
     const document = root.ownerDocument;
@@ -1437,6 +1493,23 @@ function renderWizard(root, state) {
             trackingLink
         );
         root.replaceChildren(destination);
+        return;
+    }
+    const isSubmitted = ['submitted', 'under_review'].includes(state.application?.status);
+    root.closest?.('.application-panel')?.classList?.toggle('is-submitted', isSubmitted);
+    if (isSubmitted) {
+        state._animateNextRender = false;
+        state.root = root;
+        panel.className = 'application-wizard application-wizard-submitted';
+        panel.append(createSubmittedScreen(root, state, messages));
+        root.replaceChildren(panel);
+        if (state._focusSubmissionConfirmation) {
+            const confirmation = root.querySelector('.application-submission-confirmation');
+            confirmation?.focus({ preventScroll: true });
+            state._focusSubmissionConfirmation = false;
+        }
+        state._focusError = false;
+        state._focusStepHeading = false;
         return;
     }
     if (state._animateNextRender) {
@@ -2301,6 +2374,7 @@ async function submitApplication(root, state, api) {
         }
         state.application = await api.submitCurrentApplication();
         submitted = state.application?.status !== 'draft';
+        if (submitted) acknowledgePrivacyNotice(root.ownerDocument.defaultView);
         clearContactDraftFields(root.ownerDocument.defaultView);
         clearStoredWizardStep(root.ownerDocument.defaultView, state.application);
         state.formValues = null;
@@ -2324,52 +2398,8 @@ async function submitApplication(root, state, api) {
     } finally {
         state.isSubmitting = false;
         renderWizard(root, state);
-        if (submitted && state.application?.reference_number) {
-            const noticeLocale = readActiveLocale(root.ownerDocument);
-            // Modal body.append edildiği için root'u yeniden çizmek açık modalı bozmadan arka plandaki onay ekranını eşitler.
-            let noticeHandle = null;
-            const ratingSection = typeof api?.saveCurrentApplicationRating === 'function'
-                ? createApplicationRatingSection(root.ownerDocument, api, {
-                    compact: true,
-                    locale: noticeLocale,
-                    onSaved: () => {
-                        noticeHandle?.showRatingThankYou?.();
-                        renderWizard(root, state);
-                    }
-                })
-                : null;
-            noticeHandle = showSubmissionSuccessNotice(root.ownerDocument, {
-                referenceNumber: state.application.reference_number,
-                email: state.application.student_email,
-                locale: noticeLocale,
-                ratingSection,
-                pdfControl: createApplicationPdfDownloadControl(
-                    root.ownerDocument, state.application, readMessages(root.ownerDocument), 'submission-notice-pdf-control'
-                ),
-                onGoHome: () => {
-                    const view = root.ownerDocument.defaultView;
-                    const hideOverlay = showStepWaitOverlay(root.ownerDocument, noticeLocale, {
-                        message: HOME_TRANSITION_MESSAGES[noticeLocale] || HOME_TRANSITION_MESSAGES.tr,
-                        state: 'hello'
-                    });
-                    const delay = Number.isFinite(state.homeTransitionDelayMs) ? state.homeTransitionDelayMs : 450;
-                    const go = () => {
-                        if (typeof state.navigateHome === 'function') {
-                            state.navigateHome('/');
-                        } else {
-                            hideOverlay();
-                        }
-                    };
-                    if (delay <= 0) go();
-                    else view.setTimeout(go, delay);
-                },
-                onGoToRating: () => {
-                    const rating = root.querySelector('.application-rating');
-                    rating?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
-                    rating?.querySelector('button, textarea')?.focus?.();
-                }
-            });
-        }
+        // The full-page completion card rendered above is the single success screen; no popup is opened.
+        if (submitted) root.ownerDocument.defaultView?.scrollTo?.({ top: 0, behavior: 'smooth' });
     }
 }
 

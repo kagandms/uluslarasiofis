@@ -186,6 +186,16 @@ function saveAcknowledgement(window) {
 }
 
 /**
+ * Records the current notice version as acknowledged so the home page does not prompt again
+ * (used after an application is submitted, when the applicant already accepted the notice).
+ * @param {Window} browserWindow Browser window whose localStorage is used.
+ * @returns {void}
+ */
+export function acknowledgePrivacyNotice(browserWindow) {
+    saveAcknowledgement(browserWindow);
+}
+
+/**
  * Shows the five-language privacy summary on first home-page entry and makes it available from the footer.
  * @returns {void}
  */
