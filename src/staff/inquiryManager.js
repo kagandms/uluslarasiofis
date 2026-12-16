@@ -165,6 +165,8 @@ export function mountInquiryManager(rootElement, { fetcher } = {}) {
         draft_application: 'Başvuru gönderilmemiş taslak halinde; devam etme yönergesi hazır.',
         status_needs_staff: 'Başvuru bulundu ama bu durum için hazır metin yok; devamını siz yazın.',
         needs_staff_topic: 'Bu konu için hazır metin yok (süre/tarih düzeltme vb.); devamını siz yazın.',
+        status_migration_approved: 'Başvuru Göç İdaresi tarafından onaylanmış; PTT kart teslimat metni hazır.',
+        forgot_wrong_contact: 'E-posta/telefon hatası nedeniyle başvuru numarasına ulaşılamıyor; kimlik teyidiyle elle yanıtlayın.',
         application_not_found: 'Mesajdaki numarayla başvuru bulunamadı; numara isteniyor.',
         no_identifier: 'Telefon, ad-soyad ve mesajdaki numarayla kayıt bulunamadı; numara isteniyor.',
         ambiguous_match: 'Birden fazla kayıt eşleşti; yanıtı elle tamamlayın.',
@@ -308,6 +310,22 @@ export function mountInquiryManager(rootElement, { fetcher } = {}) {
             openWhatsAppWeb(item.phone, textarea.value);
         });
         draftActions.append(sendButton);
+
+        if (typeof draft.application_id === 'string' && draft.application_id.trim()) {
+            const openApplicationButton = document.createElement('button');
+            openApplicationButton.type = 'button';
+            openApplicationButton.className = 'btn btn-outline staff-inquiry-open-app-btn';
+            openApplicationButton.dataset.action = 'open-matched-application';
+            openApplicationButton.textContent = 'Başvuruyu aç';
+            openApplicationButton.addEventListener('click', () => {
+                const EventCtor = document.defaultView?.CustomEvent || CustomEvent;
+                document.dispatchEvent(new EventCtor('staff-inquiries:open-application', {
+                    detail: { applicationId: String(draft.application_id) },
+                    bubbles: true
+                }));
+            });
+            draftActions.append(openApplicationButton);
+        }
 
         const canRequestAi = draft.kind === 'manual' || draft.kind === 'partial';
         if (canRequestAi) {

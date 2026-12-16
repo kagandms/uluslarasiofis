@@ -180,10 +180,10 @@ function createSearchForm(document, state, onSubmit, onChange) {
         preReviewOptions: PRE_REVIEW_FILTER_OPTIONS,
         idPrefix: 'staff-application',
         disabled: state.loading,
+        searchPlaceholder: 'ITU takip kodu, öğrenci no, telefon, ad, soyad veya pasaport no',
         onSubmit
     });
     const search = form.querySelector('[name="q"]');
-    search.placeholder = 'ITU takip kodu, öğrenci no, ad, soyad veya pasaport no';
     const readQuery = () => {
         const query = {
             q: search.value,

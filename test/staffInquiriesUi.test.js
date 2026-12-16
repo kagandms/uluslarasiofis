@@ -879,3 +879,56 @@ test('AI suggestion button appears only on manual/partial drafts, renders labell
         'Merhaba,\n«Soru»\n\nDurumunuzun incelenmesi için ofisimize gelmenizi rica ederiz. <script>alert(1)</script>\n\nTeşekkür ederiz.'
     );
 });
+
+test('reply draft shows Başvuruyu aç only when a matched application id exists, and dispatches the open event', async (context) => {
+    const { root } = createStaffDom(context);
+    const items = [
+        {
+            ...NEW_ITEMS[0],
+            id: 'inq-with-app',
+            reply_draft: {
+                kind: 'ready',
+                reason: 'status_migration_approved',
+                text: 'Merhaba taslak',
+                phone_match: 'match',
+                match_source: 'phone',
+                application_id: 'app-synthetic-1',
+                generated_at: '2026-12-11T08:00:00.000Z'
+            }
+        },
+        {
+            ...NEW_ITEMS[1],
+            id: 'inq-without-app',
+            reply_draft: {
+                kind: 'ready',
+                reason: 'status_review',
+                text: 'Merhaba taslak',
+                phone_match: 'match',
+                match_source: 'phone',
+                generated_at: '2026-12-11T08:00:00.000Z'
+            }
+        }
+    ];
+
+    const controller = mountInquiryManager(root, {
+        fetcher: async () => createJsonResponse({ items, counts: { new: 2, answered: 0 } })
+    });
+    context.after(() => controller?.destroy());
+    await flushPromises();
+
+    const withApp = root.querySelector('[data-inquiry-id="inq-with-app"]');
+    const withoutApp = root.querySelector('[data-inquiry-id="inq-without-app"]');
+    assert.match(withApp.textContent, /PTT kart teslimat metni hazır\./);
+    const openButton = withApp.querySelector('[data-action="open-matched-application"]');
+    assert.ok(openButton);
+    assert.equal(openButton.textContent, 'Başvuruyu aç');
+    assert.equal(withoutApp.querySelector('[data-action="open-matched-application"]'), null);
+
+    const received = [];
+    const listener = (event) => received.push(event.detail);
+    const doc = root.ownerDocument;
+    doc.addEventListener('staff-inquiries:open-application', listener);
+    context.after(() => doc.removeEventListener('staff-inquiries:open-application', listener));
+    openButton.click();
+    assert.deepEqual(received, [{ applicationId: 'app-synthetic-1' }]);
+});
