@@ -54,6 +54,65 @@ const NOTICE_MESSAGES = Object.freeze({
     }
 });
 
+// Başvuru başarıyla gönderildiğinde gösterilir: Topi tebrik eder, numarayı hatırlatır ve değerlendirme ister.
+const SUBMISSION_NOTICE_MESSAGES = Object.freeze({
+    tr: {
+        title: 'Başvurunuz başarıyla tamamlandı!',
+        lead: 'Tebrikler, ben Topi! Başvurunuz ofise iletildi. Başvuru numaranızı kaybetmeyin ve sistemimizi geliştirmemize yardımcı olmak için kısa bir değerlendirme bırakmayı unutmayın.',
+        steps: [
+            'Başvuru numaranızı saklayın veya ekran görüntüsü alın; durum sorgulama ve eksik belge yükleme için gerekecek.',
+            'Onay ekranındaki başvuru belgenizi indirip yanınızda bulundurmayı unutmayın.',
+            'Sistemi geliştirebilmemiz için puan verip kısa bir yorum bırakırsanız çok seviniriz.'
+        ],
+        numberLabel: 'Başvuru numaranız', copy: 'Numarayı kopyala', copied: 'Kopyalandı',
+        rate: 'Değerlendirme bırak', close: 'Kapat'
+    },
+    en: {
+        title: 'Your application is complete!',
+        lead: 'Congratulations, I am Topi! Your application has been sent to the office. Please do not lose your application number, and consider leaving a short rating to help us improve the system.',
+        steps: [
+            'Keep your application number or take a screenshot; you will need it to check your status and upload missing documents.',
+            'Remember to download your application document on the confirmation screen and keep it with you.',
+            'We would be very happy if you gave a rating and left a short comment to help us improve the system.'
+        ],
+        numberLabel: 'Your application number', copy: 'Copy number', copied: 'Copied',
+        rate: 'Leave a rating', close: 'Close'
+    },
+    ru: {
+        title: 'Ваша заявка успешно завершена!',
+        lead: 'Поздравляю, я Топи! Ваша заявка передана в офис. Не потеряйте номер заявки и, пожалуйста, оставьте короткий отзыв, чтобы помочь нам улучшить систему.',
+        steps: [
+            'Сохраните номер заявки или сделайте снимок экрана: он понадобится для проверки статуса и загрузки недостающих документов.',
+            'Не забудьте скачать документ заявки на экране подтверждения и иметь его при себе.',
+            'Мы будем очень рады, если вы поставите оценку и оставите короткий комментарий для улучшения системы.'
+        ],
+        numberLabel: 'Номер вашей заявки', copy: 'Скопировать номер', copied: 'Скопировано',
+        rate: 'Оставить отзыв', close: 'Закрыть'
+    },
+    tk: {
+        title: 'Arzaňyz üstünlikli tamamlandy!',
+        lead: 'Gutlaýaryn, men Topi! Arzaňyz ofise iberildi. Arza belgiňizi ýitirmäň we ulgamy gowulandyrmaga kömek etmek üçin gysga baha bermegi ýatdan çykarmaň.',
+        steps: [
+            'Arza belgiňizi saklaň ýa-da ekranyň suratyny alyň; ýagdaýy barlamak we ýetmeýän resminamalary ýüklemek üçin gerek bolar.',
+            'Tassyklama ekranyndaky arza resminamaňyzy ýükläp, ýanyňyzda saklamagy unutmaň.',
+            'Ulgamy gowulandyrmak üçin baha berip, gysga düşündiriş galdyrsaňyz, örän şat bolarys.'
+        ],
+        numberLabel: 'Arza belgiňiz', copy: 'Belgini göçür', copied: 'Göçürildi',
+        rate: 'Baha ber', close: 'Ýap'
+    },
+    ar: {
+        title: 'تم إكمال طلبك بنجاح!',
+        lead: 'تهانينا، أنا توبي! تم إرسال طلبك إلى المكتب. لا تفقد رقم طلبك، ويسعدنا أن تترك تقييماً قصيراً لمساعدتنا على تحسين النظام.',
+        steps: [
+            'احتفظ برقم طلبك أو التقط لقطة شاشة؛ ستحتاجه للاستعلام عن الحالة ولرفع المستندات الناقصة.',
+            'لا تنس تنزيل وثيقة طلبك من شاشة التأكيد والاحتفاظ بها معك.',
+            'سنكون سعداء إذا قيّمت النظام وتركت تعليقاً قصيراً لمساعدتنا على تحسينه.'
+        ],
+        numberLabel: 'رقم طلبك', copy: 'نسخ الرقم', copied: 'تم النسخ',
+        rate: 'اترك تقييماً', close: 'إغلاق'
+    }
+});
+
 const STYLE_ID = 'reference-number-notice-styles';
 const STYLES = `
 .reference-notice-overlay{position:fixed;inset:0;z-index:1001;display:grid;place-items:center;padding:1rem;
@@ -70,6 +129,7 @@ const STYLES = `
 .reference-notice-label{display:block;margin-bottom:.2rem;font-size:.78rem;font-weight:600;letter-spacing:.02em;color:#5f6b7a}
 .reference-notice-steps{margin:0;padding-inline-start:1.25rem;display:grid;gap:.4rem;line-height:1.4}
 .reference-notice-actions{display:flex;flex-wrap:wrap;gap:.6rem}
+.reference-notice-steps li:last-child{padding-inline-start:.15rem;font-weight:600;color:var(--public-burgundy,#7e1830)}
 `;
 
 /**
@@ -185,4 +245,103 @@ export function showReferenceNumberNotice(document, { referenceNumber, email = '
         if (event.key === 'Escape') close();
     });
     return { close };
+}
+
+/**
+ * Başvuru gönderildiğinde Topi'nin tebrik ve değerlendirme daveti penceresini açar.
+ * @param {Document} document Sayfa belgesi.
+ * @param {{referenceNumber: string, email?: string, locale?: string, onGoToRating?: () => void, onClose?: () => void}} options Numara, e-posta, dil ve işlevler.
+ * @returns {{close: () => void}|null} Pencereyi kapatma tutamacı; numara yoksa `null`.
+ */
+export function showSubmissionSuccessNotice(document, { referenceNumber, email = '', locale = 'tr', onGoToRating, onClose } = {}) {
+    if (!document?.body || !referenceNumber) return null;
+    const texts = SUBMISSION_NOTICE_MESSAGES[locale] || SUBMISSION_NOTICE_MESSAGES.tr;
+    ensureStyles(document);
+    ensureTopiStyles(document);
+    const overlay = document.createElement('div');
+    overlay.className = 'reference-notice-overlay';
+    overlay.dataset.submissionNotice = 'true';
+    overlay.dir = locale === 'ar' ? 'rtl' : 'ltr';
+    const card = document.createElement('div');
+    card.className = 'reference-notice-card';
+    card.setAttribute('role', 'dialog');
+    card.setAttribute('aria-modal', 'true');
+
+    const head = document.createElement('div');
+    head.className = 'reference-notice-head';
+    const title = document.createElement('h2');
+    title.className = 'reference-notice-title';
+    title.id = 'submission-notice-title';
+    title.textContent = texts.title;
+    card.setAttribute('aria-labelledby', title.id);
+    head.append(createTopi(document, { state: 'understood', size: 64 }), title);
+
+    const lead = document.createElement('p');
+    lead.className = 'reference-notice-lead';
+    lead.textContent = texts.lead;
+
+    const numberWrap = document.createElement('div');
+    const label = document.createElement('span');
+    label.className = 'reference-notice-label';
+    label.textContent = texts.numberLabel;
+    const number = document.createElement('p');
+    number.className = 'reference-notice-number';
+    number.dataset.submissionNoticeNumber = 'true';
+    number.dir = 'ltr';
+    number.textContent = referenceNumber;
+    numberWrap.append(label, number);
+
+    const list = document.createElement('ul');
+    list.className = 'reference-notice-steps';
+    texts.steps.forEach((step) => {
+        const item = document.createElement('li');
+        item.textContent = step;
+        list.append(item);
+    });
+
+    const actions = document.createElement('div');
+    actions.className = 'reference-notice-actions';
+    const copyButton = document.createElement('button');
+    copyButton.type = 'button';
+    copyButton.className = 'application-button';
+    copyButton.dataset.submissionNoticeCopy = 'true';
+    copyButton.textContent = texts.copy;
+    copyButton.addEventListener('click', async () => {
+        try {
+            await document.defaultView?.navigator?.clipboard?.writeText(referenceNumber);
+            copyButton.textContent = texts.copied;
+        } catch {
+            // Kopyalama engellenirse numara zaten seçilebilir ve görünür durumdadır.
+        }
+    });
+    const rateButton = document.createElement('button');
+    rateButton.type = 'button';
+    rateButton.className = 'application-button application-button-primary';
+    rateButton.dataset.submissionNoticeRate = 'true';
+    rateButton.textContent = texts.rate;
+    const closeButton = document.createElement('button');
+    closeButton.type = 'button';
+    closeButton.className = 'application-button';
+    closeButton.dataset.submissionNoticeClose = 'true';
+    closeButton.textContent = texts.close;
+    actions.append(copyButton, rateButton, closeButton);
+
+    card.append(head, lead, numberWrap, list, actions);
+    overlay.append(card);
+    document.body.append(overlay);
+    rateButton.focus();
+
+    let closed = false;
+    function close(callback = onClose) {
+        if (closed) return;
+        closed = true;
+        overlay.remove();
+        callback?.();
+    }
+    rateButton.addEventListener('click', () => close(onGoToRating));
+    closeButton.addEventListener('click', () => close());
+    overlay.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') close();
+    });
+    return { close: () => close() };
 }

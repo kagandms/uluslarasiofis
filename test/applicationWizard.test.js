@@ -1389,6 +1389,33 @@ test('submitted and under_review responses are terminal while draft remains unco
     }
 });
 
+test('successful submit opens the Topi success notice and the rate button closes it', async () => {
+    const { document, root, state, api } = await createFingerprintWizard('registered', 'FP-A/42');
+    api.acceptCurrentApplicationDeclaration = async (version) => {
+        state.application.declaration = {
+            current_version: version, accepted_version: version,
+            accepted_current: true, accepted_at: '2026-09-30T10:00:00.000Z'
+        };
+        return { ...state.application };
+    };
+    api.submitCurrentApplication = async () => ({
+        ...state.application, status: 'submitted', reference_number: 'ITU-7K9M-4X2P',
+        submitted_at: '2026-09-30T10:01:00.000Z'
+    });
+    await advanceWizardToReview(root, state);
+    assert.equal(document.querySelector('[data-submission-notice="true"]'), null);
+    root.querySelector('[data-action="submit-application"]').click();
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    const notice = document.querySelector('[data-submission-notice="true"]');
+    assert.ok(notice);
+    assert.equal(notice.querySelector('[data-submission-notice-number="true"]').textContent, 'ITU-7K9M-4X2P');
+    notice.querySelector('[data-submission-notice-rate="true"]').click();
+    assert.equal(document.querySelector('[data-submission-notice="true"]'), null);
+    document.defaultView.close();
+});
+
 test('readiness rejection stays on Review and shows the localized actionable error', async () => {
     const { document, root, state, api } = await createFingerprintWizard('registered', 'FP-A/42');
     api.acceptCurrentApplicationDeclaration = async (version) => {

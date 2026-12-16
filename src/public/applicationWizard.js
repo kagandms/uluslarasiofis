@@ -1,7 +1,7 @@
 import { ACCOMMODATION_TYPES, DOCUMENT_ANSWER_FIELDS, DOCUMENT_ANSWER_OPTIONS, listRequiredDocumentAnswers, listMissingDocumentAnswers } from '../shared/document-conditions.js';
 import { PUBLIC_MESSAGES, SESSION3_MESSAGES, SUPPORTED_LOCALES } from './i18n/messages.js';
 import { createDraftAutosave } from './draftAutosave.js';
-import { showReferenceNumberNotice } from './referenceNumberNotice.js';
+import { showReferenceNumberNotice, showSubmissionSuccessNotice } from './referenceNumberNotice.js';
 import { createPhoneField } from './phoneField.js';
 import { createNationalityField } from './nationalityField.js';
 import { PILOT_UX_MESSAGES } from './i18n/pilotUxMessages.js';
@@ -2290,6 +2290,7 @@ async function submitApplication(root, state, api) {
     state.errorKey = null;
     state.errorRequestId = null;
     renderWizard(root, state);
+    let submitted = false;
     try {
         if (!state.application.declaration?.accepted_current) {
             const version = state.application.declaration?.current_version;
@@ -2299,6 +2300,7 @@ async function submitApplication(root, state, api) {
             state.application = await api.acceptCurrentApplicationDeclaration(version);
         }
         state.application = await api.submitCurrentApplication();
+        submitted = state.application?.status !== 'draft';
         clearContactDraftFields(root.ownerDocument.defaultView);
         clearStoredWizardStep(root.ownerDocument.defaultView, state.application);
         state.formValues = null;
@@ -2322,6 +2324,18 @@ async function submitApplication(root, state, api) {
     } finally {
         state.isSubmitting = false;
         renderWizard(root, state);
+        if (submitted && state.application?.reference_number) {
+            showSubmissionSuccessNotice(root.ownerDocument, {
+                referenceNumber: state.application.reference_number,
+                email: state.application.student_email,
+                locale: readActiveLocale(root.ownerDocument),
+                onGoToRating: () => {
+                    const rating = root.querySelector('.application-rating');
+                    rating?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+                    rating?.querySelector('button, textarea')?.focus?.();
+                }
+            });
+        }
     }
 }
 
