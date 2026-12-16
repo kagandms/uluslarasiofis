@@ -453,23 +453,19 @@ test('keeps old single-item behaviour for single-page and same-kind multi-page P
 
     await controller.addFiles([singlePage, sameKindMulti, over60Pages]);
 
-    // tek.pdf and ayni-tur.pdf collapse to normal single-file rows; both look like the student certificate, so the
-    // later one waits unmatched (one slot per file, owner decision 2026-12-09). The text-less 65-page cok-sayfa.pdf
-    // is also one unmatched file now (2026-12-10) and names the 60-page analysis cap.
+    // tek.pdf matches its slot; ayni-tur.pdf waits unmatched because the slot is taken (one slot per file, owner
+    // decision 2026-12-09). The text-less 65-page cok-sayfa.pdf is a long scanned bundle (6+ pages), so it opens
+    // immediately as a combined PDF with the 60 analysed pages, the 60-page cap warning and the scanned-PDF hint,
+    // without a manual split-pages click.
     assert.equal(mount.querySelectorAll('[data-group="matched"] .bulk-drop-item').length, 1);
-    assert.equal(mount.querySelectorAll('[data-group="unmatched"] .bulk-drop-item').length, 2);
-    assert.equal(mount.querySelector('[data-combined-pdf="true"]'), null);
-    assert.match(mount.querySelector('.bulk-drop-error').textContent, /65.*60/);
-    // Splitting it opens the 60 analysed pages with the same cap warning
-    [...mount.querySelectorAll('.bulk-drop-item')]
-        .find((el) => el.querySelector('.bulk-drop-file-name').textContent === 'cok-sayfa.pdf')
-        .querySelector('[data-action="split-pages"]').click();
+    assert.equal(mount.querySelectorAll('[data-group="unmatched"] .bulk-drop-item').length, 1);
     const combined = mount.querySelector('[data-combined-pdf="true"]');
     assert.ok(combined);
     assert.equal(combined.querySelectorAll('[data-page-select]').length, 60);
     const warning = combined.querySelector('.bulk-drop-combined-warning');
     assert.ok(warning);
     assert.match(warning.textContent, /65.*60/);
+    assert.ok(combined.querySelector('[data-scanned-pdf-hint="true"]'));
     controller.destroy();
 });
 

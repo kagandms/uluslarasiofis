@@ -487,6 +487,13 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
         });
         details.append(summarySpan);
         meta.append(combinedTitle, fileName, details);
+        if (item.scannedPdfHint === true && assignedPagesCount === 0) {
+            const hint = doc.createElement('span');
+            hint.className = 'bulk-drop-scanned-hint';
+            hint.dataset.scannedPdfHint = 'true';
+            hint.textContent = messages.combinedScannedPdfHint;
+            meta.append(hint);
+        }
 
         const pagesBodyId = `${instanceId}-pages-${item.id}`;
         const controls = doc.createElement('div');
@@ -813,7 +820,8 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
                         expanded: true,
                         pages: grouped.pages.map((page) => ({ ...page, thumbnailUrl: '' })),
                         thumbnailStatus: 'idle',
-                        thumbnailAbortController: null
+                        thumbnailAbortController: null,
+                        scannedPdfHint: isTextlessPdf(file, content)
                     });
                     continue;
                 }

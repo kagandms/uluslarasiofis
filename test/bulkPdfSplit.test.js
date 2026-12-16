@@ -119,6 +119,29 @@ test('groupDetectedPages shows an all-unreadable multi-page PDF as one splittabl
     assert.deepEqual(result.pages.map((p) => p.assignedCode), ['', '', '']);
 });
 
+test('groupDetectedPages keeps 5-page all-unreadable PDFs collapsed and splittable', () => {
+    const result = groupDetectedPages(
+        Array.from({ length: 5 }, () => ({ kind: null, confidence: 0 })),
+        { requirementCodes: new Set(['passport']) }
+    );
+    assert.equal(result.isCombined, false);
+    assert.equal(result.splittable, true);
+    assert.equal(result.pages.length, 5);
+});
+
+test('groupDetectedPages opens 6+ page all-unreadable PDFs directly in split view', () => {
+    for (const pageCount of [6, 8, 20]) {
+        const result = groupDetectedPages(
+            Array.from({ length: pageCount }, () => ({ kind: null, confidence: 0 })),
+            { requirementCodes: new Set(['passport']) }
+        );
+        assert.equal(result.isCombined, true, `${pageCount} pages`);
+        assert.equal(result.singleSlot, null);
+        assert.equal(result.pages.length, pageCount);
+        assert.ok(result.pages.every((p) => p.assignedCode === ''));
+    }
+});
+
 test('groupDetectedPages gives every page to the only readable document, including text-less pages before it', () => {
     // A real 5-page form whose first page had no text lost that page on upload (2026-12-10).
     const result = groupDetectedPages([

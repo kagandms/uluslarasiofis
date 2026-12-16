@@ -14,8 +14,8 @@ export const PILOT_UX_MESSAGES = Object.freeze({
         clipboardCopyFailed: 'Kopyalama izni yok. Değeri aşağıdan seçip elle kopyalayabilirsiniz.',
         nationalitySuggestions: 'Ülke önerileri',
         replacementSuccessUploaded: 'Belge başarıyla yüklendi.',
-        replacementScanStatusLabel: 'Güncel tarama durumu',
-        replacementScanStatusWaiting: 'Güvenlik taraması bekleniyor (İnceleme bekliyor)'
+        replacementScanStatusLabel: 'Belge durumu',
+        replacementScanStatusWaiting: 'Yüklendi — ofis tarafından incelenecektir'
     }),
     en: Object.freeze({
         publicReturnHome: 'Return to home page', publicHomeNavigationBlocked: 'Wait for the document upload to finish before leaving this page.',
@@ -31,8 +31,8 @@ export const PILOT_UX_MESSAGES = Object.freeze({
         reviewDocumentsPending: 'Complete required documents or confirm their upload result.', goToResidence: 'Complete application details', goToDeclaration: 'Go to declaration',
         clipboardCopyFailed: 'Clipboard access is unavailable. Select the value below and copy it manually.', nationalitySuggestions: 'Country suggestions',
         replacementSuccessUploaded: 'Document uploaded successfully.',
-        replacementScanStatusLabel: 'Current scan status',
-        replacementScanStatusWaiting: 'Security scan pending (Waiting for review)'
+        replacementScanStatusLabel: 'Document status',
+        replacementScanStatusWaiting: 'Uploaded — will be reviewed by the office'
     }),
     ru: Object.freeze({
         publicReturnHome: 'Вернуться на главную', publicHomeNavigationBlocked: 'Дождитесь завершения загрузки документа, прежде чем покинуть страницу.',
@@ -48,8 +48,8 @@ export const PILOT_UX_MESSAGES = Object.freeze({
         reviewDocumentsPending: 'Загрузите обязательные документы или дождитесь подтверждения загрузки.', goToResidence: 'Заполнить сведения', goToDeclaration: 'К заявлению',
         clipboardCopyFailed: 'Нет доступа к буферу обмена. Выберите значение ниже и скопируйте его вручную.', nationalitySuggestions: 'Варианты стран',
         replacementSuccessUploaded: 'Документ успешно загружен.',
-        replacementScanStatusLabel: 'Текущий статус проверки',
-        replacementScanStatusWaiting: 'Ожидает проверки безопасности (Ожидает проверки)'
+        replacementScanStatusLabel: 'Статус документа',
+        replacementScanStatusWaiting: 'Загружено — будет проверено офисом'
     }),
     tk: Object.freeze({
         publicReturnHome: 'Baş sahypa dolan', publicHomeNavigationBlocked: 'Sahypadan çykmazdan ozal resminamanyň ýüklenmeginiň tamamlanmagyna garaşyň.',
@@ -65,8 +65,8 @@ export const PILOT_UX_MESSAGES = Object.freeze({
         reviewDocumentsPending: 'Hökmany resminamalary ýükläň ýa-da ýükleme netijesini tassyklaň.', goToResidence: 'Arza maglumatlaryny doldur', goToDeclaration: 'Beýanata geç',
         clipboardCopyFailed: 'Bufer rugsady ýok. Aşakdaky bahany saýlap, el bilen göçüriň.', nationalitySuggestions: 'Ýurt teklipleri',
         replacementSuccessUploaded: 'Resminama üstünlikli ýüklendi.',
-        replacementScanStatusLabel: 'Häzirki barlag ýagdaýy',
-        replacementScanStatusWaiting: 'Howpsuzlyk barlagy garaşylýar (Barlaga garaşýar)'
+        replacementScanStatusLabel: 'Resminama ýagdaýy',
+        replacementScanStatusWaiting: 'Ýüklendi — ofis tarapyndan barlanar'
     }),
     ar: Object.freeze({
         publicReturnHome: 'العودة إلى الصفحة الرئيسية', publicHomeNavigationBlocked: 'انتظر اكتمال رفع المستند قبل مغادرة الصفحة.',
@@ -82,7 +82,7 @@ export const PILOT_UX_MESSAGES = Object.freeze({
         reviewDocumentsPending: 'أكمل المستندات المطلوبة أو تحقق من نتيجة رفعها.', goToResidence: 'أكمل تفاصيل الطلب', goToDeclaration: 'انتقل إلى الإقرار',
         clipboardCopyFailed: 'الوصول إلى الحافظة غير متاح. حدد القيمة أدناه وانسخها يدوياً.', nationalitySuggestions: 'اقتراحات البلدان',
         replacementSuccessUploaded: 'تم تحميل المستند بنجاح.',
-        replacementScanStatusLabel: 'حالة الفحص الحالية',
-        replacementScanStatusWaiting: 'بانتظار الفحص الأمني (بانتظار المراجعة)'
+        replacementScanStatusLabel: 'حالة المستند',
+        replacementScanStatusWaiting: 'تم الرفع — ستتم مراجعته من قِبل المكتب'
     })
 });

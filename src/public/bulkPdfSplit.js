@@ -174,6 +174,16 @@ export function groupDetectedPages(pageDetections, { requirementCodes } = {}) {
     // The student can still split the pages by hand (`splittable`).
     const readableKinds = new Set(normalized.map((page) => page.detectedKind).filter(Boolean));
     if (readableKinds.size === 0) {
+        // A long scanned bundle (6+ pages) opens directly in the page-by-page split grid.
+        if (normalized.length >= 6) {
+            return {
+                isCombined: true,
+                singleKind: null,
+                singleSlot: null,
+                singleConfidence: 0,
+                pages
+            };
+        }
         return {
             isCombined: false,
             singleKind: null,
