@@ -2112,9 +2112,41 @@ body.dark-mode .history-badge {
     font-weight: 600;
 }
 
+/* Tüm filtre kontrolleri (metin, tarih, select) aynı 44px tek satır yüksekliğinde; üst satır etiketlerle hizalanır. */
 .staff-applications-filters .glass-input {
+    box-sizing: border-box;
+    height: 44px;
     margin-top: 0.3rem;
+    padding-bottom: 0;
+    padding-top: 0;
     width: 100%;
+}
+
+/* Select kutuları uzun seçenek metinlerinde (ör. "Tüm dönemler") 2 satıra sarmaz; taşan kısım üç nokta olur. */
+.staff-applications-filters select.glass-input {
+    min-height: 44px;
+    height: 44px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Gönder düğmesi filtre alanlarıyla aynı yükseklikte; alt kenar hizası align-items: end ile korunur. */
+.staff-applications-filters > .btn {
+    height: 44px;
+    padding-bottom: 0;
+    padding-top: 0;
+}
+
+/* "Hatırlatması olanlar" çipi: kendi satırında veya grid'in son hücresinde, alt kenarı kontrollerle hizalı. */
+.staff-applications-filters .physical-filter-reminder {
+    align-items: center;
+    display: flex;
+    min-width: 0;
+}
+
+.staff-applications-filters .physical-filter-reminder .staff-reminder-filter-chip {
+    min-height: 44px;
 }
 
 .staff-applications-table {
@@ -3072,13 +3104,32 @@ body.dark-mode .staff-scanner-failure-item.is-danger {
     }
 }
 
-/* Dönem (academic term) filter: one extra column beside Durum; the 7-column variant also has Ön Kontrol (online queue). */
-.staff-applications-filters.has-academic-term-filter {
-    grid-template-columns: minmax(200px, 2fr) repeat(4, minmax(120px, 1fr)) auto;
+/* Dönem (academic term) filter. Two variants, both sized so "Tüm durumlar" / "Tüm dönemler" stay on one line:
+   - Physical queue (6 controls + reminder chip, no Ön Kontrol): 6 columns at ≥1360px, 3 at 901–1359px,
+     2 at ≤900px and 1 at ≤600px (the media blocks below).
+   - Online queue (7 controls + reminder chip, with Ön Kontrol): 4 equal columns above 900px, giving two rows:
+     Başvuru ara | Durum | Dönem | Ön Kontrol / Başlangıç | Bitiş | Filtrele | Hatırlatma. */
+@media (min-width: 1360px) {
+    .staff-applications-filters.has-academic-term-filter:not(.has-pre-review-filter) {
+        grid-template-columns: minmax(200px, 2fr) repeat(4, minmax(150px, 1fr)) auto;
+    }
 }
 
-.staff-applications-filters.has-academic-term-filter.has-pre-review-filter {
-    grid-template-columns: minmax(180px, 2fr) repeat(5, minmax(110px, 1fr)) auto;
+@media (min-width: 901px) and (max-width: 1359px) {
+    .staff-applications-filters.has-academic-term-filter:not(.has-pre-review-filter) {
+        grid-template-columns: repeat(3, minmax(150px, 1fr));
+    }
+}
+
+@media (min-width: 901px) {
+    .staff-applications-filters.has-academic-term-filter.has-pre-review-filter {
+        grid-template-columns: repeat(4, minmax(150px, 1fr));
+    }
+
+    /* Chip ikinci satırın 4. hücresine yerleşir; tam satır kaplamaz (missingDocuments.css'teki 1 / -1 geçersiz kılınır). */
+    .staff-applications-filters.has-academic-term-filter.has-pre-review-filter .physical-filter-reminder {
+        grid-column: auto;
+    }
 }
 
 /* Dönem inline editor form: same layout as .staff-detail-edit-form (home.css), under its own class so the
@@ -3142,7 +3193,8 @@ body.dark-mode .staff-term-chip.is-active {
 }
 
 @media (max-width: 600px) {
-    .staff-applications-filters.has-academic-term-filter,
+    /* :not(...) raises specificity above physical-intake.css's 900px 2-column rule (same 0,2,0 otherwise). */
+    .staff-applications-filters.has-academic-term-filter:not(.has-pre-review-filter),
     .staff-applications-filters.has-academic-term-filter.has-pre-review-filter {
         grid-template-columns: minmax(0, 1fr);
     }
