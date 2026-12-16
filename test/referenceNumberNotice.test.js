@@ -59,6 +59,7 @@ test('notice falls back to Turkish for unknown locales and does nothing without 
 test('submission notice renders in all five locales with RTL only for Arabic', (context) => {
     const titles = new Set();
     const badges = new Set();
+    const nextSets = new Set();
     for (const locale of ['tr', 'en', 'ru', 'tk', 'ar']) {
         const document = createDocument(context);
         const handle = showSubmissionSuccessNotice(document, { referenceNumber: 'ITU-ABCD-2345', locale });
@@ -76,7 +77,15 @@ test('submission notice renders in all five locales with RTL only for Arabic', (
         assert.ok(badge.querySelector('svg'), 'badge has a check icon');
         assert.ok(badge.textContent.trim().length > 0);
         assert.ok(overlay.querySelector('.submission-notice-lead').textContent.length > 0);
-        assert.ok(overlay.querySelector('.submission-notice-reminder').textContent.length > 0);
+        assert.equal(overlay.querySelector('.submission-notice-reminder'), null);
+        const nextItems = [...overlay.querySelectorAll('.submission-notice-next li')].map((item) => item.textContent);
+        assert.equal(nextItems.length, 2, `${locale} has two reassurance items`);
+        assert.ok(nextItems.every((text) => text.length > 20), locale);
+        nextSets.add(nextItems.join('|'));
+        if (locale === 'tr') {
+            assert.match(nextItems[0], /evraklarınız sizde kalacaktır/u);
+            assert.match(nextItems[1], /haftada birkaç kez/u);
+        }
         assert.ok(overlay.querySelector('.submission-notice-code-row [data-submission-notice-copy="true"]'));
         assert.equal(overlay.querySelector('[data-submission-notice-rate="true"]'), null);
         assert.equal(document.activeElement, overlay.querySelector('[data-submission-notice-close="true"]'));
@@ -85,6 +94,22 @@ test('submission notice renders in all five locales with RTL only for Arabic', (
     }
     assert.equal(titles.size, 5, 'each locale has its own title');
     assert.equal(badges.size, 5, 'each locale has its own badge');
+    assert.equal(nextSets.size, 5, 'each locale has its own reassurance copy');
+});
+
+test('submission notice injects gentle entrance animations with a reduced-motion guard', (context) => {
+    const document = createDocument(context);
+    showSubmissionSuccessNotice(document, { referenceNumber: 'ITU-ABCD-2345', locale: 'tr' });
+    const css = document.getElementById('reference-number-notice-styles').textContent;
+    assert.match(css, /backdrop-filter:blur\(4px\)/u);
+    assert.match(css, /animation:referenceNoticeOverlayIn 340ms cubic-bezier\(\.22,1,\.36,1\) both/u);
+    assert.match(css, /@keyframes referenceNoticeOverlayIn\{from\{opacity:0;background:rgba\(36,27,34,0\)\}to\{opacity:1;background:rgba\(36,27,34,\.48\)\}\}/u);
+    assert.match(css, /animation:referenceNoticeCardIn 420ms cubic-bezier\(\.22,1,\.36,1\) 90ms both/u);
+    assert.match(css, /@keyframes referenceNoticeCardIn\{from\{opacity:0;transform:translateY\(16px\) scale\(\.975\)\}to\{opacity:1;transform:translateY\(0\) scale\(1\)\}\}/u);
+    assert.match(css, /animation:submissionBadgeIn 360ms cubic-bezier\(\.22,1,\.36,1\) 200ms both/u);
+    assert.match(css, /@keyframes submissionBadgeIn\{from\{opacity:0;transform:translateY\(4px\) scale\(\.96\)\}to\{opacity:1;transform:none\}\}/u);
+    assert.match(css, /@media \(prefers-reduced-motion: reduce\)\{\s*\.reference-notice-overlay,\.reference-notice-card,\.submission-notice-badge\{animation:none !important\}/u);
+    assert.match(css, /\.submission-notice-next\{[^}]*font-size:\.82rem;line-height:1\.38;padding:\.55rem \.75rem;/u);
 });
 
 test('submission notice embeds the rating section and saves a rating inside the modal', async (context) => {

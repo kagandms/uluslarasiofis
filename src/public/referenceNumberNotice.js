@@ -60,7 +60,10 @@ const SUBMISSION_NOTICE_MESSAGES = Object.freeze({
         badge: 'Başvuru tamamlandı',
         title: 'Başvurunuz başarıyla tamamlandı!',
         lead: 'Tebrikler, ben Topi! Başvurunuz ofisimize güvenle ulaştı. Takip numaranızı kaydetmeyi unutmayın.',
-        reminder: 'Durum sorgulama ve eksik belge yükleme için bu numarayı saklayın; onay ekranından başvuru belgenizi indirin.',
+        nextSteps: [
+            'Başka bir işlem yapmanıza gerek yoktur; evraklarınız sizde kalacaktır (ofise elden teslim etmenize gerek yok).',
+            'Mesajlarınızı takip etmeniz ve haftada birkaç kez siteye takip kodunuz ve öğrenci numaranızla girip başvuru durumunuzu sorgulamanız yeterlidir.'
+        ],
         numberLabel: 'Başvuru numaranız', copy: 'Kopyala', copied: 'Kopyalandı',
         rate: 'Değerlendirme bırak', close: 'Onay ekranına geç'
     },
@@ -68,7 +71,10 @@ const SUBMISSION_NOTICE_MESSAGES = Object.freeze({
         badge: 'Application complete',
         title: 'Your application is complete!',
         lead: 'Congratulations, I am Topi! Your application has safely reached our office. Do not forget to save your tracking number.',
-        reminder: 'Keep this number to check your status and upload missing documents; download your application document from the confirmation screen.',
+        nextSteps: [
+            'No further action is needed; keep your original documents with you (you do not need to hand them in at the office).',
+            'Simply check your messages and sign in to the site a few times a week with your tracking code and student number to follow your status.'
+        ],
         numberLabel: 'Your application number', copy: 'Copy', copied: 'Copied',
         rate: 'Leave a rating', close: 'Go to confirmation'
     },
@@ -76,7 +82,10 @@ const SUBMISSION_NOTICE_MESSAGES = Object.freeze({
         badge: 'Заявка завершена',
         title: 'Ваша заявка успешно завершена!',
         lead: 'Поздравляю, я Топи! Ваша заявка благополучно дошла до нашего офиса. Не забудьте сохранить номер для отслеживания.',
-        reminder: 'Сохраните этот номер для проверки статуса и загрузки недостающих документов; скачайте документ заявки на экране подтверждения.',
+        nextSteps: [
+            'Больше ничего делать не нужно; оригиналы документов остаются у вас (приносить их в офис не требуется).',
+            'Достаточно следить за сообщениями и пару раз в неделю проверять статус заявки на сайте по коду отслеживания и номеру студента.'
+        ],
         numberLabel: 'Номер вашей заявки', copy: 'Копировать', copied: 'Скопировано',
         rate: 'Оставить отзыв', close: 'Перейти к подтверждению'
     },
@@ -84,7 +93,10 @@ const SUBMISSION_NOTICE_MESSAGES = Object.freeze({
         badge: 'Arza tamamlandy',
         title: 'Arzaňyz üstünlikli tamamlandy!',
         lead: 'Gutlaýaryn, men Topi! Arzaňyz ofisimize ygtybarly ýetdi. Yzarlaýyş belgiňizi saklamagy unutmaň.',
-        reminder: 'Ýagdaýy barlamak we ýetmeýän resminamalary ýüklemek üçin bu belgini saklaň; arza resminamaňyzy tassyklama ekranyndan ýükläp alyň.',
+        nextSteps: [
+            'Başga hiç hili amal etmegiňiz gerek däl; resminamalaryňyz özüňizde galar (ofise elden tabşyrmak gerek däl).',
+            'Habarlaryňyzy yzarlamagyňyz we hepdede birnäçe gezek saýta yzarlaýyş koduňyz hem talyp belgiňiz bilen girip ýagdaýyny barlamagyňyz ýeterlikdir.'
+        ],
         numberLabel: 'Arza belgiňiz', copy: 'Göçür', copied: 'Göçürildi',
         rate: 'Baha ber', close: 'Tassyklama ekranyna geç'
     },
@@ -92,7 +104,10 @@ const SUBMISSION_NOTICE_MESSAGES = Object.freeze({
         badge: 'اكتمل الطلب',
         title: 'تم إكمال طلبك بنجاح!',
         lead: 'تهانينا، أنا توبي! وصل طلبك إلى مكتبنا بأمان. لا تنس حفظ رقم المتابعة.',
-        reminder: 'احتفظ بهذا الرقم للاستعلام عن الحالة ورفع المستندات الناقصة، وقم بتنزيل وثيقة طلبك من شاشة التأكيد.',
+        nextSteps: [
+            'لا حاجة لأي إجراء آخر؛ ستبقى مستنداتك الأصلية معك (لا داعي لتسليمها إلى المكتب).',
+            'يكفي متابعة رسائلك والدخول إلى الموقع عدة مرات في الأسبوع برمز المتابعة ورقم الطالب للتحقق من حالة طلبك.'
+        ],
         numberLabel: 'رقم طلبك', copy: 'نسخ', copied: 'تم النسخ',
         rate: 'اترك تقييماً', close: 'الانتقال إلى شاشة التأكيد'
     }
@@ -101,8 +116,12 @@ const SUBMISSION_NOTICE_MESSAGES = Object.freeze({
 const STYLE_ID = 'reference-number-notice-styles';
 const STYLES = `
 .reference-notice-overlay{position:fixed;inset:0;z-index:1001;display:grid;place-items:center;padding:1rem;
-  background:rgba(36,27,34,.55)}
-.reference-notice-card{display:grid;gap:.85rem;width:min(30rem,100%);max-height:92vh;overflow:auto;padding:1.5rem;
+  background:rgba(36,27,34,.48);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);
+  animation:referenceNoticeOverlayIn 340ms cubic-bezier(.22,1,.36,1) both}
+@keyframes referenceNoticeOverlayIn{from{opacity:0;background:rgba(36,27,34,0)}to{opacity:1;background:rgba(36,27,34,.48)}}
+@keyframes referenceNoticeCardIn{from{opacity:0;transform:translateY(16px) scale(.975)}to{opacity:1;transform:translateY(0) scale(1)}}
+@keyframes submissionBadgeIn{from{opacity:0;transform:translateY(4px) scale(.96)}to{opacity:1;transform:none}}
+.reference-notice-card{animation:referenceNoticeCardIn 420ms cubic-bezier(.22,1,.36,1) 90ms both;display:grid;gap:.85rem;width:min(30rem,100%);max-height:92vh;overflow:auto;padding:1.5rem;
   background:#fff;border:1px solid var(--public-burgundy-border,#e2c0c8);border-radius:1rem;
   box-shadow:0 16px 40px rgba(36,27,34,.28)}
 .reference-notice-head{display:flex;align-items:center;gap:.75rem}
@@ -120,16 +139,20 @@ const STYLES = `
   background:linear-gradient(135deg,#ecfdf5 0%,#d1fae5 100%);border-bottom:1px solid #a7f3d0}
 .submission-notice-hero-text{display:grid;gap:.35rem;justify-items:start;min-width:0}
 .submission-notice-badge{display:inline-flex;align-items:center;gap:.35rem;padding:.2rem .65rem;background:#15803d;color:#fff;
-  border-radius:999px;font-size:.74rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase}
+  border-radius:999px;font-size:.74rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase;
+  animation:submissionBadgeIn 360ms cubic-bezier(.22,1,.36,1) 200ms both}
 .submission-notice-badge svg{width:.9rem;height:.9rem;flex:none}
 .submission-notice-title{margin:0;color:#065f46;font-size:1.32rem;font-weight:800;line-height:1.2}
 .submission-notice-lead{margin:0;color:#064e3b;font-size:.92rem;line-height:1.4}
-.submission-notice-body{display:grid;flex:1 1 auto;min-height:0;gap:.6rem;padding:.85rem 1.25rem;overflow-y:auto}
+.submission-notice-body{display:grid;flex:1 1 auto;min-height:0;gap:.5rem;padding:.7rem 1.25rem;overflow-y:auto}
 .submission-notice-code-row{display:flex;align-items:center;justify-content:space-between;gap:.75rem;padding:.65rem .9rem;
   background:var(--public-burgundy-soft,#fbf2f4);border:2px dashed var(--public-burgundy,#7e1830);border-radius:.75rem}
 .submission-notice-code-row .reference-notice-label{margin:0}
 .submission-notice-code{margin:0;font-size:1.3rem;font-weight:700;letter-spacing:.06em;user-select:all;overflow-wrap:anywhere}
-.submission-notice-reminder{margin:0;font-size:.86rem;line-height:1.4;color:#475467}
+.submission-notice-next{margin:0;display:grid;gap:.25rem;list-style:none;font-size:.82rem;line-height:1.38;padding:.55rem .75rem;
+  border-radius:.65rem;background:#f8faf9;border:1px solid #d9ebe2;color:#334155}
+.submission-notice-next li{position:relative;padding-inline-start:1rem}
+.submission-notice-next li::before{content:"";position:absolute;inset-inline-start:.1rem;top:.5em;width:.4rem;height:.4rem;border-radius:50%;background:#15803d}
 .submission-notice-rating .application-rating.is-compact{gap:.35rem;padding:.65rem .85rem;margin-block:0}
 .submission-notice-rating .application-rating.is-compact h4{font-size:.98rem}
 .submission-notice-rating .application-rating.is-compact .application-rating-intro{font-size:.82rem;line-height:1.3}
@@ -138,6 +161,9 @@ const STYLES = `
 .submission-notice-rating .application-rating.is-compact h4,
 .submission-notice-rating .application-rating.is-compact p{margin-block:.25rem}
 .submission-notice-footer{flex-shrink:0;display:flex;justify-content:flex-end;gap:.6rem;flex-wrap:wrap;padding:.65rem 1.25rem;border-top:1px solid #f0e4e7;background:#fff}
+@media (prefers-reduced-motion: reduce){
+  .reference-notice-overlay,.reference-notice-card,.submission-notice-badge{animation:none !important}
+}
 @media (max-width:520px){
   .submission-notice-hero{padding:1rem}.submission-notice-body{padding:1rem}
   .submission-notice-code-row{flex-wrap:wrap}.submission-notice-footer{padding:.65rem 1rem}.submission-notice-footer .application-button{width:100%}
@@ -316,9 +342,13 @@ export function showSubmissionSuccessNotice(document, {
     number.textContent = referenceNumber;
     numberWrap.append(label, number);
 
-    const reminder = document.createElement('p');
-    reminder.className = 'submission-notice-reminder';
-    reminder.textContent = texts.reminder;
+    const nextList = document.createElement('ul');
+    nextList.className = 'submission-notice-next';
+    texts.nextSteps.forEach((step) => {
+        const item = document.createElement('li');
+        item.textContent = step;
+        nextList.append(item);
+    });
 
     const copyButton = document.createElement('button');
     copyButton.type = 'button';
@@ -355,7 +385,7 @@ export function showSubmissionSuccessNotice(document, {
     }
     footer.append(closeButton);
 
-    body.append(codeRow, reminder);
+    body.append(codeRow, nextList);
     if (ratingSection) {
         const ratingSlot = document.createElement('div');
         ratingSlot.className = 'submission-notice-rating';
