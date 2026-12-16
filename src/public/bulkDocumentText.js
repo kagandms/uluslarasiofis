@@ -97,12 +97,15 @@ async function destroyPdfResources(pdf, loadingTask) {
 
 /**
  * Reads up to 60 pages of a PDF file using a lazily loaded PDF.js instance, returning both
- * the joined text and per-page text entries. Returns `{ text: '' }` for images and non-PDF
- * files without loading PDF.js or running OCR.
+ * the joined text and per-page text entries. Returns `{ text: '' }` for images, non-PDF files
+ * and empty files without loading PDF.js or running OCR.
+ *
+ * When PDF.js fails to load, open or read a PDF, returns `{ text: '', readFailed: true }` so the
+ * caller can tell a read failure apart from a PDF that simply has no text.
  *
  * @param {File} file Dropped or picked browser file.
  * @param {{ loadPdfJs?: () => Promise<object>, maxPages?: number }} [options] Optional PDF.js loader override and page cap.
- * @returns {Promise<{ text: string, pageCount?: number, pageTexts?: string[], truncated?: boolean }>}
+ * @returns {Promise<{ text: string, readFailed?: boolean, pageCount?: number, pageTexts?: string[], truncated?: boolean }>}
  */
 export async function readBulkDocumentFileText(file, { loadPdfJs, maxPages = MAX_BULK_PDF_PAGES } = {}) {
     if (!isPdfFile(file) || typeof file.arrayBuffer !== 'function') {
@@ -118,7 +121,7 @@ export async function readBulkDocumentFileText(file, { loadPdfJs, maxPages = MAX
         }
         const pdfjsLib = typeof loadPdfJs === 'function' ? await loadPdfJs() : await defaultLoadPdfJs();
         if (typeof pdfjsLib?.getDocument !== 'function') {
-            return { text: '' };
+            return { text: '', readFailed: true };
         }
         const worker = getSharedPdfWorker(pdfjsLib);
         loadingTask = pdfjsLib.getDocument(buildPdfJsDocumentOptions({
@@ -149,7 +152,8 @@ export async function readBulkDocumentFileText(file, { loadPdfJs, maxPages = MAX
             truncated: pageCount > pagesToRead
         };
     } catch {
-        return { text: '' };
+        // Only PDF paths reach this try block (non-PDF files return early above), so a failure here is a PDF read failure.
+        return { text: '', readFailed: true };
     } finally {
         await destroyPdfResources(pdf, loadingTask);
     }
@@ -256,7 +260,7 @@ export async function readBulkPdfThumbnails(file, pageNumbers, {
  * Creates a `readFileText` callback bound to an optional PDF.js loader override.
  *
  * @param {{ loadPdfJs?: () => Promise<object>, maxPages?: number }} [options]
- * @returns {(file: File) => Promise<{ text: string, pageCount?: number, pageTexts?: string[], truncated?: boolean }>}
+ * @returns {(file: File) => Promise<{ text: string, readFailed?: boolean, pageCount?: number, pageTexts?: string[], truncated?: boolean }>}
  */
 export function createBulkDocumentTextReader(options = {}) {
     const { loadPdfJs, ...restOptions } = options || {};

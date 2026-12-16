@@ -21,6 +21,11 @@ function isImageFile(file) {
     return !file?.type && IMAGE_EXTENSION_PATTERN.test(file?.name || '');
 }
 
+function isPdfFile(file) {
+    if (file?.type === 'application/pdf') return true;
+    return !file?.type && /\.pdf$/i.test(file?.name || '');
+}
+
 function isSupportedDocumentFile(file) {
     if (SUPPORTED_MEDIA_TYPES.includes(file?.type)) return true;
     return !file?.type && SUPPORTED_EXTENSION_PATTERN.test(file?.name || '');
@@ -66,12 +71,14 @@ async function safeReadFileContent(readFileText, file) {
                 mrzText: typeof result.mrzText === 'string' ? result.mrzText : '',
                 pageCount: typeof result.pageCount === 'number' ? result.pageCount : undefined,
                 pageTexts,
-                truncated: Boolean(result.truncated)
+                truncated: Boolean(result.truncated),
+                readFailed: result.readFailed === true
             };
         }
         return { text: '' };
     } catch {
-        return { text: '' };
+        // A PDF that could not be read must not look like an empty document, so the caller can explain it.
+        return isPdfFile(file) ? { text: '', readFailed: true } : { text: '' };
     }
 }
 
@@ -765,6 +772,9 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
             if (state.destroyed) return;
             const content = await safeReadFileContent(readFileText, file);
             if (state.destroyed) return;
+            if (content.readFailed) {
+                errorMessages.push(formatTemplate(messages.pdfReadFailedWarning, { file: file.name || 'PDF' }));
+            }
 
             if (Array.isArray(content.pageTexts) && content.pageTexts.length > 1) {
                 const perPageDetections = content.pageTexts.map((pageText) => detectDocumentKind({

@@ -231,7 +231,7 @@ test('drag-and-drop rejects files other than PDF/JPG/PNG/WEBP and names them in 
     controller.destroy();
 });
 
-test('treats multi-page PDF with different or unreadable pages as a combined PDF with forward-fill, lazy thumbnails, and splits on confirm', async (context) => {
+test('treats multi-page PDF with different or unreadable pages as a combined PDF with unassigned unreadable pages, lazy thumbnails, and splits on confirm', async (context) => {
     const { window, mount } = createDom(context);
     const assignedCalls = [];
     const thumbnailRequests = [];
@@ -287,9 +287,9 @@ test('treats multi-page PDF with different or unreadable pages as a combined PDF
     assert.equal(thumbs.length, 4);
     assert.equal(thumbs[0].getAttribute('src'), 'data:image/jpeg;base64,thumb-1');
 
-    // Initial page selections: p1='', p2='passport', p3='passport' (forward-filled), p4='student_certificate'
+    // Initial page selections: p1='', p2='passport', p3='' (unreadable pages are no longer carried over), p4='student_certificate'
     const pageSelects = [...combinedItem.querySelectorAll('[data-page-select]')];
-    assert.deepEqual(pageSelects.map((s) => s.value), ['', 'passport', 'passport', 'student_certificate']);
+    assert.deepEqual(pageSelects.map((s) => s.value), ['', 'passport', '', 'student_certificate']);
     assert.equal(pageSelects[0].options[0].textContent, '— Bu sayfayı kullanma —');
 
     // Every page select and bulk-assign select has a bound <label>
@@ -691,5 +691,39 @@ test('shows both ways to upload above the drop area, without "eskisi gibi" (owne
     assert.match(items[0], /^Hepsini birden: Bütün belgelerinizi aşağıdaki alana bırakın\./);
     assert.match(items[1], /^Tek tek: Dilerseniz her belgeyi kendi kutusundaki "Belge seç ve yükle" düğmesiyle yükleyin\.$/);
     assert.doesNotMatch(box.textContent, /eskisi gibi/);
+    controller.destroy();
+});
+
+test('warns when a PDF could not be read (readFailed or a thrown reader error) and keeps it as an unmatched item', async (context) => {
+    const { window, mount } = createDom(context);
+    const controller = mountBulkDocumentDrop(mount, {
+        requirements: SAMPLE_REQUIREMENTS,
+        locale: 'tr',
+        readFileText: async (file) => {
+            if (file.name === 'bozuk.pdf') return { text: '', readFailed: true };
+            if (file.name === 'kirik.pdf') throw new Error('pdf.js failed');
+            return { text: '' };
+        }
+    });
+
+    await controller.addFiles([
+        makeFile(window, 'bozuk.pdf'),
+        makeFile(window, 'kirik.pdf'),
+        makeFile(window, 'bos.pdf')
+    ]);
+
+    const error = mount.querySelector('.bulk-drop-error');
+    assert.equal(error.hidden, false);
+    assert.match(error.textContent, /bozuk\.pdf okunamadı, bu yüzden belgeler otomatik ayrılamadı\./);
+    assert.match(error.textContent, /kirik\.pdf okunamadı, bu yüzden belgeler otomatik ayrılamadı\./);
+    // A PDF that simply has no text is not reported as a read failure.
+    assert.doesNotMatch(error.textContent, /bos\.pdf okunamadı/);
+    assert.equal((error.textContent.match(/okunamadı/g) || []).length, 2);
+
+    // The failed PDFs stay ordinary unmatched items so the student can still pick a document.
+    const unmatchedNames = [...mount.querySelectorAll('[data-group="unmatched"] .bulk-drop-file-name')]
+        .map((el) => el.textContent);
+    assert.deepEqual(unmatchedNames, ['bozuk.pdf', 'kirik.pdf', 'bos.pdf']);
+    assert.ok([...mount.querySelectorAll('[data-bulk-select]')].every((select) => select.value === ''));
     controller.destroy();
 });

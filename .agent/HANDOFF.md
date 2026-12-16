@@ -1,10 +1,10 @@
 # HANDOFF
 
-> Public repository: keep every entry public-safe (see `AGENTS.md` → redaction rule). Updated at the end of each session. Last update: 2026-12-14 · Claude (status correction only)
+> Public repository: keep every entry public-safe (see `AGENTS.md` → redaction rule). Updated at the end of each session. Last update: 2026-12-16 · Antigravity (Gemini 4 Neon)
 
 ## 1. Aktif Branch ve Son Commit
-- `production` at `27efa1f` (Merge PR #101). The reply-draft work (PR #100, `68b7fa2`) and the baseline advance past migration 0052 (PR #101) are merged.
-- **Released 2026-12-11:** two `Production release (manual)` runs succeeded (`48735621110`, `48755052949`); migration `0052` is live. No open agent branch; no work in progress.
+- Branch: `agent/bulk-pdf-unreadable-fix` (cut from `production` at `4820682`, after PR #102 and PR #103 merged). Draft PR into `production` awaiting owner review of non-TR draft warning strings.
+- **Released 2026-12-11:** PR #100 (`68b7fa2`) and PR #101 (`27efa1f`, migration `0052`) are live. PR #103 (`home-cta-stagger`) is merged on `production` (`4820682`), code-only fast release pending.
 
 ## 2. Tamamlananlar
 **Rule-based staff inbox reply drafts + Topi reference-number dialog (PR #100, merged and released 2026-12-11):**
@@ -23,6 +23,12 @@
 5. **Owner decisions finalized:**
    - Old wizard "Başvuru Numarası" banner kept as-is.
    - EN/RU/TK/AR reply drafts and Topi notice strings verified and refined against portal i18n labels, grammar, and register consistency.
+
+## 2b. Bulk PDF upload fix (2026-12-16)
+- Unreadable or low-confidence pages in a combined PDF are no longer copied onto the previous page's document; they stay unassigned for the student to pick (`src/public/bulkPdfSplit.js`).
+- A PDF that cannot be read in the browser now shows a visible warning (5 languages; non-TR texts are drafts needing office approval) instead of a silent "unmatched" row (`bulkDocumentText.js`, `bulkDocumentDrop.js`).
+- Not fixed: scanned PDFs without a text layer still cannot be split automatically (no OCR). Follow-up idea: run the staff "Evrak tanıma ölçümü" and tune detector rules for the weakest document types.
+- Verification: `npm test` 2998 tests, 2997 pass, 0 fail, 1 skipped; `npm run build:production` ok.
 
 ## 3. Tam Kaldığımız Yer (Next Exact Step)
 1. Nothing pending from the reply-draft release. Watch how the office uses the drafts before deciding on any automatic student reply (owner).
