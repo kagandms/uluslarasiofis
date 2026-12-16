@@ -1,4 +1,5 @@
 import { showToast } from '../ui/toastManager.js';
+import { runOCR } from '../services/ocrService.js';
 import {
     extractPassportDatesFromText,
     extractPassportMetadata,
@@ -236,7 +237,6 @@ async function extractPdfTextWithOcr(documentBytes, maxPages = Infinity) {
         data: documentBytes,
         isEvalSupported: false
     })).promise;
-    const { runOCR } = await import('../services/ocrService.js');
     const pageTexts = [];
 
     const pageLimit = Math.min(pdf.numPages, Number.isFinite(maxPages) ? maxPages : pdf.numPages);
@@ -259,7 +259,6 @@ async function extractPdfTextWithOcr(documentBytes, maxPages = Infinity) {
 }
 
 async function extractImageTextWithOcr(documentBytes, contentType) {
-    const { runOCR } = await import('../services/ocrService.js');
     const imageUrl = URL.createObjectURL(new Blob([documentBytes], { type: contentType || 'image/jpeg' }));
     try {
         const image = new Image();
@@ -990,7 +989,6 @@ export function initYknManager() {
                 autoFlowOcrTextCache.set(dataUrl, '');
                 return '';
             }
-            const { runOCR } = await import('../services/ocrService.js');
             const ocrResult = await runOCR(canvas, true, false, true);
             const rawText = typeof ocrResult?._rawText === 'string' ? ocrResult._rawText : '';
             autoFlowOcrTextCache.set(dataUrl, rawText);
@@ -2123,7 +2121,6 @@ export function initYknManager() {
 
                 if (!hasAllFields && renderedPages.length > 0) {
                     try {
-                        const { runOCR } = await import('../services/ocrService.js');
                         // En yüksek olasılıklı biyometrik sayfayı ilk önce tara, sonra diğer sayfaları
                         const pageIndicesToScan = [
                             bestPageIndex,
