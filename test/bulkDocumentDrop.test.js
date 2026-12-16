@@ -336,8 +336,37 @@ test('treats multi-page PDF with different or unreadable pages as a combined PDF
     assert.equal(certSplitPdf.getPageCount(), 1);
     assert.deepEqual(certSplitPdf.getPage(0).getSize(), { width: 440, height: 200 });
 
-    // All assigned parts succeeded -> combined PDF & single item cleared even though p1 & p3 were unassigned
+    // Uploaded pages and the single file are cleared, but the combined PDF stays open with unassigned p1 & p3
+    assert.equal(mount.querySelectorAll('[data-bulk-select]').length, 0);
+    const remainingCombined = mount.querySelector('[data-combined-pdf="true"]');
+    assert.ok(remainingCombined);
+    assert.deepEqual(
+        [...remainingCombined.querySelectorAll('[data-page-select]')].map((s) => s.dataset.pageNumber),
+        ['1', '3']
+    );
+
+    // Second partial transfer from the remaining pages, without re-adding the PDF
+    const p1Select = mount.querySelector('[data-page-select][data-page-number="1"]');
+    p1Select.value = 'address_rental_contract';
+    p1Select.dispatchEvent(new window.Event('change', { bubbles: true }));
+    mount.querySelector('[data-action="confirm-assignments"]').click();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(assignedCalls.length, 4);
+    assert.equal(assignedCalls[3].code, 'address_rental_contract');
+    assert.deepEqual(
+        [...mount.querySelectorAll('[data-page-select]')].map((s) => s.dataset.pageNumber),
+        ['3']
+    );
+
+    // Final page uploaded -> combined PDF disappears
+    const lastSelect = mount.querySelector('[data-page-select][data-page-number="3"]');
+    lastSelect.value = 'passport';
+    lastSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
+    mount.querySelector('[data-action="confirm-assignments"]').click();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(assignedCalls.length, 5);
     assert.equal(mount.querySelectorAll('.bulk-drop-item').length, 0);
+    assert.equal(mount.querySelector('[data-combined-pdf="true"]'), null);
     controller.destroy();
 });
 
@@ -453,23 +482,19 @@ test('keeps old single-item behaviour for single-page and same-kind multi-page P
 
     await controller.addFiles([singlePage, sameKindMulti, over60Pages]);
 
-    // tek.pdf and ayni-tur.pdf collapse to normal single-file rows; both look like the student certificate, so the
-    // later one waits unmatched (one slot per file, owner decision 2026-12-09). The text-less 65-page cok-sayfa.pdf
-    // is also one unmatched file now (2026-12-10) and names the 60-page analysis cap.
+    // tek.pdf matches its slot; ayni-tur.pdf waits unmatched because the slot is taken (one slot per file, owner
+    // decision 2026-12-09). The text-less 65-page cok-sayfa.pdf is a long scanned bundle (6+ pages), so it opens
+    // immediately as a combined PDF with the 60 analysed pages, the 60-page cap warning and the scanned-PDF hint,
+    // without a manual split-pages click.
     assert.equal(mount.querySelectorAll('[data-group="matched"] .bulk-drop-item').length, 1);
-    assert.equal(mount.querySelectorAll('[data-group="unmatched"] .bulk-drop-item').length, 2);
-    assert.equal(mount.querySelector('[data-combined-pdf="true"]'), null);
-    assert.match(mount.querySelector('.bulk-drop-error').textContent, /65.*60/);
-    // Splitting it opens the 60 analysed pages with the same cap warning
-    [...mount.querySelectorAll('.bulk-drop-item')]
-        .find((el) => el.querySelector('.bulk-drop-file-name').textContent === 'cok-sayfa.pdf')
-        .querySelector('[data-action="split-pages"]').click();
+    assert.equal(mount.querySelectorAll('[data-group="unmatched"] .bulk-drop-item').length, 1);
     const combined = mount.querySelector('[data-combined-pdf="true"]');
     assert.ok(combined);
     assert.equal(combined.querySelectorAll('[data-page-select]').length, 60);
     const warning = combined.querySelector('.bulk-drop-combined-warning');
     assert.ok(warning);
     assert.match(warning.textContent, /65.*60/);
+    assert.ok(combined.querySelector('[data-scanned-pdf-hint="true"]'));
     controller.destroy();
 });
 
@@ -725,5 +750,47 @@ test('warns when a PDF could not be read (readFailed or a thrown reader error) a
         .map((el) => el.textContent);
     assert.deepEqual(unmatchedNames, ['bozuk.pdf', 'kirik.pdf', 'bos.pdf']);
     assert.ok([...mount.querySelectorAll('[data-bulk-select]')].every((select) => select.value === ''));
+    controller.destroy();
+});
+
+test('shows a non-blocking scanned-PDF hint only on unmatched PDFs that are readable but textless', async (context) => {
+    const { window, mount } = createDom(context);
+    const controller = mountBulkDocumentDrop(mount, {
+        requirements: SAMPLE_REQUIREMENTS,
+        locale: 'tr',
+        readFileText: async (file) => (file.name === 'bozuk.pdf' ? { text: '', readFailed: true } : { text: '' })
+    });
+
+    await controller.addFiles([makeFile(window, 'taranmis.pdf'), makeFile(window, 'bozuk.pdf')]);
+
+    const rows = [...mount.querySelectorAll('[data-group="unmatched"] li')];
+    const hintFor = (name) => rows
+        .find((li) => li.querySelector('.bulk-drop-file-name')?.textContent === name)
+        ?.querySelector('[data-scanned-pdf-hint]');
+    assert.match(hintFor('taranmis.pdf').textContent, /Metin okunamadı \(taranmış PDF\) — belge kutusunu elle seçin/);
+    assert.equal(hintFor('bozuk.pdf'), null, 'readFailed PDFs keep the existing warning instead of the hint');
+    controller.destroy();
+});
+
+test('multi-page textless PDF shows the split hint with the split-pages button, and the hint goes away once a box is chosen', async (context) => {
+    const { window, mount } = createDom(context);
+    const controller = mountBulkDocumentDrop(mount, {
+        requirements: SAMPLE_REQUIREMENTS,
+        locale: 'tr',
+        readFileText: async () => ({ pageCount: 3, pageTexts: ['', '', ''] })
+    });
+
+    await controller.addFiles([makeFile(window, 'taranmis-cok.pdf')]);
+
+    const row = mount.querySelector('[data-group="unmatched"] .bulk-drop-item');
+    const hint = row.querySelector('[data-scanned-pdf-hint]');
+    assert.equal(hint.textContent, BULK_DOCUMENT_DROP_MESSAGES.tr.scannedMultiPagePdfHint);
+    assert.match(hint.textContent, /Sayfaları ayrı kutulara böl/);
+    assert.ok(row.querySelector('[data-action="split-pages"]'));
+
+    const select = row.querySelector('[data-bulk-select]');
+    select.value = 'passport';
+    select.dispatchEvent(new window.Event('change', { bubbles: true }));
+    assert.equal(mount.querySelector('[data-scanned-pdf-hint]'), null);
     controller.destroy();
 });

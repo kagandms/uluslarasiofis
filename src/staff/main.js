@@ -145,6 +145,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         const referenceNumber = event.detail?.referenceNumber;
         if (typeof referenceNumber === 'string' && referenceNumber.trim()) showWorkspaceView('applications');
     });
+    document.addEventListener('staff-inquiries:open-application', (event) => {
+        const applicationId = event.detail?.applicationId;
+        if (typeof applicationId !== 'string' || !applicationId.trim()) return;
+        showWorkspaceView('applications');
+        document.dispatchEvent(new CustomEvent('staff-scanner:open-application', { detail: { applicationId } }));
+    });
     try { initWorkspaceNavigation(); } catch (e) { console.error('initWorkspaceNavigation error:', e); }
     try {
         const applicationsRoot = document.getElementById('staff-applications-manager');

@@ -119,6 +119,29 @@ test('groupDetectedPages shows an all-unreadable multi-page PDF as one splittabl
     assert.deepEqual(result.pages.map((p) => p.assignedCode), ['', '', '']);
 });
 
+test('groupDetectedPages keeps 5-page all-unreadable PDFs collapsed and splittable', () => {
+    const result = groupDetectedPages(
+        Array.from({ length: 5 }, () => ({ kind: null, confidence: 0 })),
+        { requirementCodes: new Set(['passport']) }
+    );
+    assert.equal(result.isCombined, false);
+    assert.equal(result.splittable, true);
+    assert.equal(result.pages.length, 5);
+});
+
+test('groupDetectedPages opens 6+ page all-unreadable PDFs directly in split view', () => {
+    for (const pageCount of [6, 8, 20]) {
+        const result = groupDetectedPages(
+            Array.from({ length: pageCount }, () => ({ kind: null, confidence: 0 })),
+            { requirementCodes: new Set(['passport']) }
+        );
+        assert.equal(result.isCombined, true, `${pageCount} pages`);
+        assert.equal(result.singleSlot, null);
+        assert.equal(result.pages.length, pageCount);
+        assert.ok(result.pages.every((p) => p.assignedCode === ''));
+    }
+});
+
 test('groupDetectedPages gives every page to the only readable document, including text-less pages before it', () => {
     // A real 5-page form whose first page had no text lost that page on upload (2026-12-10).
     const result = groupDetectedPages([
@@ -143,6 +166,66 @@ test('groupDetectedPages still splits a PDF with two or more readable document k
 
     assert.equal(result.isCombined, true);
     assert.deepEqual(result.pages.map((p) => p.assignedCode), ['', 'passport', 'student_certificate']);
+});
+
+function bundleOf(totalPages, readableIndex, kind) {
+    return Array.from({ length: totalPages }, (_, i) => (
+        i === readableIndex ? { kind, confidence: 0.9 } : { kind: null, confidence: 0 }
+    ));
+}
+
+test('groupDetectedPages does not swallow a 12-page agency bundle into the one readable student certificate', () => {
+    const result = groupDetectedPages(bundleOf(12, 3, 'student_certificate'), {
+        requirementCodes: new Set(['student_certificate', 'passport'])
+    });
+
+    assert.equal(result.isCombined, true);
+    assert.deepEqual(
+        result.pages.map((p) => p.assignedCode),
+        Array.from({ length: 12 }, (_, i) => (i === 3 ? 'student_certificate' : ''))
+    );
+});
+
+test('groupDetectedPages keeps only the fee page assigned in a 4-page bundle with one residence_permit_fee page', () => {
+    const result = groupDetectedPages(bundleOf(4, 1, 'residence_permit_fee'), {
+        requirementCodes: new Set(['residence_permit_fee', 'passport'])
+    });
+
+    assert.equal(result.isCombined, true);
+    assert.deepEqual(result.pages.map((p) => p.assignedCode), ['', 'residence_permit_fee', '', '']);
+});
+
+test('groupDetectedPages treats an 8-page PDF with one readable health_insurance page as a bundle', () => {
+    const result = groupDetectedPages(bundleOf(8, 0, 'health_insurance'), {
+        requirementCodes: new Set(['health_insurance', 'passport'])
+    });
+
+    assert.equal(result.isCombined, true);
+    assert.deepEqual(
+        result.pages.map((p) => p.assignedCode),
+        ['health_insurance', '', '', '', '', '', '', '']
+    );
+});
+
+test('groupDetectedPages still collapses a 2-page student certificate with one unreadable page', () => {
+    const result = groupDetectedPages(bundleOf(2, 0, 'student_certificate'), {
+        requirementCodes: new Set(['student_certificate', 'passport'])
+    });
+
+    assert.equal(result.isCombined, false);
+    assert.equal(result.singleSlot, 'student_certificate');
+    assert.deepEqual(result.pages.map((p) => p.assignedCode), ['student_certificate', 'student_certificate']);
+});
+
+test('groupDetectedPages still collapses a 5-page residence application form with one unreadable page', () => {
+    const result = groupDetectedPages([
+        { kind: null, confidence: 0 },
+        ...Array.from({ length: 4 }, () => ({ kind: 'residence_application_form', confidence: 0.9 }))
+    ], { requirementCodes: new Set(['residence_application_form', 'passport']) });
+
+    assert.equal(result.isCombined, false);
+    assert.equal(result.singleSlot, 'residence_application_form');
+    assert.deepEqual(result.pages.map((p) => p.assignedCode), Array(5).fill('residence_application_form'));
 });
 
 test('groupPagesByAssignedSlot ignores unassigned pages and keeps ascending page order', () => {

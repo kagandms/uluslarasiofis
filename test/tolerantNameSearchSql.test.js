@@ -40,6 +40,7 @@ function createMinimalApplicationDatabase() {
             passport_number TEXT,
             first_name TEXT,
             last_name TEXT,
+            student_phone TEXT,
             application_type TEXT DEFAULT 'initial',
             application_route TEXT DEFAULT 'standard',
             status TEXT DEFAULT 'submitted',
@@ -74,13 +75,13 @@ function createMinimalApplicationDatabase() {
     return sqlite;
 }
 
-function insertApplicationRow(sqlite, { id, studentNumber, referenceNumber, passportNumber, firstName, lastName }) {
+function insertApplicationRow(sqlite, { id, studentNumber, referenceNumber, passportNumber, firstName, lastName, studentPhone = null }) {
     const studentId = `stu-${id}`;
     sqlite.prepare('INSERT INTO students (id, student_number) VALUES (?, ?)').run(studentId, studentNumber);
     sqlite.prepare(`
-        INSERT INTO applications (id, student_id, reference_number, passport_number, first_name, last_name)
-        VALUES (?, ?, ?, ?, ?, ?)
-    `).run(id, studentId, referenceNumber, passportNumber, firstName, lastName);
+        INSERT INTO applications (id, student_id, reference_number, passport_number, first_name, last_name, student_phone)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(id, studentId, referenceNumber, passportNumber, firstName, lastName, studentPhone);
 }
 
 function createMinimalPhysicalIntakeDatabase() {
@@ -338,4 +339,111 @@ test('physical-intake-repository applies tolerant name matching and preserves li
     assert.deepEqual(await listIds('ITU-26-1002'), ['phy-sahin']);
     assert.deepEqual(await listIds('PP-PHY-3'), ['phy-saad']);
     assert.deepEqual(await listIds('50%'), ['phy-pct']);
+});
+
+test('online search matches a phone number typed in any format against the stored phone', async () => {
+    const sqlite = createMinimalApplicationDatabase();
+    insertApplicationRow(sqlite, {
+        id: 'app-phone-1', studentNumber: '20270001', referenceNumber: 'ITU-2027-1', passportNumber: 'PP2701', firstName: 'Elif', lastName: 'Yaman'
+    });
+    insertApplicationRow(sqlite, {
+        id: 'app-phone-2', studentNumber: '20270002', referenceNumber: 'ITU-2027-2', passportNumber: 'PP2702', firstName: 'Kerem', lastName: 'Aydin'
+    });
+    sqlite.prepare('UPDATE applications SET student_phone = ? WHERE id = ?').run('+90 532 123 45 67', 'app-phone-1');
+    sqlite.prepare('UPDATE applications SET student_phone = ? WHERE id = ?').run('0 (533) 000 11 22', 'app-phone-2');
+
+    const repository = createApplicationRepository(createSqliteD1Shim(sqlite));
+    const searchIds = async (term) => {
+        const result = await repository.queryStaffApplications({
+            statuses: null,
+            isDraft: false,
+            searchPattern: escapeLike(term),
+            searchNameTokens: searchTokens(term),
+            rawSearchTerm: term,
+            pageSize: 25,
+            offset: 0
+        });
+        return result.items.map((row) => row.id);
+    };
+
+    assert.deepEqual(await searchIds('+90 532 123 45 67'), ['app-phone-1']);
+    assert.deepEqual(await searchIds('05321234567'), ['app-phone-1']);
+    assert.deepEqual(await searchIds('0 (533) 000 11 22'), ['app-phone-2']);
+});
+
+test('online search lists exact matches first, then fuzzy similar names, and pages across both groups', async () => {
+    const sqlite = createMinimalApplicationDatabase();
+    insertApplicationRow(sqlite, {
+        id: 'app-exact', studentNumber: '20280101', referenceNumber: 'ITU-2028-1', passportNumber: 'PP2801', firstName: 'Mohammed', lastName: 'Yusuf'
+    });
+    insertApplicationRow(sqlite, {
+        id: 'app-typo-1', studentNumber: '20280102', referenceNumber: 'ITU-2028-2', passportNumber: 'PP2802', firstName: 'Muhammed', lastName: 'Yusuf'
+    });
+    insertApplicationRow(sqlite, {
+        id: 'app-typo-2', studentNumber: '20280103', referenceNumber: 'ITU-2028-3', passportNumber: 'PP2803', firstName: 'Muhammed', lastName: 'Yusup'
+    });
+    insertApplicationRow(sqlite, {
+        id: 'app-other', studentNumber: '20280104', referenceNumber: 'ITU-2028-4', passportNumber: 'PP2804', firstName: 'Ali', lastName: 'Veli'
+    });
+
+    const repository = createApplicationRepository(createSqliteD1Shim(sqlite));
+    const page = (offset, pageSize) => repository.queryStaffApplications({
+        statuses: null,
+        isDraft: false,
+        searchPattern: escapeLike('Mohammed Yusuf'),
+        searchNameTokens: searchTokens('Mohammed Yusuf'),
+        rawSearchTerm: 'Mohammed Yusuf',
+        pageSize,
+        offset
+    });
+
+    const full = await page(0, 25);
+    assert.equal(full.totalItems, 3);
+    assert.deepEqual(full.items.map((row) => row.id), ['app-exact', 'app-typo-1', 'app-typo-2']);
+    assert.equal(full.items[0].search_match_type ?? null, null);
+    assert.equal(full.items[1].search_match_type, 'similar');
+    assert.equal(full.items[2].search_match_type, 'similar');
+
+    assert.deepEqual((await page(0, 1)).items.map((row) => row.id), ['app-exact']);
+    assert.deepEqual((await page(1, 1)).items.map((row) => row.id), ['app-typo-1']);
+    const last = await page(2, 1);
+    assert.deepEqual(last.items.map((row) => row.id), ['app-typo-2']);
+    assert.equal(last.totalItems, 3);
+});
+
+test('physical search lists exact matches first, then fuzzy similar names', async () => {
+    const sqlite = createMinimalPhysicalIntakeDatabase();
+    const insert = sqlite.prepare(`
+        INSERT INTO physical_intakes (id, student_number, first_name, last_name, passport_number, tracking_reference)
+        VALUES (?, ?, ?, ?, ?, ?)
+    `);
+    insert.run('phy-exact', '30010001', 'Mohammed', 'Yusuf', 'PP-F-1', 'ITU-27-1');
+    insert.run('phy-typo-1', '30010002', 'Muhammed', 'Yusuf', 'PP-F-2', 'ITU-27-2');
+    insert.run('phy-typo-2', '30010003', 'Muhammed', 'Yusup', 'PP-F-3', 'ITU-27-3');
+    insert.run('phy-other', '30010004', 'Ali', 'Veli', 'PP-F-4', 'ITU-27-4');
+
+    const repository = createPhysicalIntakeRepository(createSqliteD1Shim(sqlite));
+    const result = await repository.list({ q: 'Mohammed Yusuf', page: 1, pageSize: 25 });
+    assert.deepEqual(result.items.map((row) => row.id), ['phy-exact', 'phy-typo-1', 'phy-typo-2']);
+    assert.equal(result.pagination.total, 3);
+    assert.equal(result.items[0].search_match_type, undefined);
+    assert.equal(result.items[1].search_match_type, 'similar');
+    assert.equal(result.items[2].search_match_type, 'similar');
+});
+
+test('findActiveByStudentNumber ignores soft-deleted applications', async () => {
+    const sqlite = createMinimalApplicationDatabase();
+    sqlite.exec('ALTER TABLE students ADD COLUMN normalized_student_number TEXT');
+    insertApplicationRow(sqlite, {
+        id: 'app-deleted', studentNumber: '20290001', referenceNumber: 'ITU-2029-1', passportNumber: 'PP2901', firstName: 'Deleted', lastName: 'Applicant'
+    });
+    insertApplicationRow(sqlite, {
+        id: 'app-live', studentNumber: '20290002', referenceNumber: 'ITU-2029-2', passportNumber: 'PP2902', firstName: 'Live', lastName: 'Applicant'
+    });
+    sqlite.prepare('UPDATE students SET normalized_student_number = student_number').run();
+    sqlite.prepare('INSERT INTO application_deletions (application_id) VALUES (?)').run('app-deleted');
+
+    const repository = createApplicationRepository(createSqliteD1Shim(sqlite));
+    assert.equal(await repository.findActiveByStudentNumber('20290001'), null);
+    assert.equal((await repository.findActiveByStudentNumber('20290002')).id, 'app-live');
 });

@@ -2491,7 +2491,7 @@ test('remembers the furthest wizard step in sessionStorage per application and r
     brokenStorageView.document.defaultView.close();
 });
 
-test('document cards place status, filename, preview link, upload control, and delete button inside .application-document-actions in order', async () => {
+test('document cards place status, filename, upload control, and secondary preview/delete actions inside .application-document-actions in order', async () => {
     const { document, root } = await createFingerprintWizard('registered', 'FP-A/42');
     await submitWizard(root);
 
@@ -2503,10 +2503,15 @@ test('document cards place status, filename, preview link, upload control, and d
     assert.equal(card.querySelector('.requirement-badge').parentElement, card);
 
     const actionChildren = [...actions.children];
+    assert.equal(actionChildren.length, 4);
     assert.ok(actionChildren[0].classList.contains('document-upload-status'));
     assert.ok(actionChildren[1].classList.contains('application-document-filename'));
-    assert.equal(actionChildren[2].dataset.action, 'document-preview');
-    assert.ok(actionChildren[3].classList.contains('application-upload-control'));
-    assert.equal(actionChildren[4].dataset.action, 'document-delete');
+    assert.ok(actionChildren[2].classList.contains('application-upload-control'));
+    assert.ok(actionChildren[2].querySelector('small').classList.contains('application-upload-sr'));
+    assert.ok(actionChildren[3].classList.contains('application-document-secondary-actions'));
+    const secondaryChildren = [...actionChildren[3].children];
+    assert.equal(secondaryChildren.length, 2);
+    assert.equal(secondaryChildren[0].dataset.action, 'document-preview');
+    assert.equal(secondaryChildren[1].dataset.action, 'document-delete');
     document.defaultView.close();
 });

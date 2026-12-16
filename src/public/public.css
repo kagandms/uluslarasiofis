@@ -267,6 +267,8 @@ a { color: inherit; }
 .application-document-list { display: grid; gap: 0.8rem; }
 .application-document-card { display: flex; flex-direction: column; gap: 0.55rem; min-width: 0; max-width: 100%; padding: 1rem; border: 1px solid #e0e3e8; border-radius: 0.75rem; background: #fff; transition: border-color 140ms ease, box-shadow 140ms ease; }
 .application-document-actions { display: flex; flex-direction: column; gap: 0.55rem; margin-top: auto; }
+.application-document-secondary-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; }
+.application-document-secondary-actions > button, .application-document-secondary-actions > a { width: 100%; }
 .application-document-card:hover { border-color: var(--public-burgundy-border); }
 .application-document-card h3 { margin: 0; font-size: 1.05rem; overflow-wrap: anywhere; word-break: break-word; }
 .application-document-card > p:not(.document-upload-status), .application-document-actions > p:not(.document-upload-status) { margin: 0; color: #59616d; line-height: 1.55; overflow-wrap: anywhere; word-break: break-word; }

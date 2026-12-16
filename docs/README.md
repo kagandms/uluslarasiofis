@@ -10,7 +10,8 @@
 | Handing work to another AI agent (Antigravity `agy`) | [Delegated AI agent task template](ai-agent-task-template.md), [GEMINI.md](../GEMINI.md) |
 | Repository workspace closeout and remaining follow-ups | [Repository hygiene closeout (2026-11-06)](repo-hygiene-closeout-2026-11-06.md) |
 | Release preparation history, not a runnable procedure | [Cloud CI/release preparation](deployment/cloud-ci-release.md), [cloud CI validation](deployment/cloud-ci-validation.md) |
-| Application reference-number e-mail setup (Apps Script, not yet deployed) | [Reference mail setup](reference-mail-setup.md) |
+| Application reference-number e-mail setup (Apps Script, live in production) | [Reference mail setup](reference-mail-setup.md) |
+| Staff inbox reply-draft rules and optional Workers AI helper | [Staff inbox reply drafts](inquiry-reply-drafts.md) |
 
 ## Components
 

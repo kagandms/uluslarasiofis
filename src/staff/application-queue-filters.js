@@ -28,9 +28,13 @@ export const PRE_REVIEW_FILTER_OPTIONS = Object.freeze([
     ['high_risk', 'Riskli']
 ]);
 
+/** Default search placeholder. Physical intakes have no phone numbers, so phone search is advertised only by the Online queue. */
+export const DEFAULT_SEARCH_PLACEHOLDER = 'ITU takip kodu, öğrenci no, ad, soyad veya pasaport no';
+
 /** Renders the common searchable, status-filtered, date-bounded staff queue form.
  * `preReviewOptions` (an optional [value, label] list, or any truthy value for the defaults) adds the
  * Ön Kontrol select and makes onSubmit include `pre_review`; omitted, the form is unchanged.
+ * `searchPlaceholder` (optional) overrides the default search placeholder.
  */
 export function createApplicationQueueFilters(document, options) {
     const form = document.createElement('form');
@@ -40,7 +44,7 @@ export function createApplicationQueueFilters(document, options) {
     search.className = 'glass-input';
     search.name = 'q';
     search.value = options.query.q || '';
-    search.placeholder = 'ITU takip kodu, öğrenci no, ad, soyad veya pasaport no';
+    search.placeholder = options.searchPlaceholder || DEFAULT_SEARCH_PLACEHOLDER;
     search.maxLength = 120;
     search.id = `${options.idPrefix}-search`;
 

@@ -247,7 +247,7 @@ test('uploading a missing document in under_review refreshes status to pending_s
 
         const blockAfter = root.querySelector('[data-missing-documents-block="true"]');
         assert.ok(blockAfter, 'Missing-documents block must remain open after student upload');
-        assert.equal(blockAfter.querySelector('.document-upload-status')?.textContent, 'Yüklendi, tarama bekleniyor');
+        assert.equal(blockAfter.querySelector('.document-upload-status')?.textContent, 'Yüklendi — ofis tarafından incelenecektir');
         assert.equal(blockAfter.querySelector('[data-missing-doc-item="passport"]')?.dataset.missingDocUploadStatus, 'pending_scan');
     } finally {
         dom.window.close();

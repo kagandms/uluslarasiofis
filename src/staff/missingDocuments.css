@@ -42,6 +42,26 @@ body.dark-mode .staff-missing-doc-badge--open {
     border-color: rgb(148 163 184 / 35%);
 }
 
+.staff-fuzzy-match-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.14rem 0.5rem;
+    border-radius: 999px;
+    border: 1px solid #93c5fd;
+    background: #eff6ff;
+    color: #1e40af;
+    font-size: 0.74rem;
+    font-weight: 700;
+    line-height: 1.25;
+    white-space: nowrap;
+}
+
+body.dark-mode .staff-fuzzy-match-badge {
+    background: rgb(59 130 246 / 18%);
+    color: #bfdbfe;
+    border-color: rgb(96 165 250 / 45%);
+}
+
 .staff-missing-doc-detail-banner {
     display: flex;
     flex-wrap: wrap;

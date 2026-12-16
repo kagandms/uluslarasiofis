@@ -1,4 +1,7 @@
+import { PUBLIC_MESSAGES, SESSION3_MESSAGES } from '../../public/i18n/messages.js';
 import { requireStaff } from '../auth/staffAuth.js';
+import { formatIstanbulDate } from '../domain/chatbotStatusText.js';
+import { listApplicationDocumentPolicies } from '../domain/documentPolicy.js';
 import { ApiError } from '../domain/errors.js';
 import {
     createInquiryDto,
@@ -8,8 +11,10 @@ import {
     validateInquiryStatusUpdateBody
 } from '../domain/officeInquiry.js';
 import { readJsonBody } from '../http/requestBody.js';
+import { readPublicMissingDocuments } from '../repositories/d1/missingDocumentsReader.js';
 import { generateInquiryAiSuggestion } from '../services/inquiryAiSuggestionService.js';
 import { ensureInquiryDrafts } from '../services/inquiryDraftService.js';
+import { readStudentDocumentStatus } from './applicationTrackingRoutes.js';
 import { createRepositories, requireMethod, requireSameOrigin } from './shared.js';
 
 const STAFF_ROLES = Object.freeze(['reviewer', 'admin']);
@@ -42,6 +47,7 @@ export async function listStaffInquiries(request, environment) {
                     reply_draft_kind: draft.kind,
                     reply_draft_reason: draft.reason,
                     reply_draft_text: draft.text,
+                    reply_draft_application_id: draft.application_id ?? null,
                     reply_draft_phone_match: draft.phone_match,
                     reply_draft_match_source: draft.match_source,
                     reply_draft_generated_at: draft.generated_at
@@ -147,7 +153,7 @@ export async function updateStaffInquiryNote(request, environment, inquiryId, re
 
 /**
  * Kuralların çözemediği bir soru için isteğe bağlı Workers AI yanıt önerisi üretir.
- * Modele yalnızca soru metni gönderilir; kişi/başvuru kaydı gönderilmez ve otomatik mesaj atılmaz.
+ * Modele soru metni ve (eşleşen başvuru varsa) yalnızca kişisel veri içermeyen durum bilgileri gönderilir; otomatik mesaj atılmaz.
  * @param {Request} request Worker isteği.
  * @param {object} environment Worker bağlamları.
  * @param {string} inquiryId Soru kimliği.
@@ -158,14 +164,70 @@ export async function suggestStaffInquiryReply(request, environment, inquiryId) 
     requireSameOrigin(request);
     await requireStaff(request, environment, STAFF_ROLES);
     const validatedId = validateInquiryId(inquiryId);
-    const inquiry = await createRepositories(environment).officeInquiries.findById(validatedId);
+    const repositories = createRepositories(environment);
+    const inquiry = await repositories.officeInquiries.findById(validatedId);
     if (!inquiry) {
         throw new ApiError(404, 'INQUIRY_NOT_FOUND', 'Soru kaydı bulunamadı.');
     }
+    const recordContext = await readInquiryRecordContext(repositories, environment.DB, inquiry);
     return generateInquiryAiSuggestion(environment, {
         message: inquiry.message,
-        language: inquiry.language
+        language: inquiry.language,
+        ...(recordContext ? { recordContext } : {})
     });
+}
+
+const MAX_CONTEXT_DOCUMENT_LABELS = 8;
+
+function readTurkishDocumentLabel(labelKey) {
+    const label = { ...SESSION3_MESSAGES.tr, ...PUBLIC_MESSAGES.tr }[labelKey];
+    return typeof label === 'string' && label.trim() ? label.trim() : null;
+}
+
+/**
+ * Eşleşen başvurudan yalnızca kişisel veri içermeyen durum bilgilerini okur (ad, iletişim, numara yok).
+ * Okunamazsa `null` döner; AI önerisi bağlamsız devam eder.
+ * @param {object} repositories `createRepositories` çıktısı.
+ * @param {D1Database} database D1 bağlamı.
+ * @param {{reply_draft_application_id?: string|null, reply_draft_match_source?: string|null}} inquiry Soru satırı.
+ * @returns {Promise<object|null>} `generateInquiryAiSuggestion` için `recordContext` veya `null`.
+ */
+async function readInquiryRecordContext(repositories, database, inquiry) {
+    const applicationId = inquiry.reply_draft_application_id;
+    if (!applicationId) return null;
+    try {
+        const application = await repositories.applications.findById(applicationId);
+        if (!application) return null;
+        const labels = [];
+        const open = await readPublicMissingDocuments(database, {
+            recordKind: 'online',
+            recordId: application.id,
+            status: application.status
+        });
+        for (const document of open?.documents ?? []) {
+            if (typeof document?.label === 'string' && document.label.trim()) labels.push(document.label.trim());
+        }
+        if (application.status === 'resubmission_required') {
+            const requirements = await repositories.documents.listStudentRequirements(application.id);
+            const byCode = new Map(requirements.map((requirement) => [requirement.code, requirement]));
+            for (const policy of listApplicationDocumentPolicies(application)) {
+                if (readStudentDocumentStatus(byCode.get(policy.code)) !== 'resubmission_required') continue;
+                const label = readTurkishDocumentLabel(policy.label_key);
+                if (label) labels.push(label);
+            }
+        }
+        return {
+            status: application.status,
+            applicationType: application.application_route === 'transition' ? 'transition' : application.application_type,
+            submittedDate: formatIstanbulDate(application.submitted_at),
+            updatedDate: formatIstanbulDate(application.updated_at),
+            isDraft: application.status === 'draft',
+            matchSource: inquiry.reply_draft_match_source ?? null,
+            missingDocumentLabels: [...new Set(labels)].slice(0, MAX_CONTEXT_DOCUMENT_LABELS)
+        };
+    } catch {
+        return null;
+    }
 }
 
 /**

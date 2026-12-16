@@ -1,7 +1,11 @@
 import { computeMissingDocumentReminder } from '../../../shared/missingDocumentReminders.js';
 import { searchTokens } from '../../../shared/searchFold.js';
+import { hasFuzzyNameQuery, rankSimilarNameMatches } from '../../../shared/fuzzyNameMatch.js';
 import { buildReminderDueSqlPredicate, hasMissingDocumentCasesTable } from './missingDocumentsReader.js';
 import { buildNameSearchClause, escapeLikeTerm } from './search-fold-sql.js';
+
+// Upper bound for the non-exact candidate scan; the scan reads only (id, name, updated_at) per staff search.
+const FUZZY_CANDIDATE_LIMIT = 2500;
 
 const INTAKE_COLUMNS = `physical_intakes.id,student_number,first_name,last_name,passport_number,
     CASE WHEN application_route='transition' THEN 'transition' ELSE application_type END AS application_type,
@@ -87,6 +91,34 @@ function buildWhere(query, nowMs) {
     return { sql: clauses.join(' AND '), bindings };
 }
 
+/**
+ * Lists non-exact physical intakes whose names fuzzily match the search, best match first.
+ * Exact matches are excluded in SQL so they are never listed twice.
+ * @returns {Promise<Array<{ id: string, score: number, updated_at: string }>>} Ranked similar matches.
+ */
+async function readSimilarIntakeMatches(database, { baseWhere, where, rawQuery }) {
+    const result = await database.prepare(`SELECT id, first_name, last_name, updated_at FROM physical_intakes
+        WHERE ${baseWhere.sql}
+          AND id NOT IN (SELECT id FROM physical_intakes WHERE ${where.sql})
+        ORDER BY updated_at DESC LIMIT ${FUZZY_CANDIDATE_LIMIT}`)
+        .bind(...baseWhere.bindings, ...where.bindings)
+        .all();
+    return rankSimilarNameMatches(result.results, rawQuery);
+}
+
+/**
+ * Loads full list rows for the given intakes, keeping the order of `ids`.
+ * @returns {Promise<object[]>} Rows in `ids` order.
+ */
+async function readIntakeRowsByIds(database, selectColumns, ids) {
+    const placeholders = ids.map(() => '?').join(', ');
+    const result = await database.prepare(`SELECT ${selectColumns} FROM physical_intakes WHERE id IN (${placeholders})`)
+        .bind(...ids)
+        .all();
+    const rowsById = new Map((result.results ?? []).map((row) => [row.id, row]));
+    return ids.map((id) => rowsById.get(id)).filter(Boolean);
+}
+
 async function listIntakes(database, query) {
     const nowMs = query.nowMs ?? Date.now();
     const hasMissingDocsTable = await hasMissingDocumentCasesTable(database);
@@ -102,6 +134,7 @@ async function listIntakes(database, query) {
         };
     }
     const where = buildWhere(query, nowMs);
+    const offset = (query.page - 1) * query.pageSize;
     const selectColumns = hasMissingDocsTable
         ? `${INTAKE_COLUMNS}${MISSING_DOCUMENT_COLUMNS}`
         : INTAKE_COLUMNS;
@@ -114,14 +147,32 @@ async function listIntakes(database, query) {
                 SELECT id FROM physical_intakes WHERE ${where.sql}
                 ORDER BY updated_at DESC,submitted_at DESC,id DESC LIMIT ? OFFSET ?)
             ORDER BY updated_at DESC,submitted_at DESC,id DESC`)
-            .bind(...where.bindings, query.pageSize, (query.page - 1) * query.pageSize)
+            .bind(...where.bindings, query.pageSize, offset)
             .all(),
         database.prepare(`SELECT count(*) AS total FROM physical_intakes WHERE ${where.sql}`)
             .bind(...where.bindings)
             .first()
     ]);
-    const total = countResult?.total ?? 0;
-    const items = (itemsResult.results ?? []).map((row) => {
+    const exactTotal = countResult?.total ?? 0;
+    const exactRows = itemsResult.results ?? [];
+    // Similar matches follow the exact ones; the lightweight name scan only runs for letter-bearing searches.
+    const similarMatches = hasFuzzyNameQuery(query.q)
+        ? await readSimilarIntakeMatches(database, {
+            baseWhere: buildWhere({ ...query, q: null }, nowMs),
+            where,
+            rawQuery: query.q
+        })
+        : [];
+    let pageRows = exactRows;
+    if (similarMatches.length > 0) {
+        const similarStart = Math.max(0, offset - exactTotal);
+        const similarSlots = query.pageSize - exactRows.length;
+        const similarIds = similarMatches.slice(similarStart, similarStart + similarSlots).map((match) => match.id);
+        const similarRows = similarIds.length > 0 ? await readIntakeRowsByIds(database, selectColumns, similarIds) : [];
+        pageRows = [...exactRows, ...similarRows.map((row) => ({ ...row, search_match_type: 'similar' }))];
+    }
+    const total = exactTotal + similarMatches.length;
+    const items = pageRows.map((row) => {
         const {
             missing_document_case_id: caseId,
             missing_document_opened_at: openedAt,

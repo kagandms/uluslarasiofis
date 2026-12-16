@@ -456,8 +456,8 @@ function createDocumentList(document, documents, messages, allowFilename, replac
                 'tracking-card-success-title',
                 messages.replacementSuccessUploaded || 'Belge başarıyla yüklendi.'
             );
-            const scanStatusLabel = messages.replacementScanStatusLabel || 'Güncel tarama durumu';
-            const scanStatusWaiting = messages.replacementScanStatusWaiting || 'Güvenlik taraması bekleniyor (İnceleme bekliyor)';
+            const scanStatusLabel = messages.replacementScanStatusLabel || 'Belge durumu';
+            const scanStatusWaiting = messages.replacementScanStatusWaiting || 'Yüklendi — ofis tarafından incelenecektir';
             const scanStatusP = createTextElement(
                 document,
                 'p',

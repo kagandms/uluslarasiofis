@@ -6,6 +6,7 @@ import { createAccessCodeRotationStatements } from './application-access-stateme
 import { APPLICATION_OWNER_GUARD } from './application-owner-guard.js';
 import { generateApplicationReference } from '../../auth/applicationAccessCode.js';
 import { searchTokens } from '../../../shared/searchFold.js';
+import { extractPhoneSearchDigits, hasFuzzyNameQuery, rankSimilarNameMatches } from '../../../shared/fuzzyNameMatch.js';
 import { RISK_LEVELS } from '../../../shared/documentPreReviewRules.js';
 import { buildReminderDueSqlPredicate, hasMissingDocumentCasesTable } from './missingDocumentsReader.js';
 import { buildNameSearchClause } from './search-fold-sql.js';
@@ -80,11 +81,77 @@ const STAFF_COUNT_CACHE_MS = 60_000;
 // Per-isolate, per-binding cache of staff list totals; only the pagination label may lag by this TTL.
 const staffCountCache = new WeakMap();
 
-function tokensFromLikePattern(searchPattern) {
+// Upper bound for the non-exact candidate scan; the scan is a light (id, name, updated_at) read per staff search.
+const FUZZY_CANDIDATE_LIMIT = 2500;
+
+/**
+ * Recovers the raw search text from a `%term%` LIKE pattern built by `escapeLikeTerm`.
+ * @param {string} searchPattern LIKE pattern with optional outer `%` and escaped `\%`, `\_`, `\\`.
+ * @returns {string} Unescaped search text.
+ */
+function rawTermFromLikePattern(searchPattern) {
     const inner = searchPattern.startsWith('%') && searchPattern.endsWith('%') && searchPattern.length >= 2
         ? searchPattern.slice(1, -1)
         : searchPattern;
-    return searchTokens(inner.replace(/\\([%_\\])/g, '$1'));
+    return inner.replace(/\\([%_\\])/g, '$1');
+}
+
+/**
+ * Counts the exact (non-fuzzy) matches for a staff queue filter, reusing the short-lived count cache.
+ * @param {D1Database} database Cloudflare D1 binding.
+ * @param {{ whereClause: string, queryValues: unknown[], joinStudents: boolean }} filter Compiled filter.
+ * @returns {Promise<number>} Total matching rows.
+ */
+async function readStaffApplicationTotal(database, { whereClause, queryValues, joinStudents }) {
+    const countKey = `${whereClause}\u0000${JSON.stringify(queryValues)}`;
+    let countCache = staffCountCache.get(database);
+    if (!countCache) staffCountCache.set(database, countCache = new Map());
+    const cached = countCache.get(countKey);
+    if (cached && Date.now() - cached.at < STAFF_COUNT_CACHE_MS) return cached.total;
+    // Only the search filter reads students.student_number; every other COUNT needs no join.
+    const countSource = joinStudents ? 'applications JOIN students ON students.id = applications.student_id' : 'applications';
+    const countResult = await database.prepare(`
+        SELECT COUNT(*) AS total_items
+        FROM ${countSource}
+        WHERE ${whereClause}
+    `).bind(...queryValues).first();
+    if (countCache.size >= 50) countCache.clear();
+    countCache.set(countKey, { total: countResult.total_items, at: Date.now() });
+    return countResult.total_items;
+}
+
+/**
+ * Lists non-exact applications whose names fuzzily match the search, best match first.
+ * Exact matches are excluded in SQL so they are never listed twice.
+ * @returns {Promise<Array<{ id: string, score: number, updated_at: string }>>} Ranked similar matches.
+ */
+async function readSimilarApplicationMatches(database, { baseWhere, baseValues, whereClause, queryValues, rawQuery }) {
+    const result = await database.prepare(`
+        SELECT applications.id, applications.first_name, applications.last_name, applications.updated_at
+        FROM applications
+        WHERE ${baseWhere}
+          AND applications.id NOT IN (
+              SELECT applications.id
+              FROM applications
+              JOIN students ON students.id = applications.student_id
+              WHERE ${whereClause}
+          )
+        ORDER BY applications.updated_at DESC
+        LIMIT ${FUZZY_CANDIDATE_LIMIT}
+    `).bind(...baseValues, ...queryValues).all();
+    return rankSimilarNameMatches(result.results, rawQuery);
+}
+
+/**
+ * Loads full queue rows for the given applications, keeping the order of `ids`.
+ * @returns {Promise<object[]>} Queue rows in `ids` order.
+ */
+async function readApplicationRowsByIds(database, pageRowsSql, ids) {
+    const placeholders = ids.map(() => '?').join(', ');
+    const result = await database.prepare(`${pageRowsSql} WHERE applications.id IN (${placeholders})`)
+        .bind(...ids).all();
+    const rowsById = new Map((result.results ?? []).map((row) => [row.id, row]));
+    return ids.map((id) => rowsById.get(id)).filter(Boolean);
 }
 
 export function createApplicationRepository(database) {
@@ -248,7 +315,7 @@ export function createApplicationRepository(database) {
             if (!selected) return null;
             return this.findById(selected.id);
         },
-        async queryStaffApplications({ statuses, isDraft = false, migrationMissingDocuments = false, searchPattern, searchNameTokens, submittedAtFrom = null, submittedAtUntil = null, hasNote = null, preReview = 'all', reminder = 'all', nowMs = null, pageSize, offset }) {
+        async queryStaffApplications({ statuses, isDraft = false, migrationMissingDocuments = false, searchPattern, searchNameTokens, rawSearchTerm = null, submittedAtFrom = null, submittedAtUntil = null, hasNote = null, preReview = 'all', reminder = 'all', nowMs = null, pageSize, offset }) {
             const hasMissingDocsTable = await hasMissingDocumentCasesTable(database);
             // Global pre-review progress ignores the queue filters but matches the non-draft online queue base:
             // drafts and soft-deleted applications are excluded. It is one small aggregate and is not cached,
@@ -300,29 +367,6 @@ export function createApplicationRepository(database) {
                 conditions.push(isDraft ? 'applications.created_at < ?' : 'applications.submitted_at < ?');
                 queryValues.push(submittedAtUntil);
             }
-            if (searchPattern) {
-                const tokens = Array.isArray(searchNameTokens)
-                    ? searchNameTokens
-                    : tokensFromLikePattern(searchPattern);
-                // Keep literal LIKE on the 3 code columns; fold only name columns (at most 9 bindings total, well under D1's 100-param limit).
-                const searchClauses = [
-                    "COALESCE(applications.reference_number, '') LIKE ? ESCAPE '\\'",
-                    "students.student_number LIKE ? ESCAPE '\\'",
-                    "COALESCE(applications.passport_number, '') LIKE ? ESCAPE '\\'"
-                ];
-                const searchBindings = [searchPattern, searchPattern, searchPattern];
-                const nameClause = buildNameSearchClause({
-                    firstNameColumn: 'applications.first_name',
-                    lastNameColumn: 'applications.last_name',
-                    tokens
-                });
-                if (nameClause) {
-                    searchClauses.push(`(${nameClause.sql})`);
-                    searchBindings.push(...nameClause.bindings);
-                }
-                conditions.push(`(${searchClauses.join(' OR ')})`);
-                queryValues.push(...searchBindings);
-            }
             const noteExistsClause = "EXISTS (SELECT 1 FROM staff_record_notes AS notes WHERE notes.record_kind = 'online' AND notes.record_id = applications.id)";
             if (hasNote === 'yes') {
                 conditions.push(noteExistsClause);
@@ -347,6 +391,36 @@ export function createApplicationRepository(database) {
                 )`);
                 queryValues.push(...reminderPredicate.bindings);
             }
+            // Everything above is a non-search filter; the fuzzy fallback re-applies it without the search clause.
+            const baseWhere = conditions.join(' AND ');
+            const baseValues = [...queryValues];
+            const rawQuery = searchPattern ? (rawSearchTerm ?? rawTermFromLikePattern(searchPattern)) : '';
+            if (searchPattern) {
+                const tokens = Array.isArray(searchNameTokens) ? searchNameTokens : searchTokens(rawQuery);
+                // Keep literal LIKE on the 3 code columns; fold only name columns (at most 10 bindings total, well under D1's 100-param limit).
+                const searchClauses = [
+                    "COALESCE(applications.reference_number, '') LIKE ? ESCAPE '\\'",
+                    "students.student_number LIKE ? ESCAPE '\\'",
+                    "COALESCE(applications.passport_number, '') LIKE ? ESCAPE '\\'"
+                ];
+                const searchBindings = [searchPattern, searchPattern, searchPattern];
+                const phoneDigits = extractPhoneSearchDigits(rawQuery);
+                if (phoneDigits) {
+                    searchClauses.push("REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(applications.student_phone, ''), ' ', ''), '-', ''), '(', ''), ')', '') LIKE ? ESCAPE '\\'");
+                    searchBindings.push(`%${phoneDigits}`);
+                }
+                const nameClause = buildNameSearchClause({
+                    firstNameColumn: 'applications.first_name',
+                    lastNameColumn: 'applications.last_name',
+                    tokens
+                });
+                if (nameClause) {
+                    searchClauses.push(`(${nameClause.sql})`);
+                    searchBindings.push(...nameClause.bindings);
+                }
+                conditions.push(`(${searchClauses.join(' OR ')})`);
+                queryValues.push(...searchBindings);
+            }
             const whereClause = conditions.join(' AND ');
             const missingDocSelect = hasMissingDocsTable
                 ? `mdc.id AS missing_document_case_id,
@@ -361,7 +435,7 @@ export function createApplicationRepository(database) {
                  AND mdc.record_id = applications.id
                  AND mdc.closed_at IS NULL`
                 : '';
-            const pageResult = await database.prepare(`
+            const pageRowsSql = `
                 SELECT applications.id, students.student_number, applications.passport_number AS passport_number, applications.first_name,
                        applications.last_name, applications.application_type, applications.application_route, applications.status,
                        applications.submitted_at, applications.created_at, applications.updated_at,
@@ -377,31 +451,32 @@ export function createApplicationRepository(database) {
                 LEFT JOIN application_spreadsheet_records ON application_spreadsheet_records.application_id=applications.id
                 LEFT JOIN migration_office_states AS mos ON mos.record_kind = 'online' AND mos.record_id = applications.id
                 ${missingDocJoin}
+            `;
+            const pageResult = await database.prepare(`${pageRowsSql}
                 WHERE ${whereClause}
                 ORDER BY applications.updated_at DESC, applications.created_at DESC, applications.id DESC
                 LIMIT ? OFFSET ?
             `).bind(...queryValues, pageSize, offset).all();
-            // A short first page already is the whole result set; skip the full-table COUNT scan.
-            if (offset === 0 && pageResult.results.length < pageSize) {
-                return { totalItems: pageResult.results.length, items: pageResult.results, preReviewProgress };
+            // A short first page already is the whole exact result set; skip the full-table COUNT scan.
+            const exactTotal = offset === 0 && pageResult.results.length < pageSize
+                ? pageResult.results.length
+                : await readStaffApplicationTotal(database, { whereClause, queryValues, joinStudents: Boolean(searchPattern) });
+            // Similar matches follow the exact ones; the lightweight name scan only runs for letter-bearing searches.
+            const similarMatches = searchPattern && hasFuzzyNameQuery(rawQuery)
+                ? await readSimilarApplicationMatches(database, { baseWhere, baseValues, whereClause, queryValues, rawQuery })
+                : [];
+            if (similarMatches.length === 0) {
+                return { totalItems: exactTotal, items: pageResult.results, preReviewProgress };
             }
-            const countKey = `${whereClause}\u0000${JSON.stringify(queryValues)}`;
-            let countCache = staffCountCache.get(database);
-            if (!countCache) staffCountCache.set(database, countCache = new Map());
-            const cached = countCache.get(countKey);
-            if (cached && Date.now() - cached.at < STAFF_COUNT_CACHE_MS) {
-                return { totalItems: cached.total, items: pageResult.results, preReviewProgress };
-            }
-            // Only the search filter reads students.student_number; every other COUNT needs no join.
-            const countSource = searchPattern ? 'applications JOIN students ON students.id = applications.student_id' : 'applications';
-            const countResult = await database.prepare(`
-                SELECT COUNT(*) AS total_items
-                FROM ${countSource}
-                WHERE ${whereClause}
-            `).bind(...queryValues).first();
-            if (countCache.size >= 50) countCache.clear();
-            countCache.set(countKey, { total: countResult.total_items, at: Date.now() });
-            return { totalItems: countResult.total_items, items: pageResult.results, preReviewProgress };
+            const similarStart = Math.max(0, offset - exactTotal);
+            const similarSlots = pageSize - pageResult.results.length;
+            const similarIds = similarMatches.slice(similarStart, similarStart + similarSlots).map((match) => match.id);
+            const similarRows = similarIds.length > 0 ? await readApplicationRowsByIds(database, pageRowsSql, similarIds) : [];
+            return {
+                totalItems: exactTotal + similarMatches.length,
+                items: [...pageResult.results, ...similarRows.map((row) => ({ ...row, search_match_type: 'similar' }))],
+                preReviewProgress
+            };
         },
         async acceptContactResponsibilityAcknowledgement({ applicationId, version, acceptedAt, requestId }) {
             const eventId = `${applicationId}:contact-responsibility:${version}`;
@@ -503,6 +578,10 @@ export function createApplicationRepository(database) {
                 JOIN students ON students.id = applications.student_id
                 WHERE students.normalized_student_number = ?
                   AND applications.status NOT IN ('completed', 'cancelled', 'rejected')
+                  AND NOT EXISTS (
+                      SELECT 1 FROM application_deletions
+                      WHERE application_deletions.application_id = applications.id
+                  )
                 LIMIT 1
             `).bind(normalizedStudentNumber).first();
         },

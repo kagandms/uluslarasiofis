@@ -239,8 +239,9 @@ export function createStatusWithMigrationBadge(document, statusLabel, migrationO
 }
 
 /**
- * Renders the student's name with an optional missing-document reminder or open-case badge.
- * Returns the plain string when neither reminder nor open-case flag is present.
+ * Renders the student's name with an optional missing-document reminder or open-case badge,
+ * plus a "Benzer eşleşme" badge for fuzzy (non-exact) search matches.
+ * Returns the plain string when no reminder, open-case flag, or similar-match flag is present.
  * @param {Document} document Owner document.
  * @param {string} studentName Student full name.
  * @param {{ missingDocumentReminder?: { dueMark?: number, daysSince?: number, lastMessageAt?: string }|null, missingDocumentOpen?: boolean }|null|undefined} item Queue row.
@@ -250,7 +251,8 @@ export function createStudentNameWithMissingDocBadge(document, studentName, item
     const displayName = studentName || '—';
     const reminder = item?.missingDocumentReminder;
     const isOpen = item?.missingDocumentOpen === true;
-    if (!reminder && !isOpen) {
+    const isSimilar = item?.search_match_type === 'similar';
+    if (!reminder && !isOpen && !isSimilar) {
         return displayName;
     }
 
@@ -285,7 +287,15 @@ export function createStudentNameWithMissingDocBadge(document, studentName, item
         badge.title = 'Eksik evrak açık';
         badge.setAttribute('aria-label', 'Eksik evrak açık');
     }
-    wrap.append(badge);
+    if (reminder || isOpen) wrap.append(badge);
+    if (isSimilar) {
+        const similarBadge = document.createElement('span');
+        similarBadge.className = 'staff-fuzzy-match-badge';
+        similarBadge.dataset.matchBadge = 'similar';
+        similarBadge.textContent = 'Benzer eşleşme';
+        similarBadge.title = 'Arama metniyle tam eşleşmedi; ad benzerliğine göre listelendi.';
+        wrap.append(similarBadge);
+    }
     return wrap;
 }
 

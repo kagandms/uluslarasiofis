@@ -285,6 +285,7 @@ export function createInquiryDto(row) {
                 kind: row.reply_draft_kind,
                 reason: row.reply_draft_reason,
                 text: row.reply_draft_text,
+                application_id: row.reply_draft_application_id ?? null,
                 phone_match: row.reply_draft_phone_match ?? 'unknown',
                 match_source: row.reply_draft_match_source ?? null,
                 generated_at: row.reply_draft_generated_at

@@ -414,10 +414,94 @@ test('buildInquiryReplyDraft returns status-based bodies and uses kind partial w
     }
 });
 
-test('buildInquiryReplyDraft returns manual status_needs_staff for completed, rejected, cancelled, and migration_approved', () => {
+test('buildInquiryReplyDraft returns the PTT delivery reply for migration_approved in all 5 languages', () => {
+    const message = 'Son durum nedir? ITU-2345-6789';
+    const pageNames = {
+        tr: '"Başvurumu Sorgula"',
+        en: '"Track my application"',
+        ru: '«Проверить статус заявки»',
+        tk: '«Arzamyň ýagdaýyny barla»',
+        ar: '«تتبّع طلبي»'
+    };
+
+    for (const language of LANGUAGES) {
+        const result = buildInquiryReplyDraft({
+            language,
+            message,
+            topic: 'result_time',
+            identifiers: SYNTHETIC_IDENTIFIERS,
+            match: makeMatch('migration_approved')
+        });
+        assert.equal(result.kind, 'ready', `${language} kind`);
+        assert.equal(result.reason, 'status_migration_approved', `${language} reason`);
+        const body = extractDraftBody(result.text, language, message);
+        assert.ok(body.includes('PTT'), `${language} mentions PTT`);
+        assert.ok(body.includes(pageNames[language]), `${language} names the tracking page`);
+
+        const other = buildInquiryReplyDraft({
+            language,
+            message,
+            topic: 'other',
+            identifiers: SYNTHETIC_IDENTIFIERS,
+            match: makeMatch('migration_approved')
+        });
+        assert.equal(other.kind, 'partial', `${language} other topic is partial`);
+        assert.equal(other.reason, 'status_migration_approved');
+    }
+});
+
+test('buildInquiryReplyDraft returns manual forgot_wrong_contact before draft, not-found, and no-identifier replies', () => {
+    const message = 'E-posta yanlış girildiği için başvuru numarama ulaşamıyorum';
+    const matches = [null, { found: false }, makeMatch('draft'), makeMatch('under_review')];
+
+    for (const match of matches) {
+        for (const identifiers of [EMPTY_IDENTIFIERS, SYNTHETIC_IDENTIFIERS]) {
+            for (const language of LANGUAGES) {
+                const result = buildInquiryReplyDraft({ language, message, topic: 'forgot_number', identifiers, match });
+                assertManualDraft(result, 'forgot_wrong_contact', language, message);
+            }
+        }
+    }
+
+    // Without a wrong-contact mention the existing behavior is unchanged.
+    const plain = buildInquiryReplyDraft({
+        language: 'en',
+        message: 'I forgot my application number',
+        topic: 'forgot_number',
+        identifiers: EMPTY_IDENTIFIERS,
+        match: null
+    });
+    assert.equal(plain.reason, 'no_identifier');
+});
+
+test('buildInquiryReplyDraft upload reply advises checking numbers and uploading PDFs one by one', () => {
+    const message = 'Belgeleri yukleyemiyorum ITU-2345-6789';
+    const markers = {
+        tr: ['öğrenci numaranızı', 'tek tek'],
+        en: ['student number are correct', 'one by one'],
+        ru: ['по одному'],
+        tk: ['birin-birin'],
+        ar: ['واحداً تلو الآخر']
+    };
+    for (const language of LANGUAGES) {
+        const result = buildInquiryReplyDraft({
+            language,
+            message,
+            topic: 'upload_problem',
+            identifiers: SYNTHETIC_IDENTIFIERS,
+            match: null
+        });
+        const body = extractDraftBody(result.text, language, message);
+        for (const marker of markers[language]) {
+            assert.ok(body.includes(marker), `${language} upload body includes ${marker}`);
+        }
+    }
+});
+
+test('buildInquiryReplyDraft returns manual status_needs_staff for completed, rejected, and cancelled', () => {
     const message = 'Son durum nedir? ITU-2345-6789';
 
-    for (const status of ['completed', 'rejected', 'cancelled', 'migration_approved']) {
+    for (const status of ['completed', 'rejected', 'cancelled']) {
         for (const topic of ['result_time', 'other']) {
             for (const language of LANGUAGES) {
                 const result = buildInquiryReplyDraft({
@@ -607,4 +691,42 @@ test('buildInquiryReplyDraft is deterministic, preserves quoting/truncation rule
     assert.ok(quotedMatch);
     assert.ok(quotedMatch[1].endsWith('…'));
     assert.ok(quotedMatch[1].length <= 401);
+});
+
+test('immigration_missing_sms without an explicit Migration Authority mention routes to portal resubmission or upload', () => {
+    const message = 'Merhaba öğrenci no:20269999 için eksik belgelerimi nasıl yükleyebilirim?';
+    for (const language of LANGUAGES) {
+        const resubmission = buildInquiryReplyDraft({
+            language,
+            message,
+            topic: 'immigration_missing_sms',
+            identifiers: EMPTY_IDENTIFIERS,
+            match: makeMatch('resubmission_required')
+        });
+        assert.equal(resubmission.kind, 'ready', `${language} resubmission kind`);
+        assert.equal(resubmission.reason, 'status_resubmission', `${language} resubmission reason`);
+
+        const upload = buildInquiryReplyDraft({
+            language,
+            message,
+            topic: 'immigration_missing_sms',
+            identifiers: EMPTY_IDENTIFIERS,
+            match: makeMatch('under_review')
+        });
+        assert.equal(upload.reason, 'topic_upload', `${language} upload reason`);
+    }
+});
+
+test('immigration_missing_sms keeps explicit Migration Authority wording even on resubmission_required', () => {
+    const message = 'Göç İdaresi eksik evrak mesajı geldi';
+    for (const language of LANGUAGES) {
+        const result = buildInquiryReplyDraft({
+            language,
+            message,
+            topic: 'immigration_missing_sms',
+            identifiers: EMPTY_IDENTIFIERS,
+            match: makeMatch('resubmission_required')
+        });
+        assert.equal(result.reason, 'topic_immigration_sms', `${language} reason`);
+    }
 });

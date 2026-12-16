@@ -19,7 +19,7 @@ export function createOfficeInquiryRepository(database) {
                    inquiries.staff_note, note_staff.display_name AS staff_note_updated_by_name,
                    inquiries.staff_note_updated_at, inquiries.created_at,
                    inquiries.reply_draft_kind, inquiries.reply_draft_reason, inquiries.reply_draft_text,
-                   inquiries.reply_draft_phone_match, inquiries.reply_draft_match_source, inquiries.reply_draft_generated_at
+                   inquiries.reply_draft_application_id, inquiries.reply_draft_phone_match, inquiries.reply_draft_match_source, inquiries.reply_draft_generated_at
             FROM office_inquiries AS inquiries
             LEFT JOIN staff_users AS staff ON staff.id = inquiries.handled_by_staff_id
             LEFT JOIN staff_users AS note_staff ON note_staff.id = inquiries.staff_note_updated_by_staff_id
@@ -72,7 +72,7 @@ export function createOfficeInquiryRepository(database) {
                        inquiries.staff_note, note_staff.display_name AS staff_note_updated_by_name,
                        inquiries.staff_note_updated_at, inquiries.created_at,
                    inquiries.reply_draft_kind, inquiries.reply_draft_reason, inquiries.reply_draft_text,
-                   inquiries.reply_draft_phone_match, inquiries.reply_draft_match_source, inquiries.reply_draft_generated_at
+                   inquiries.reply_draft_application_id, inquiries.reply_draft_phone_match, inquiries.reply_draft_match_source, inquiries.reply_draft_generated_at
                 FROM office_inquiries AS inquiries
                 LEFT JOIN staff_users AS staff ON staff.id = inquiries.handled_by_staff_id
                 LEFT JOIN staff_users AS note_staff ON note_staff.id = inquiries.staff_note_updated_by_staff_id

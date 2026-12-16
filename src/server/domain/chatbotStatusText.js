@@ -1,3 +1,4 @@
+import { PUBLIC_MESSAGES, SESSION3_MESSAGES } from '../../public/i18n/messages.js';
 import { CHATBOT_LANGUAGES } from './chatbotKnowledge.js';
 
 /**
@@ -71,11 +72,11 @@ export const APPLICATION_STATUS_LABELS = Object.freeze({
  */
 export const CHATBOT_STATUS_FIXED_TEXTS = Object.freeze({
     notFound: Object.freeze({
-        tr: 'Bu başvuru numarasıyla görüntülenebilir bir başvuru bulunamadı. Numarayı kontrol edip tekrar deneyebilir veya ana sayfadaki soru formunu kullanarak Uluslararası Öğrenci Ofisine ulaşabilirsiniz.',
-        en: 'No application was found for this reference number. Please check the number and try again, or use the question form on the home page to contact the International Student Office.',
-        ru: 'По этому номеру заявки не найдено доступного для просмотра заявления. Проверьте номер и повторите попытку или обратитесь в Международный студенческий офис через форму вопросов на главной странице.',
-        tk: 'Bu arza belgisi boýunça görkezilip bilinjek arza tapylmady. Belgini barlap gaýtadan synanyşyň ýa-da baş sahypadaky sorag formasy arkaly Halkara talyplar ofisine ýüz tutuň.',
-        ar: 'لم يتم العثور على طلب متاح للعرض بهذا الرقم المرجعي. يرجى التحقق من الرقم والمحاولة مرة أخرى، أو استخدام نموذج الأسئلة في الصفحة الرئيسية للتواصل مع مكتب الطلاب الدوليين.'
+        tr: 'Bu başvuru numarasıyla görüntülenebilir bir başvuru bulunamadı. Numarayı kontrol edip tekrar deneyebilir veya ana sayfadaki soru formunu kullanarak Uluslararası Öğrenci Ofisine ulaşabilirsiniz. Başvurunuzu henüz göndermediyseniz «Başvuruma Devam Et» sayfasından devam edebilirsiniz.',
+        en: 'No application was found for this reference number. Please check the number and try again, or use the question form on the home page to contact the International Student Office. If you have not submitted your application yet, you can continue it from the "Continue My Application" page.',
+        ru: 'По этому номеру заявки не найдено доступного для просмотра заявления. Проверьте номер и повторите попытку или обратитесь в Международный студенческий офис через форму вопросов на главной странице. Если вы ещё не отправили заявку, вы можете продолжить её на странице «Продолжить заявку».',
+        tk: 'Bu arza belgisi boýunça görkezilip bilinjek arza tapylmady. Belgini barlap gaýtadan synanyşyň ýa-da baş sahypadaky sorag formasy arkaly Halkara talyplar ofisine ýüz tutuň. Arzaňyzy entek ibermedik bolsaňyz, «Arzama dowam et» sahypasyndan dowam edip bilersiňiz.',
+        ar: 'لم يتم العثور على طلب متاح للعرض بهذا الرقم المرجعي. يرجى التحقق من الرقم والمحاولة مرة أخرى، أو استخدام نموذج الأسئلة في الصفحة الرئيسية للتواصل مع مكتب الطلاب الدوليين. إذا لم تقدّموا طلبكم بعد، يمكنكم متابعته من صفحة «متابعة طلبي».'
     }),
     unknownStatus: Object.freeze({
         tr: 'Başvurunuz işlem sürecindedir. Güncel durum ve ayrıntılar için "Başvurumu Sorgula" sayfasını inceleyebilirsiniz.',
@@ -233,15 +234,15 @@ export const STATUS_NEXT_STEP_TEXTS = Object.freeze({
     }),
     migration_approved: Object.freeze({
         // DRAFT: needs office approval
-        tr: 'Başvurunuz Göç İdaresi tarafından onaylanmıştır ve dosyanız tamamlanma aşamasındadır. Ayrıntılar ve olası ofis mesajları için "Başvurumu Sorgula" sayfasını kontrol edebilirsiniz.',
+        tr: 'Başvurunuz Göç İdaresi tarafından onaylanmıştır ve dosyanız tamamlanma aşamasındadır. İkamet kartınız PTT aracılığıyla kayıtlı adresinize teslim edilecektir. Ayrıntılar ve olası ofis mesajları için "Başvurumu Sorgula" sayfasını kontrol edebilirsiniz.',
         // DRAFT: needs office approval
-        en: 'Your application has been approved by the Migration Authority and is moving to completion. Check the "Track my application" page for full details and any office messages.',
+        en: 'Your application has been approved by the Migration Authority and is moving to completion. Your residence card will be delivered by PTT to your registered address. Check the "Track my application" page for full details and any office messages.',
         // DRAFT: needs office approval
-        ru: 'Ваша заявка одобрена Миграционным управлением и переходит к завершению. Проверьте страницу «Проверить статус заявки», чтобы увидеть подробности и возможные сообщения офиса.',
+        ru: 'Ваша заявка одобрена Миграционным управлением и переходит к завершению. Карта ВНЖ будет доставлена почтой PTT по вашему адресу, указанному в заявке. Проверьте страницу «Проверить статус заявки», чтобы увидеть подробности и возможные сообщения офиса.',
         // DRAFT: needs office approval
-        tk: 'Arzaňyz Migrasiýa edarasy tarapyndan tassyklandy we tamamlanma tapgyryna geçýär. Jikme-jik maglumatlar we ofis habarlary üçin «Arzamyň ýagdaýyny barla» sahypasyny barlaň.',
+        tk: 'Arzaňyz Migrasiýa edarasy tarapyndan tassyklandy we tamamlanma tapgyryna geçýär. Ýaşaýyş rugsady kartyňyz PTT arkaly hasaba alnan salgyňyza gowşurylar. Jikme-jik maglumatlar we ofis habarlary üçin «Arzamyň ýagdaýyny barla» sahypasyny barlaň.',
         // DRAFT: needs office approval
-        ar: 'وافقت إدارة الهجرة على طلبك وينتقل الملف إلى مرحلة الإكمال. راجع صفحة «تتبّع طلبي» للاطلاع على التفاصيل وأي رسائل من المكتب.'
+        ar: 'وافقت إدارة الهجرة على طلبك وينتقل الملف إلى مرحلة الإكمال. سيتم تسليم بطاقة الإقامة الخاصة بك عبر PTT إلى عنوانك المسجّل. راجع صفحة «تتبّع طلبي» للاطلاع على التفاصيل وأي رسائل من المكتب.'
     }),
     completed: Object.freeze({
         // DRAFT: needs office approval
@@ -356,6 +357,68 @@ export function formatIstanbulDate(value) {
     return `${parts.day}.${parts.month}.${parts.year}`;
 }
 
+const MIGRATION_APPROVED_PTT_TEXTS = Object.freeze({
+    tr: 'İkamet kartınız PTT aracılığıyla kayıtlı adresinize teslim edilecektir.',
+    en: 'Your residence card will be delivered by PTT to your registered address.',
+    ru: 'Карта ВНЖ будет доставлена почтой PTT по вашему адресу, указанному в заявке.',
+    tk: 'Ýaşaýyş rugsady kartyňyz PTT arkaly hasaba alnan salgyňyza gowşurylar.',
+    ar: 'سيتم تسليم بطاقة الإقامة الخاصة بك عبر PTT إلى عنوانك المسجّل.'
+});
+
+const REQUESTED_DOCUMENTS_TEMPLATES = Object.freeze({
+    tr: (list, deadline) => `Ofisin sizden istediği belgeler: ${list}.${deadline ? ` Son tarih: ${deadline}.` : ''}`,
+    en: (list, deadline) => `Documents requested from you by the office: ${list}.${deadline ? ` Deadline: ${deadline}.` : ''}`,
+    ru: (list, deadline) => `Документы, запрошенные у вас офисом: ${list}.${deadline ? ` Крайний срок: ${deadline}.` : ''}`,
+    tk: (list, deadline) => `Ofisiň sizden soran resminamalary: ${list}.${deadline ? ` Soňky möhlet: ${deadline}.` : ''}`,
+    ar: (list, deadline) => `المستندات التي طلبها المكتب منك: ${list}.${deadline ? ` الموعد النهائي: ${deadline}.` : ''}`
+});
+
+const RESUBMISSION_DOCUMENTS_TEMPLATES = Object.freeze({
+    tr: (count, list) => `Yeniden yüklemeniz istenen belge sayısı: ${count}${list ? ` (${list})` : ''}.`,
+    en: (count, list) => `Documents you are asked to upload again: ${count}${list ? ` (${list})` : ''}.`,
+    ru: (count, list) => `Документов для повторной загрузки: ${count}${list ? ` (${list})` : ''}.`,
+    tk: (count, list) => `Täzeden ýüklemegiňiz soralan resminama sany: ${count}${list ? ` (${list})` : ''}.`,
+    ar: (count, list) => `عدد المستندات المطلوب إعادة رفعها: ${count}${list ? ` (${list})` : ''}.`
+});
+
+const MAX_REQUESTED_DOCUMENT_NAMES = 5;
+const MAX_REQUESTED_DOCUMENT_NAME_LENGTH = 60;
+
+function cleanDocumentName(value) {
+    if (typeof value !== 'string') return null;
+    const cleaned = value.replace(/[\u0000-\u001F\u007F-\u009F]/gu, ' ').replace(/\s+/gu, ' ').trim();
+    return cleaned ? cleaned.slice(0, MAX_REQUESTED_DOCUMENT_NAME_LENGTH) : null;
+}
+
+// Yalnızca takip sonucunda zaten bulunan alanlardan, kişisel veri içermeyen belge adları ve sayıları üretir.
+function renderRequestedDocumentsNotes(result, language) {
+    const notes = [];
+    const open = result.application.missingDocuments;
+    const names = Array.isArray(open?.documents)
+        ? [...new Set(open.documents.map((entry) => cleanDocumentName(entry?.label)).filter(Boolean))]
+            .slice(0, MAX_REQUESTED_DOCUMENT_NAMES)
+        : [];
+    if (names.length > 0) {
+        notes.push(REQUESTED_DOCUMENTS_TEMPLATES[language](names.join(', '), formatIsoCalendarDate(open.deadline)));
+    }
+    const resubmission = Array.isArray(result.documents)
+        ? result.documents.filter((document) => document?.status === 'resubmission_required')
+        : [];
+    if (resubmission.length > 0) {
+        const messages = { ...(SESSION3_MESSAGES[language] || {}), ...(PUBLIC_MESSAGES[language] || {}) };
+        const resubmissionNames = [...new Set(resubmission
+            .map((document) => (typeof document?.label_key === 'string' ? cleanDocumentName(messages[document.label_key]) : null))
+            .filter(Boolean))].slice(0, MAX_REQUESTED_DOCUMENT_NAMES);
+        notes.push(RESUBMISSION_DOCUMENTS_TEMPLATES[language](resubmission.length, resubmissionNames.join(', ')));
+    }
+    return notes;
+}
+
+function formatIsoCalendarDate(value) {
+    const match = typeof value === 'string' ? value.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/) : null;
+    return match ? `${match[3]}.${match[2]}.${match[1]}` : null;
+}
+
 const NOTIFICATION_TIP_STATUSES = Object.freeze([
     'submitted',
     'under_review',
@@ -406,6 +469,12 @@ export function renderStatusSummary(result, language = 'tr') {
             result.application.migration_missing_deadline
         );
         summary = `${summary} ${missingNotice}`;
+    }
+    for (const note of renderRequestedDocumentsNotes(result, resolvedLanguage)) {
+        summary = `${summary} ${note}`;
+    }
+    if (rawStatus === 'migration_approved') {
+        summary = `${summary} ${MIGRATION_APPROVED_PTT_TEXTS[resolvedLanguage]}`;
     }
     if (NOTIFICATION_TIP_STATUSES.includes(rawStatus)) {
         summary = `${summary} ${STATUS_NOTIFICATION_TIPS[resolvedLanguage]}`;

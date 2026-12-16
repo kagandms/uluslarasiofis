@@ -86,11 +86,19 @@ export const INQUIRY_REPLY_TEXTS = Object.freeze({
     }),
     // Belge yükleme / oturum sorunu.
     upload: Object.freeze({
-        tr: 'Güvenlik nedeniyle belirli bir süre işlem yapılmadığında oturum sona erer. Lütfen "Başvurumu Sorgula" sayfasında ITU başvuru numaranız ve öğrenci numaranızla yeniden giriş yaparak belgelerinizi tekrar yüklemeyi deneyin. Sorun devam ederse bize yazabilirsiniz.',
-        en: 'For security reasons your session ends after a period of inactivity. Please sign in again on the "Track my application" page with your ITU application number and student number and try uploading your documents again. If the problem continues, please write to us.',
-        ru: 'По соображениям безопасности сеанс завершается после периода бездействия. Пожалуйста, войдите повторно на страницу «Проверить статус заявки» с вашим номером заявки ITU и номером студента и попробуйте загрузить документы ещё раз. Если проблема сохраняется, вы можете написать нам.',
-        tk: 'Howpsuzlyk sebäpli belli bir wagt hiç hili hereket edilmese, sessiýa tamamlanýar. «Arzamyň ýagdaýyny barla» sahypasyna ITU arza belgiňiz we talyp belgiňiz bilen täzeden girip, resminamalaryňyzy gaýtadan ýüklemäge synanyşmagyňyzy haýyş edýäris. Mesele dowam etse, bize ýazyp bilersiňiz.',
-        ar: 'لأسباب أمنية، تنتهي الجلسة عند عدم إجراء أي عملية لفترة معينة. يُرجى تسجيل الدخول مجدداً في صفحة «تتبّع طلبي» باستخدام رقم طلب ITU الخاص بكم ورقم الطالب ومحاولة رفع مستنداتكم مرة أخرى. وإذا استمرت المشكلة، يمكنكم مراسلتنا.'
+        tr: 'Güvenlik nedeniyle belirli bir süre işlem yapılmadığında oturum sona erer. Lütfen ITU başvuru numaranızı ve öğrenci numaranızı doğru yazdığınızdan emin olup "Başvurumu Sorgula" sayfasında yeniden giriş yapın ve belgelerinizi tekrar yüklemeyi deneyin. Bir PDF dosyası okunamıyorsa belgeleri tek tek yüklemeyi deneyebilirsiniz. Sorun devam ederse bize yazabilirsiniz.',
+        en: 'For security reasons your session ends after a period of inactivity. Please make sure your ITU application number and student number are correct, sign in again on the "Track my application" page and try uploading your documents again. If a PDF cannot be read, try uploading the documents one by one. If the problem continues, please write to us.',
+        ru: 'По соображениям безопасности сеанс завершается после периода бездействия. Пожалуйста, убедитесь, что номер заявки ITU и номер студента указаны верно, войдите повторно на страницу «Проверить статус заявки» и попробуйте загрузить документы ещё раз. Если PDF-файл не читается, попробуйте загружать документы по одному. Если проблема сохраняется, вы можете написать нам.',
+        tk: 'Howpsuzlyk sebäpli belli bir wagt hiç hili hereket edilmese, sessiýa tamamlanýar. ITU arza belgiňiziň we talyp belgiňiziň dogrydygyny barlap, «Arzamyň ýagdaýyny barla» sahypasyna täzeden giriň we resminamalaryňyzy gaýtadan ýüklemäge synanyşyň. PDF faýl okalmasa, resminamalary birin-birin ýüklemäge synanyşyp bilersiňiz. Mesele dowam etse, bize ýazyp bilersiňiz.',
+        ar: 'لأسباب أمنية، تنتهي الجلسة عند عدم إجراء أي عملية لفترة معينة. يُرجى التأكد من صحة رقم طلب ITU ورقم الطالب، ثم تسجيل الدخول مجدداً في صفحة «تتبّع طلبي» ومحاولة رفع مستنداتكم مرة أخرى. وإذا تعذرت قراءة ملف PDF، يمكنكم رفع المستندات واحداً تلو الآخر. وإذا استمرت المشكلة، يمكنكم مراسلتنا.'
+    }),
+    // Göç İdaresi onayı: ikamet kartı PTT ile kayıtlı adrese gönderilir.
+    migrationApproved: Object.freeze({
+        tr: 'Başvurunuz Göç İdaresi tarafından onaylanmıştır. İkamet kartınız PTT aracılığıyla kayıtlı adresinize teslim edilecektir. Başvurunuzun durumunu "Başvurumu Sorgula" sayfasından takip edebilirsiniz.',
+        en: 'Your application has been approved by the Migration Authority. Your residence card will be delivered by PTT to your registered address. You can follow your application status on the "Track my application" page.',
+        ru: 'Ваша заявка одобрена Миграционным управлением. Карта ВНЖ будет доставлена почтой PTT по вашему адресу, указанному в заявке. Вы можете отслеживать статус вашей заявки на странице «Проверить статус заявки».',
+        tk: 'Arzaňyz Migrasiýa edarasy tarapyndan tassyklandy. Ýaşaýyş rugsady kartyňyz PTT arkaly hasaba alnan salgyňyza gowşurylar. Arzaňyzyň ýagdaýyny «Arzamyň ýagdaýyny barla» sahypasyndan yzarlap bilersiňiz.',
+        ar: 'تمت الموافقة على طلبكم من قِبل إدارة الهجرة. سيتم تسليم بطاقة الإقامة الخاصة بكم عبر PTT إلى عنوانكم المسجّل. يمكنكم متابعة حالة طلبكم عبر صفحة «تتبّع طلبي».'
     })
 });
 

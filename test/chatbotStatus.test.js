@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { PUBLIC_MESSAGES, SESSION3_MESSAGES } from '../src/public/i18n/messages.js';
 import { CHATBOT_LANGUAGES } from '../src/server/domain/chatbotKnowledge.js';
 import { buildChatbotSystemPrompt } from '../src/server/domain/chatbotPrompt.js';
 import {
@@ -286,4 +287,77 @@ test('renderStatusSummary keeps the migration missing-documents notice after the
     assert.ok(summary.includes('Deadline: 05.12.2026'));
     assert.ok(summary.indexOf('Last updated') < summary.indexOf('Deadline'));
     assert.equal(extractStatusFromSummaryReply(summary, 'en'), 'sent_to_migration');
+});
+
+const PTT_MARKERS = Object.freeze({ tr: 'PTT', en: 'PTT', ru: 'PTT', tk: 'PTT', ar: 'PTT' });
+
+test('renderStatusSummary adds the PTT delivery next step for migration_approved and stays parseable', () => {
+    for (const language of CHATBOT_LANGUAGES) {
+        const summary = renderStatusSummary({
+            found: true,
+            application: { status: 'migration_approved', updated_at: '2026-11-27T10:00:00.000Z' },
+            documents: []
+        }, language);
+        assert.ok(summary.includes(PTT_MARKERS[language]), `${language} mentions PTT`);
+        assert.ok(summary.includes(TRACKING_PAGE_NAMES[language]));
+        assert.equal(extractStatusFromSummaryReply(summary, language), 'migration_approved', language);
+        assert.ok(summary.length <= 1200);
+    }
+});
+
+test('renderStatusSummary names open requested documents and counts resubmissions without leaking free-text notes', () => {
+    const messages = { ...SESSION3_MESSAGES.tr, ...PUBLIC_MESSAGES.tr };
+    assert.equal(typeof messages.documentPassport, 'string');
+    const result = {
+        found: true,
+        application: {
+            status: 'under_review',
+            missingDocuments: {
+                documents: [{ label: 'Sentetik Belge A' }, { label: 'Sentetik Belge A' }, { label: 'Sentetik Belge B', code: 'x' }],
+                deadline: '2026-12-05'
+            }
+        },
+        documents: [
+            { code: 'passport', label_key: 'documentPassport', required: true, status: 'resubmission_required', student_message: 'PRIVATE-STAFF-NOTE-456' },
+            { code: 'visa', label_key: 'documentVisa', required: false, status: 'approved' }
+        ]
+    };
+
+    const tr = renderStatusSummary(result, 'tr');
+    assert.ok(tr.includes('Sentetik Belge A, Sentetik Belge B'));
+    assert.equal(tr.split('Sentetik Belge A').length, 2, 'duplicate labels collapse');
+    assert.ok(tr.includes('Son tarih: 05.12.2026'));
+    assert.ok(tr.includes('Yeniden yüklemeniz istenen belge sayısı: 1'));
+    assert.ok(tr.includes(messages.documentPassport));
+    assert.equal(tr.includes('PRIVATE-STAFF-NOTE-456'), false);
+    assert.ok(tr.endsWith(NOTIFICATION_TIPS.tr));
+    assert.equal(extractStatusFromSummaryReply(tr, 'tr'), 'under_review');
+
+    for (const language of CHATBOT_LANGUAGES) {
+        const summary = renderStatusSummary(result, language);
+        assert.ok(summary.includes('Sentetik Belge B'), language);
+        assert.ok(summary.includes('05.12.2026'), language);
+        assert.ok(summary.length <= 1200, `${language} within reply limit`);
+        assert.equal(extractStatusFromSummaryReply(summary, language), 'under_review');
+    }
+
+    // Without requested documents the summary is unchanged.
+    const plain = renderStatusSummary({ found: true, application: { status: 'under_review' }, documents: [] }, 'tr');
+    assert.equal(plain.includes('Ofisin sizden istediği'), false);
+    assert.equal(plain.includes('Yeniden yüklemeniz'), false);
+});
+
+test('notFound text carries a privacy-safe draft-continue hint in all 5 languages without claiming a draft exists', () => {
+    const hints = {
+        tr: 'Başvuruma Devam Et',
+        en: 'Continue My Application',
+        ru: 'Продолжить заявку',
+        tk: 'Arzama dowam et',
+        ar: 'متابعة طلبي'
+    };
+    for (const language of ['tr', 'en', 'ru', 'tk', 'ar']) {
+        const text = getChatbotStatusFixedText('notFound', language);
+        assert.ok(text.includes(hints[language]), `${language} mentions the continue page`);
+        assert.equal(/\bdraft\b|taslak|черновик/iu.test(text), false, `${language} does not mention a draft`);
+    }
 });

@@ -82,6 +82,11 @@ async function safeReadFileContent(readFileText, file) {
     }
 }
 
+/** True for a readable PDF that yielded no text at all (typically a scanned/image-only PDF). */
+function isTextlessPdf(file, content) {
+    return isPdfFile(file) && content?.readFailed !== true && !(content?.text || '').trim();
+}
+
 function abortThumbnailTasks(items) {
     for (const item of items) {
         if (item?.kind === 'combined-pdf' && item.thumbnailAbortController) {
@@ -401,6 +406,15 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
             details.append(badge);
         }
         meta.append(name, details);
+        if (item.scannedPdfHint === true && item.assignedCode === '') {
+            const hint = doc.createElement('span');
+            hint.className = 'bulk-drop-scanned-hint';
+            hint.dataset.scannedPdfHint = 'true';
+            hint.textContent = item.splitSource && item.splitSource.pages.length >= 2
+                ? messages.scannedMultiPagePdfHint
+                : messages.scannedPdfHint;
+            meta.append(hint);
+        }
 
         const selectWrap = doc.createElement('div');
         selectWrap.className = 'bulk-drop-select-wrap';
@@ -473,6 +487,13 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
         });
         details.append(summarySpan);
         meta.append(combinedTitle, fileName, details);
+        if (item.scannedPdfHint === true && assignedPagesCount === 0) {
+            const hint = doc.createElement('span');
+            hint.className = 'bulk-drop-scanned-hint';
+            hint.dataset.scannedPdfHint = 'true';
+            hint.textContent = messages.combinedScannedPdfHint;
+            meta.append(hint);
+        }
 
         const pagesBodyId = `${instanceId}-pages-${item.id}`;
         const controls = doc.createElement('div');
@@ -799,7 +820,8 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
                         expanded: true,
                         pages: grouped.pages.map((page) => ({ ...page, thumbnailUrl: '' })),
                         thumbnailStatus: 'idle',
-                        thumbnailAbortController: null
+                        thumbnailAbortController: null,
+                        scannedPdfHint: isTextlessPdf(file, content)
                     });
                     continue;
                 }
@@ -823,7 +845,8 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
                         totalPageCount,
                         truncated: isTruncated,
                         pages: grouped.pages
-                    } : null
+                    } : null,
+                    scannedPdfHint: !grouped.singleSlot && isTextlessPdf(file, content)
                 });
                 continue;
             }
@@ -850,7 +873,8 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
                 file,
                 suggestedCode,
                 assignedCode: suggestedCode || '',
-                confidence: detection.confidence
+                confidence: detection.confidence,
+                scannedPdfHint: !suggestedCode && isTextlessPdf(file, content)
             });
         }
 
@@ -1042,8 +1066,7 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
                 continue;
             }
             item.pages = item.pages.filter((page) => !uploadedPages.has(page.pageNumber));
-            const hasRemainingAssignedPages = item.pages.some((page) => page.assignedCode !== '');
-            if (hasRemainingAssignedPages) {
+            if (item.pages.length > 0) {
                 nextItems.push(item);
             } else {
                 item.thumbnailAbortController?.abort();

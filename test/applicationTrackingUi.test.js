@@ -296,8 +296,8 @@ test('finalize refreshes owner tracking to waiting review while application stay
     assert.match(root.querySelector('.tracking-success-banner').textContent, /Belge yüklendi ve inceleme bekliyor/);
     assert.ok(root.querySelector('.tracking-card-success'), 'Persistent replacement success banner inside card must be present');
     assert.match(root.querySelector('.tracking-card-success-title').textContent, /Belge başarıyla yüklendi/);
-    assert.match(root.querySelector('.tracking-card-scan-status').textContent, /Güncel tarama durumu/);
-    assert.match(root.querySelector('.tracking-card-scan-status').textContent, /Güvenlik taraması bekleniyor/);
+    assert.match(root.querySelector('.tracking-card-scan-status').textContent, /Belge durumu/);
+    assert.match(root.querySelector('.tracking-card-scan-status').textContent, /Yüklendi — ofis tarafından incelenecektir/);
     assert.equal(root.querySelector('input[type="file"]'), null);
     document.defaultView.close();
 });

@@ -172,3 +172,31 @@ test('extractInquiryIdentifiers handles Turkish, Russian, and Arabic text around
         passportNumbers: ['P9876543']
     });
 });
+
+test('extractInquiryIdentifiers tolerates a lowercase-L typo for the leading I of ITU codes', () => {
+    for (const message of ['lTU-7K9M-4X2P', 'ltu 7k9m 4x2p', 'Kodum: lTU-7K9M-4X2P.']) {
+        assert.deepEqual(extractInquiryIdentifiers(message), {
+            referenceNumbers: ['ITU-7K9M-4X2P'],
+            studentNumbers: [],
+            passportNumbers: []
+        }, message);
+    }
+    // The typo is tolerated only at a word boundary.
+    assert.deepEqual(extractInquiryIdentifiers('multu-7K9M-4X2P').referenceNumbers, []);
+});
+
+test('extractInquiryIdentifiers reads student numbers glued to no / numara / numaram labels', () => {
+    for (const message of ['no:23050702090', 'No23050702090', 'numara23050702090', 'numaram23050702090', 'ogrenci no.23050702090']) {
+        assert.deepEqual(extractInquiryIdentifiers(message), {
+            referenceNumbers: [],
+            studentNumbers: ['23050702090'],
+            passportNumbers: []
+        }, message);
+    }
+    // Still ignores digits glued to other letters and over-long digit runs.
+    assert.deepEqual(extractInquiryIdentifiers('xno23050702090 and no1234567890123'), {
+        referenceNumbers: [],
+        studentNumbers: [],
+        passportNumbers: []
+    });
+});

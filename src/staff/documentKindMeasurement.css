@@ -2,6 +2,9 @@
 .doc-kind-measurement { margin: 8px 0 12px; padding: 12px 16px; border: 1px solid var(--card-border, #ddd); border-radius: 12px; background: var(--card-bg, #ffffff); box-shadow: 0 1px 3px rgb(0 0 0 / 6%); }
 .doc-kind-measurement > summary { cursor: pointer; font-weight: 600; }
 .doc-kind-measurement-intro { font-size: 0.85rem; color: var(--text-secondary, #555); margin: 8px 0; }
+.doc-kind-measurement-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin: 8px 0; }
+.doc-kind-measurement-date-field { display: grid; gap: 4px; font-size: 0.8rem; font-weight: 600; color: var(--text-secondary, #555); }
+.doc-kind-measurement-date-field input[type="date"] { padding: 5px 8px; border: 1px solid var(--card-border, #ccc); border-radius: 8px; background: var(--input-bg, var(--card-bg, #fff)); color: var(--text-primary, inherit); font: inherit; }
 .doc-kind-measurement-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
 .doc-kind-measurement-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; margin-top: 8px; }
 .doc-kind-measurement-table th, .doc-kind-measurement-table td { padding: 4px 8px; border-bottom: 1px solid var(--border-color, #eee); text-align: left; }
