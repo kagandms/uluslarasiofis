@@ -1451,8 +1451,14 @@ test('successful submit shows the inline rating widget in the success modal and 
     assert.equal(saved.length, 1);
     assert.equal(saved[0].rating, 4);
     assert.ok(document.querySelector('[data-submission-notice="true"]'), 'modal stays open after saving');
-    document.querySelector('[data-submission-notice-close="true"]').click();
+    assert.ok(notice.querySelector('.submission-notice-pdf [data-action="download-application-pdf"]'), 'PDF download is embedded');
+    const closeButton = document.querySelector('[data-submission-notice-close="true"]');
+    assert.equal(closeButton.textContent, 'Ana sayfaya dön');
+    let destination = null;
+    state.navigateHome = (path) => { destination = path; };
+    closeButton.click();
     assert.equal(document.querySelector('[data-submission-notice="true"]'), null);
+    assert.equal(destination, '/');
     document.defaultView.close();
 });
 

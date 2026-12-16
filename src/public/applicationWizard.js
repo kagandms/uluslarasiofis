@@ -2339,6 +2339,10 @@ async function submitApplication(root, state, api) {
                 email: state.application.student_email,
                 locale: noticeLocale,
                 ratingSection,
+                pdfControl: createApplicationPdfDownloadControl(
+                    root.ownerDocument, state.application, readMessages(root.ownerDocument), 'submission-notice-pdf-control'
+                ),
+                onGoHome: () => state.navigateHome?.('/'),
                 onGoToRating: () => {
                     const rating = root.querySelector('.application-rating');
                     rating?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });

@@ -59,57 +59,57 @@ const SUBMISSION_NOTICE_MESSAGES = Object.freeze({
     tr: {
         badge: 'Başvuru tamamlandı',
         title: 'Başvurunuz başarıyla tamamlandı!',
-        lead: 'Tebrikler, ben Topi! Başvurunuz ofisimize güvenle ulaştı. Takip numaranızı kaydetmeyi unutmayın.',
+        lead: 'Başvurunuz ofisimize ulaştı. Takip kodunuzu saklayın.',
         nextSteps: [
-            'Başka bir işlem yapmanıza gerek yoktur; evraklarınız sizde kalacaktır (ofise elden teslim etmenize gerek yok).',
-            'Mesajlarınızı takip etmeniz ve haftada birkaç kez siteye takip kodunuz ve öğrenci numaranızla girip başvuru durumunuzu sorgulamanız yeterlidir.'
+            'Başka işlem gerekmez; evraklarınız sizde kalır.',
+            'Mesajlarınızı takip edip haftada birkaç kez kodunuzla durumunuzu sorgulamanız yeterlidir.'
         ],
         numberLabel: 'Başvuru numaranız', copy: 'Kopyala', copied: 'Kopyalandı',
-        rate: 'Değerlendirme bırak', close: 'Onay ekranına geç'
+        rate: 'Değerlendirme bırak', close: 'Ana sayfaya dön'
     },
     en: {
         badge: 'Application complete',
         title: 'Your application is complete!',
-        lead: 'Congratulations, I am Topi! Your application has safely reached our office. Do not forget to save your tracking number.',
+        lead: 'Your application reached our office. Keep your tracking code safe.',
         nextSteps: [
-            'No further action is needed; keep your original documents with you (you do not need to hand them in at the office).',
-            'Simply check your messages and sign in to the site a few times a week with your tracking code and student number to follow your status.'
+            'No further action is needed; keep your original documents.',
+            'Check your messages and check your status online a few times a week with your code.'
         ],
         numberLabel: 'Your application number', copy: 'Copy', copied: 'Copied',
-        rate: 'Leave a rating', close: 'Go to confirmation'
+        rate: 'Leave a rating', close: 'Back to home'
     },
     ru: {
         badge: 'Заявка завершена',
         title: 'Ваша заявка успешно завершена!',
-        lead: 'Поздравляю, я Топи! Ваша заявка благополучно дошла до нашего офиса. Не забудьте сохранить номер для отслеживания.',
+        lead: 'Ваша заявка поступила в офис. Сохраните код отслеживания.',
         nextSteps: [
-            'Больше ничего делать не нужно; оригиналы документов остаются у вас (приносить их в офис не требуется).',
-            'Достаточно следить за сообщениями и пару раз в неделю проверять статус заявки на сайте по коду отслеживания и номеру студента.'
+            'Больше ничего делать не нужно; документы остаются у вас.',
+            'Следите за сообщениями и пару раз в неделю проверяйте статус на сайте по коду.'
         ],
         numberLabel: 'Номер вашей заявки', copy: 'Копировать', copied: 'Скопировано',
-        rate: 'Оставить отзыв', close: 'Перейти к подтверждению'
+        rate: 'Оставить отзыв', close: 'На главную'
     },
     tk: {
         badge: 'Arza tamamlandy',
         title: 'Arzaňyz üstünlikli tamamlandy!',
-        lead: 'Gutlaýaryn, men Topi! Arzaňyz ofisimize ygtybarly ýetdi. Yzarlaýyş belgiňizi saklamagy unutmaň.',
+        lead: 'Arzaňyz ofisimize ýetdi. Yzarlaýyş koduňyzy saklaň.',
         nextSteps: [
-            'Başga hiç hili amal etmegiňiz gerek däl; resminamalaryňyz özüňizde galar (ofise elden tabşyrmak gerek däl).',
-            'Habarlaryňyzy yzarlamagyňyz we hepdede birnäçe gezek saýta yzarlaýyş koduňyz hem talyp belgiňiz bilen girip ýagdaýyny barlamagyňyz ýeterlikdir.'
+            'Başga amal gerek däl; resminamalaryňyz özüňizde galar.',
+            'Habarlaryňyzy yzarlaň we hepdede birnäçe gezek koduňyz bilen ýagdaýyňyzy barlaň.'
         ],
         numberLabel: 'Arza belgiňiz', copy: 'Göçür', copied: 'Göçürildi',
-        rate: 'Baha ber', close: 'Tassyklama ekranyna geç'
+        rate: 'Baha ber', close: 'Baş sahypa dolan'
     },
     ar: {
         badge: 'اكتمل الطلب',
         title: 'تم إكمال طلبك بنجاح!',
-        lead: 'تهانينا، أنا توبي! وصل طلبك إلى مكتبنا بأمان. لا تنس حفظ رقم المتابعة.',
+        lead: 'وصل طلبك إلى مكتبنا. احتفظ برمز المتابعة.',
         nextSteps: [
-            'لا حاجة لأي إجراء آخر؛ ستبقى مستنداتك الأصلية معك (لا داعي لتسليمها إلى المكتب).',
-            'يكفي متابعة رسائلك والدخول إلى الموقع عدة مرات في الأسبوع برمز المتابعة ورقم الطالب للتحقق من حالة طلبك.'
+            'لا حاجة لأي إجراء آخر؛ احتفظ بمستنداتك معك.',
+            'تابع رسائلك وتحقق من حالة طلبك عبر الموقع برمزك عدة مرات أسبوعياً.'
         ],
         numberLabel: 'رقم طلبك', copy: 'نسخ', copied: 'تم النسخ',
-        rate: 'اترك تقييماً', close: 'الانتقال إلى شاشة التأكيد'
+        rate: 'اترك تقييماً', close: 'العودة للرئيسية'
     }
 });
 
@@ -155,7 +155,10 @@ const STYLES = `
 .submission-notice-next li::before{content:"";position:absolute;inset-inline-start:.1rem;top:.5em;width:.4rem;height:.4rem;border-radius:50%;background:#15803d}
 .submission-notice-rating .application-rating.is-compact{gap:.35rem;padding:.65rem .85rem;margin-block:0}
 .submission-notice-rating .application-rating.is-compact h4{font-size:.98rem}
-.submission-notice-rating .application-rating.is-compact .application-rating-intro{font-size:.82rem;line-height:1.3}
+.submission-notice-rating .application-rating.is-compact .application-rating-intro{display:none}
+.submission-notice-pdf .application-pdf-required-note{display:none}
+.submission-notice-pdf .application-pdf-download-control{display:grid;gap:.3rem}
+.submission-notice-pdf [data-action="download-application-pdf"]{width:100%;justify-content:center}
 .submission-notice-rating .application-rating.is-compact .rating-stars-control{--rating-star-size:1.85rem}
 .submission-notice-rating .application-rating.is-compact textarea{min-height:3.1rem}
 .submission-notice-rating .application-rating.is-compact h4,
@@ -288,11 +291,11 @@ export function showReferenceNumberNotice(document, { referenceNumber, email = '
 /**
  * Başvuru gönderildiğinde Topi'nin tebrik ve değerlendirme daveti penceresini açar.
  * @param {Document} document Sayfa belgesi.
- * @param {{referenceNumber: string, email?: string, locale?: string, ratingSection?: HTMLElement|null, onGoToRating?: () => void, onClose?: () => void}} options Numara, e-posta, dil, gömülü değerlendirme bölümü ve işlevler.
+ * @param {{referenceNumber: string, email?: string, locale?: string, pdfControl?: HTMLElement|null, ratingSection?: HTMLElement|null, onGoToRating?: () => void, onGoHome?: () => void, onClose?: () => void}} options Numara, e-posta, dil, PDF indirme denetimi, gömülü değerlendirme bölümü ve işlevler.
  * @returns {{close: () => void}|null} Pencereyi kapatma tutamacı; numara yoksa `null`.
  */
 export function showSubmissionSuccessNotice(document, {
-    referenceNumber, email = '', locale = 'tr', ratingSection = null, onGoToRating, onClose
+    referenceNumber, email = '', locale = 'tr', pdfControl = null, ratingSection = null, onGoToRating, onGoHome, onClose
 } = {}) {
     if (!document?.body || !referenceNumber) return null;
     const texts = SUBMISSION_NOTICE_MESSAGES[locale] || SUBMISSION_NOTICE_MESSAGES.tr;
@@ -385,7 +388,14 @@ export function showSubmissionSuccessNotice(document, {
     }
     footer.append(closeButton);
 
-    body.append(codeRow, nextList);
+    body.append(codeRow);
+    if (pdfControl) {
+        const pdfSlot = document.createElement('div');
+        pdfSlot.className = 'submission-notice-pdf';
+        pdfSlot.append(pdfControl);
+        body.append(pdfSlot);
+    }
+    body.append(nextList);
     if (ratingSection) {
         const ratingSlot = document.createElement('div');
         ratingSlot.className = 'submission-notice-rating';
@@ -405,7 +415,12 @@ export function showSubmissionSuccessNotice(document, {
         callback?.();
     }
     rateButton?.addEventListener('click', () => close(onGoToRating));
-    closeButton.addEventListener('click', () => close());
+    // Düğme ana sayfaya döndürür; Escape yalnız kapatır, böylece arkadaki onay ekranına bakılabilir.
+    closeButton.addEventListener('click', () => {
+        const wasOpen = !closed;
+        close();
+        if (wasOpen) onGoHome?.();
+    });
     overlay.addEventListener('keydown', (event) => {
         if (event.key === 'Escape') close();
     });

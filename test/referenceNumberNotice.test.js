@@ -83,8 +83,9 @@ test('submission notice renders in all five locales with RTL only for Arabic', (
         assert.ok(nextItems.every((text) => text.length > 20), locale);
         nextSets.add(nextItems.join('|'));
         if (locale === 'tr') {
-            assert.match(nextItems[0], /evraklarınız sizde kalacaktır/u);
+            assert.match(nextItems[0], /evraklarınız sizde kalır/u);
             assert.match(nextItems[1], /haftada birkaç kez/u);
+            assert.equal(overlay.querySelector('[data-submission-notice-close="true"]').textContent, 'Ana sayfaya dön');
         }
         assert.ok(overlay.querySelector('.submission-notice-code-row [data-submission-notice-copy="true"]'));
         assert.equal(overlay.querySelector('[data-submission-notice-rate="true"]'), null);
@@ -178,14 +179,39 @@ test('submission notice rate calls onGoToRating and close calls onClose, each on
     assert.deepEqual(calls, ['rate', 'close']);
 });
 
-test('Escape closes the submission notice and calls onClose', (context) => {
+test('Escape closes the submission notice and calls onClose without going home', (context) => {
     const document = createDocument(context);
     let closed = 0;
-    showSubmissionSuccessNotice(document, { referenceNumber: 'ITU-ABCD-2345', locale: 'ru', onClose: () => { closed += 1; } });
+    let home = 0;
+    showSubmissionSuccessNotice(document, {
+        referenceNumber: 'ITU-ABCD-2345', locale: 'ru', onClose: () => { closed += 1; }, onGoHome: () => { home += 1; }
+    });
     document.querySelector('[data-submission-notice]')
         .dispatchEvent(new document.defaultView.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     assert.equal(document.querySelector('[data-submission-notice]'), null);
     assert.equal(closed, 1);
+    assert.equal(home, 0);
+});
+
+test('submission notice footer button closes and goes home; pdfControl is mounted under the code row', (context) => {
+    const document = createDocument(context);
+    let home = 0;
+    const pdfControl = document.createElement('div');
+    pdfControl.className = 'application-pdf-download-control';
+    pdfControl.innerHTML = '<button type="button" data-action="download-application-pdf">PDF</button>';
+    showSubmissionSuccessNotice(document, {
+        referenceNumber: 'ITU-ABCD-2345', locale: 'tr', pdfControl, onGoHome: () => { home += 1; }
+    });
+    const overlay = document.querySelector('[data-submission-notice]');
+    const slot = overlay.querySelector('.submission-notice-pdf');
+    assert.ok(slot.contains(pdfControl));
+    assert.equal(slot.previousElementSibling.className, 'submission-notice-code-row');
+    const css = document.getElementById('reference-number-notice-styles').textContent;
+    assert.match(css, /\.submission-notice-pdf \.application-pdf-required-note\{display:none\}/u);
+    assert.match(css, /\.application-rating-intro\{display:none\}/u);
+    overlay.querySelector('[data-submission-notice-close="true"]').click();
+    assert.equal(document.querySelector('[data-submission-notice]'), null);
+    assert.equal(home, 1);
 });
 
 test('Escape closes the notice', (context) => {
