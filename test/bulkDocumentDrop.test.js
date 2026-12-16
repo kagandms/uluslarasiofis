@@ -746,3 +746,26 @@ test('shows a non-blocking scanned-PDF hint only on unmatched PDFs that are read
     assert.equal(hintFor('bozuk.pdf'), null, 'readFailed PDFs keep the existing warning instead of the hint');
     controller.destroy();
 });
+
+test('multi-page textless PDF shows the split hint with the split-pages button, and the hint goes away once a box is chosen', async (context) => {
+    const { window, mount } = createDom(context);
+    const controller = mountBulkDocumentDrop(mount, {
+        requirements: SAMPLE_REQUIREMENTS,
+        locale: 'tr',
+        readFileText: async () => ({ pageCount: 3, pageTexts: ['', '', ''] })
+    });
+
+    await controller.addFiles([makeFile(window, 'taranmis-cok.pdf')]);
+
+    const row = mount.querySelector('[data-group="unmatched"] .bulk-drop-item');
+    const hint = row.querySelector('[data-scanned-pdf-hint]');
+    assert.equal(hint.textContent, BULK_DOCUMENT_DROP_MESSAGES.tr.scannedMultiPagePdfHint);
+    assert.match(hint.textContent, /Sayfaları ayrı kutulara böl/);
+    assert.ok(row.querySelector('[data-action="split-pages"]'));
+
+    const select = row.querySelector('[data-bulk-select]');
+    select.value = 'passport';
+    select.dispatchEvent(new window.Event('change', { bubbles: true }));
+    assert.equal(mount.querySelector('[data-scanned-pdf-hint]'), null);
+    controller.destroy();
+});

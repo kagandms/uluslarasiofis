@@ -410,7 +410,9 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
             const hint = doc.createElement('span');
             hint.className = 'bulk-drop-scanned-hint';
             hint.dataset.scannedPdfHint = 'true';
-            hint.textContent = messages.scannedPdfHint;
+            hint.textContent = item.splitSource && item.splitSource.pages.length >= 2
+                ? messages.scannedMultiPagePdfHint
+                : messages.scannedPdfHint;
             meta.append(hint);
         }
 

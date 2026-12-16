@@ -2,6 +2,22 @@ import { DETECTION_CONFIDENCE_THRESHOLD } from '../shared/documentKindDetector.j
 
 export const MAX_COMBINED_PDF_PAGES = 60;
 
+// Inherently 1-2 page documents: a long PDF where only one of these is readable is a bundle, not one document.
+export const SHORT_SINGLE_DOCUMENT_KINDS = new Set([
+    'student_certificate',
+    'residence_permit_fee',
+    'uets',
+    'dormitory_tax_certificate',
+    'address_dormitory',
+    'address_residence_certificate',
+    'host_residence_certificate',
+    'residence_card',
+    'address_numbering',
+    'address_dask',
+    'address_title_deed',
+    'home_utility_bill'
+]);
+
 /**
  * Resolves a detected document kind onto an application's available requirement slot codes.
  *
@@ -168,7 +184,15 @@ export function groupDetectedPages(pageDetections, { requirementCodes } = {}) {
         };
     }
     const detectedPages = normalized.filter((page) => page.detectedSlot);
-    if (readableKinds.size === 1 && detectedPages.length > 0) {
+    const unreadableCount = normalized.length - detectedPages.length;
+    const onlyKind = detectedPages[0]?.detectedKind;
+    // A long bundle where only a short (1-2 page) document or a small minority of pages is readable must not be
+    // swallowed into that one slot: only the detected pages are assigned, the rest stay for manual selection.
+    const looksLikeBundle = detectedPages.length > 0 && (
+        (SHORT_SINGLE_DOCUMENT_KINDS.has(onlyKind) && normalized.length >= 3)
+        || (normalized.length >= 6 && unreadableCount >= 4 && detectedPages.length * 2 < normalized.length)
+    );
+    if (readableKinds.size === 1 && detectedPages.length > 0 && !looksLikeBundle) {
         const onlySlot = detectedPages[0].detectedSlot;
         return {
             isCombined: false,

@@ -250,6 +250,15 @@
     font-weight: 700;
 }
 
+.bulk-drop-scanned-hint {
+    display: block;
+    margin-top: 0.2rem;
+    color: #8a5a00;
+    font-size: 0.8rem;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+}
+
 .bulk-drop-select-wrap {
     display: grid;
     gap: 0.25rem;
