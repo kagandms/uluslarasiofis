@@ -13,14 +13,13 @@ import { openTebligatDialog } from '../ui/tebligatDialog.js';
 import { canPrintTebligat } from '../shared/tebligatPage.js';
 import {
     ACADEMIC_TERM_ALL,
-    buildAcademicTermFilterOptions,
     createAcademicTermEditSelect,
+    createAcademicTermPicker,
     createApplicationQueueFilters,
     PRE_REVIEW_FILTER_OPTIONS,
     splitNoteStatus
 } from './application-queue-filters.js';
 import {
-    createAcademicTermSummaryBar,
     createPreReviewBadge,
     createStatusWithMigrationBadge,
     createStatusWithPreReviewBadge,
@@ -33,7 +32,6 @@ import { currentIstanbulYear } from '../shared/istanbulYear.js';
 import { requestGocnetCorrection } from './gocnet-correction-dialog.js';
 import { createRecordNoteButton, loadTableRecordNotes } from './record-note.js';
 import { confirmPermanentDelete, formatPermanentDeleteError } from './permanentDeleteDialog.js';
-import { createDocumentKindMeasurementPanel } from './documentKindMeasurement.js';
 import {
     createMissingDocumentDetailBanner,
     formatIstanbulDateTime,
@@ -192,15 +190,15 @@ function buildQueueQuery(query) {
     };
 }
 
-/** Reads every queue filter control of the online search form, including the Dönem select. */
-function readSearchFormQuery(form) {
+/** Reads every queue filter control of the online search form; the Dönem filter lives in the picker, so it is passed in. */
+function readSearchFormQuery(form, academicTerm = ACADEMIC_TERM_ALL) {
     const query = {
         q: form.querySelector('[name="q"]').value,
         status: form.elements.namedItem('status').value,
         from_date: form.elements.namedItem('from_date').value,
         to_date: form.elements.namedItem('to_date').value,
         pre_review: form.elements.namedItem('pre_review').value,
-        academic_term: form.elements.namedItem('academic_term')?.value || ACADEMIC_TERM_ALL
+        academic_term: academicTerm || ACADEMIC_TERM_ALL
     };
     if (form.elements.namedItem('reminder')?.checked) query.reminder = 'due';
     return query;
@@ -211,16 +209,16 @@ function createSearchForm(document, state, onSubmit, onChange) {
         query: state.query,
         statusOptions: STATUS_FILTERS,
         preReviewOptions: PRE_REVIEW_FILTER_OPTIONS,
-        termOptions: buildAcademicTermFilterOptions(state.termCounts, state.query.academic_term || ACADEMIC_TERM_ALL),
         idPrefix: 'staff-application',
         disabled: state.loading,
         searchPlaceholder: 'ITU takip kodu, öğrenci no, telefon, ad, soyad veya pasaport no',
         onSubmit
     });
     const search = form.querySelector('[name="q"]');
-    search.addEventListener('input', () => onChange(readSearchFormQuery(form), true));
+    const currentTerm = () => state.query.academic_term || ACADEMIC_TERM_ALL;
+    search.addEventListener('input', () => onChange(readSearchFormQuery(form, currentTerm()), true));
     form.querySelectorAll('select, input[type="date"], input[type="checkbox"]').forEach(input => {
-        input.addEventListener('change', () => onChange(readSearchFormQuery(form), false));
+        input.addEventListener('change', () => onChange(readSearchFormQuery(form, currentTerm()), false));
     });
     return form;
 }
@@ -704,19 +702,16 @@ function renderQueue(root, state, handlers) {
     const batchBar = handlers.canRunBatchPreReview && state.result?.items?.length > 0
         ? createBatchPreReviewBar(document, state, handlers) : null;
     if (batchBar) panel.append(batchBar);
-    if (handlers.documentKindMeasurementPanel) panel.append(handlers.documentKindMeasurementPanel);
     if (state.query.status === 'migration' && handlers.onBulkMigrationExport) {
         panel.append(createMigrationBulkExportAction(document, state, handlers.onBulkMigrationExport));
         if (state.bulkExportReport) panel.append(createMigrationBulkExportReport(document, state.bulkExportReport));
     }
-    if (Array.isArray(state.termCounts) && state.termCounts.length > 0) {
-        // A pill keeps what is typed in the other filters and replaces only the Dönem.
-        panel.append(createAcademicTermSummaryBar(document, {
-            termCounts: state.termCounts,
-            activeTerm: state.query.academic_term || ACADEMIC_TERM_ALL,
-            onSelect: (term) => handlers.onSearch({ ...readSearchFormQuery(searchForm), academic_term: term })
-        }));
-    }
+    // A pick keeps what is typed in the other filters and replaces only the Dönem.
+    panel.append(createAcademicTermPicker(document, {
+        termCounts: state.termCounts,
+        activeTerm: state.query.academic_term || ACADEMIC_TERM_ALL,
+        onSelect: (term) => handlers.onSearch(readSearchFormQuery(searchForm, term))
+    }));
     if (state.loading && !state.result) {
         panel.append(createText(document, 'p', 'staff-applications-state', 'Başvurular yükleniyor…'));
     } else if (state.error) {
@@ -1702,16 +1697,6 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
     const canRunPreReview = typeof api?.createArchiveManifest === 'function' && typeof api?.readArchiveFile === 'function'
         && typeof api?.savePreReview === 'function';
     const canRunBatchPreReview = typeof api?.getApplication === 'function' && canRunPreReview;
-    // Created once so a running measurement survives queue re-renders.
-    const documentKindMeasurementPanel = canRunBatchPreReview && typeof api?.queryApplications === 'function'
-        ? createDocumentKindMeasurementPanel(document, {
-            api,
-            loadPdfJs: async () => {
-                if (!document.defaultView.pdfjsLib?.getDocument) await import('./pdfjs-bootstrap.js');
-                return document.defaultView.pdfjsLib;
-            }
-        })
-        : null;
     const batchItemDelayMs = Number.isFinite(services?.batchPreReviewItemDelayMs)
         ? services.batchPreReviewItemDelayMs
         : BATCH_PRE_REVIEW_ITEM_DELAY_MS;
@@ -1779,7 +1764,6 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             onSpreadsheetTransfer: transferApplicationToSpreadsheet, onGocnetTransfer: checkGocnetTransfer,
             onBulkMigrationExport: exportMigrationApplications,
             canRunBatchPreReview,
-            documentKindMeasurementPanel,
             onRunBatchPreReview: runBatchPreReviewManually, onStopBatchPreReview: stopBatchPreReview,
             onClosePreview: closePreview,
             onRetryPreview: () => openPreview(state.preview?.document, previewApplicationId),

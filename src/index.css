@@ -3104,34 +3104,6 @@ body.dark-mode .staff-scanner-failure-item.is-danger {
     }
 }
 
-/* Dönem (academic term) filter. Two variants, both sized so "Tüm durumlar" / "Tüm dönemler" stay on one line:
-   - Physical queue (6 controls + reminder chip, no Ön Kontrol): 6 columns at ≥1360px, 3 at 901–1359px,
-     2 at ≤900px and 1 at ≤600px (the media blocks below).
-   - Online queue (7 controls + reminder chip, with Ön Kontrol): 4 equal columns above 900px, giving two rows:
-     Başvuru ara | Durum | Dönem | Ön Kontrol / Başlangıç | Bitiş | Filtrele | Hatırlatma. */
-@media (min-width: 1360px) {
-    .staff-applications-filters.has-academic-term-filter:not(.has-pre-review-filter) {
-        grid-template-columns: minmax(200px, 2fr) repeat(4, minmax(150px, 1fr)) auto;
-    }
-}
-
-@media (min-width: 901px) and (max-width: 1359px) {
-    .staff-applications-filters.has-academic-term-filter:not(.has-pre-review-filter) {
-        grid-template-columns: repeat(3, minmax(150px, 1fr));
-    }
-}
-
-@media (min-width: 901px) {
-    .staff-applications-filters.has-academic-term-filter.has-pre-review-filter {
-        grid-template-columns: repeat(4, minmax(150px, 1fr));
-    }
-
-    /* Chip ikinci satırın 4. hücresine yerleşir; tam satır kaplamaz (missingDocuments.css'teki 1 / -1 geçersiz kılınır). */
-    .staff-applications-filters.has-academic-term-filter.has-pre-review-filter .physical-filter-reminder {
-        grid-column: auto;
-    }
-}
-
 /* Dönem inline editor form: same layout as .staff-detail-edit-form (home.css), under its own class so the
    text field editor's selector never matches the Dönem row. */
 .staff-term-edit-form {
@@ -3141,68 +3113,183 @@ body.dark-mode .staff-scanner-failure-item.is-danger {
     width: 100%;
 }
 
-/* Dönem özet çubuğu: compact pills above the queue table; the active filter term is filled burgundy. */
-.staff-term-summary-bar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.45rem;
+/* Dönem picker: one compact trigger pill above the queue table that opens a floating listbox. */
+.staff-term-picker {
+    position: relative;
+    display: inline-block;
     margin: 0.5rem 0 0.75rem;
 }
 
-.staff-term-chip {
+.staff-term-picker-trigger {
     display: inline-flex;
     align-items: center;
-    min-height: 32px;
-    padding: 0.3rem 0.8rem;
+    gap: 0.5rem;
+    min-height: 36px;
+    padding: 0.35rem 0.75rem;
     border-radius: 999px;
     border: 1px solid var(--card-border);
     background: var(--card-bg);
     color: var(--text-primary);
     font: inherit;
     font-size: 0.85rem;
-    font-weight: 600;
     line-height: 1.2;
     white-space: nowrap;
     cursor: pointer;
-    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.staff-term-chip:hover,
-.staff-term-chip:focus-visible {
+.staff-term-picker-trigger:hover,
+.staff-term-picker-trigger:focus-visible,
+.staff-term-picker.is-open .staff-term-picker-trigger {
     border-color: var(--accent, #7e1830);
 }
 
-.staff-term-chip.is-active {
-    background: var(--accent, #7e1830);
-    border-color: var(--accent, #7e1830);
-    color: #ffffff;
+.staff-term-picker-trigger:focus-visible {
+    outline: 2px solid rgb(var(--accent-rgb, 126 24 48) / 40%);
+    outline-offset: 2px;
 }
 
-body.dark-mode .staff-term-chip.is-active {
-    background: rgb(var(--accent-rgb, 126 24 48) / 85%);
+.staff-term-picker-trigger.is-filtered {
     border-color: var(--accent, #7e1830);
-    color: #ffffff;
+    background: rgb(var(--accent-rgb, 126 24 48) / 8%);
 }
 
-@media (max-width: 900px) {
-    .staff-applications-filters.has-academic-term-filter,
-    .staff-applications-filters.has-academic-term-filter.has-pre-review-filter {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
+body.dark-mode .staff-term-picker-trigger.is-filtered {
+    background: rgb(var(--accent-rgb, 126 24 48) / 22%);
+}
+
+.staff-term-picker-icon {
+    flex: none;
+    opacity: 0.75;
+}
+
+.staff-term-picker-caption {
+    color: var(--text-secondary, #6b7280);
+    font-weight: 500;
+}
+
+.staff-term-picker-value {
+    font-weight: 700;
+}
+
+.staff-term-picker-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.5rem;
+    padding: 0.05rem 0.45rem;
+    border-radius: 999px;
+    background: rgb(var(--accent-rgb, 126 24 48) / 12%);
+    color: var(--accent, #7e1830);
+    font-size: 0.75rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+body.dark-mode .staff-term-picker-badge {
+    background: rgb(var(--accent-rgb, 126 24 48) / 30%);
+    color: #f3d7de;
+}
+
+.staff-term-picker-chevron {
+    flex: none;
+    opacity: 0.7;
+    transition: transform 0.18s ease;
+}
+
+.staff-term-picker.is-open .staff-term-picker-chevron {
+    transform: rotate(180deg);
+}
+
+.staff-term-picker-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    z-index: 40;
+    min-width: 260px;
+    max-height: min(60vh, 380px);
+    overflow-y: auto;
+    padding: 0.35rem;
+    border-radius: 14px;
+    border: 1px solid var(--card-border);
+    background: var(--card-bg);
+    box-shadow: 0 1px 2px rgb(15 23 42 / 6%), 0 10px 28px rgb(15 23 42 / 14%);
+    backdrop-filter: blur(10px);
+}
+
+.staff-term-picker-menu[hidden] {
+    display: none;
+}
+
+body.dark-mode .staff-term-picker-menu {
+    box-shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 12px 32px rgb(0 0 0 / 50%);
+}
+
+.staff-term-picker-header {
+    padding: 0.4rem 0.65rem 0.3rem;
+    color: var(--text-secondary, #6b7280);
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.staff-term-picker-option {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+    padding: 0.5rem 0.65rem;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 0.875rem;
+    text-align: left;
+    cursor: pointer;
+}
+
+.staff-term-picker-option:hover,
+.staff-term-picker-option:focus-visible {
+    background: rgb(var(--accent-rgb, 126 24 48) / 8%);
+    outline: none;
+}
+
+.staff-term-picker-option.is-active {
+    background: rgb(var(--accent-rgb, 126 24 48) / 12%);
+    font-weight: 700;
+}
+
+body.dark-mode .staff-term-picker-option:hover,
+body.dark-mode .staff-term-picker-option:focus-visible {
+    background: rgb(var(--accent-rgb, 126 24 48) / 20%);
+}
+
+body.dark-mode .staff-term-picker-option.is-active {
+    background: rgb(var(--accent-rgb, 126 24 48) / 28%);
+}
+
+.staff-term-picker-check {
+    flex: none;
+    width: 1rem;
+    color: var(--accent, #7e1830);
+    font-weight: 800;
+    text-align: center;
+}
+
+body.dark-mode .staff-term-picker-check {
+    color: #f3d7de;
+}
+
+.staff-term-picker-option-label {
+    flex: 1;
+    min-width: 0;
 }
 
 @media (max-width: 600px) {
-    /* :not(...) raises specificity above physical-intake.css's 900px 2-column rule (same 0,2,0 otherwise). */
-    .staff-applications-filters.has-academic-term-filter:not(.has-pre-review-filter),
-    .staff-applications-filters.has-academic-term-filter.has-pre-review-filter {
-        grid-template-columns: minmax(0, 1fr);
-    }
-
-    .staff-term-summary-bar {
-        flex-wrap: nowrap;
-        overflow-x: auto;
-        padding-bottom: 0.25rem;
+    .staff-term-picker-menu {
+        min-width: min(260px, calc(100vw - 2rem));
     }
 }
 

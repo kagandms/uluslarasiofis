@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { test } from 'node:test';
 import { initializeStaffApplicationsManager } from '../src/staff/applicationsManager.js';
-import { buildAcademicTermFilterOptions, createApplicationQueueFilters } from '../src/staff/application-queue-filters.js';
+import { buildAcademicTermFilterOptions, createAcademicTermPicker, createApplicationQueueFilters } from '../src/staff/application-queue-filters.js';
 import { renderPhysicalIntakes } from '../src/staff/physical-intake-view.js';
 import { createPhysicalIntakeClient } from '../src/staff/physical-intake-client.js';
 import { initWorkspaceNavigation } from '../src/ui/workspaceNavigation.js';
@@ -43,12 +43,97 @@ function createQueuePayload(items, totalItems = items.length) {
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
-const pillLabels = (bar) => [...bar.querySelectorAll('button.staff-term-chip')].map((pill) => pill.textContent);
 const termSelect = (root) => root.querySelector('.staff-applications-filters select[name="academic_term"]');
 const findDetailItem = (root, label) => [...root.querySelectorAll('.staff-application-detail-item')]
     .find((item) => item.querySelector('dt')?.textContent === label);
 
-test('createApplicationQueueFilters renders a Dönem select that defaults to all and submits the chosen term', () => {
+const trigger = (root) => root.querySelector('.staff-term-picker-trigger');
+const menu = (root) => root.querySelector('.staff-term-picker-menu');
+const optionTerms = (root) => [...root.querySelectorAll('.staff-term-picker-option')].map((option) => option.dataset.academicTerm);
+const optionByTerm = (root, term) => root.querySelector(`.staff-term-picker-option[data-academic-term="${term}"]`);
+
+test('createAcademicTermPicker always renders, shows counts, and cleans up its document listeners', () => {
+    const dom = new JSDOM('<main></main>');
+    const { document } = dom.window;
+    const picked = [];
+    const referenceDate = new Date('2026-12-16T12:00:00Z');
+
+    const empty = createAcademicTermPicker(document, { termCounts: [], referenceDate, onSelect: (term) => picked.push(term) });
+    document.body.append(empty);
+    assert.equal(empty.querySelector('.staff-term-picker-badge'), null);
+    assert.equal(empty.querySelector('.staff-term-picker-value').textContent, 'Tüm dönemler');
+    assert.ok(empty.querySelectorAll('.staff-term-picker-option').length > 1);
+    empty.remove();
+
+    const picker = createAcademicTermPicker(document, { termCounts: TERM_COUNTS, activeTerm: '2026-2027-fall', referenceDate, onSelect: (term) => picked.push(term) });
+    document.body.append(picker);
+    const button = picker.querySelector('.staff-term-picker-trigger');
+    const listbox = picker.querySelector('.staff-term-picker-menu');
+    assert.equal(button.getAttribute('aria-haspopup'), 'listbox');
+    assert.equal(button.getAttribute('aria-expanded'), 'false');
+    assert.equal(button.dataset.action, 'toggle-academic-term-menu');
+    assert.equal(button.querySelector('svg[aria-hidden="true"]').getAttribute('stroke'), 'currentColor');
+    assert.ok(button.classList.contains('is-filtered'));
+    assert.equal(button.querySelector('.staff-term-picker-value').textContent, '2026-2027 Güz');
+    assert.equal(button.querySelector('.staff-term-picker-badge').textContent, '42');
+    assert.equal(listbox.hidden, true);
+    assert.equal(listbox.getAttribute('role'), 'listbox');
+    assert.equal(picker.querySelector('.staff-term-picker-option.is-active').dataset.academicTerm, '2026-2027-fall');
+    assert.equal(picker.querySelector('.staff-term-picker-option[data-academic-term="all"] .staff-term-picker-badge').textContent, '49');
+
+    // Escape closes; the outside-click listener is gone afterwards (a later click must not throw or reopen).
+    button.click();
+    assert.equal(button.getAttribute('aria-expanded'), 'true');
+    assert.equal(listbox.hidden, false);
+    document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.equal(button.getAttribute('aria-expanded'), 'false');
+    assert.equal(listbox.hidden, true);
+
+    button.click();
+    document.body.click();
+    assert.equal(listbox.hidden, true);
+
+    // A disconnected picker closes itself on the next document event instead of lingering.
+    button.click();
+    picker.remove();
+    document.body.click();
+    assert.equal(listbox.hidden, true);
+
+    const second = createAcademicTermPicker(document, { termCounts: TERM_COUNTS, referenceDate, onSelect: (term) => picked.push(term) });
+    document.body.append(second);
+    second.querySelector('.staff-term-picker-trigger').click();
+    second.querySelector('[data-academic-term="2026-2027-spring"]').click();
+    assert.deepEqual(picked, ['2026-2027-spring']);
+    assert.equal(second.querySelector('.staff-term-picker-menu').hidden, true);
+    dom.window.close();
+});
+
+test('createApplicationQueueFilters keeps the active term on submit without rendering a Dönem select', () => {
+    const dom = new JSDOM('<main></main>');
+    const document = dom.window.document;
+    const submitted = [];
+    const form = createApplicationQueueFilters(document, {
+        query: { q: '', status: 'all', from_date: '', to_date: '', academic_term: '2026-2027-fall' },
+        statusOptions: [['all', 'Tüm durumlar']],
+        idPrefix: 'test-term',
+        onSubmit: (query) => submitted.push(query)
+    });
+    assert.equal(form.querySelector('select[name="academic_term"]'), null);
+    form.dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
+    assert.equal(submitted.at(-1).academic_term, '2026-2027-fall');
+
+    const withoutTerm = createApplicationQueueFilters(document, {
+        query: { q: '', status: 'all', from_date: '', to_date: '' },
+        statusOptions: [['all', 'Tüm durumlar']],
+        idPrefix: 'test-term-0',
+        onSubmit: (query) => submitted.push(query)
+    });
+    withoutTerm.dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
+    assert.equal(Object.hasOwn(submitted.at(-1), 'academic_term'), false);
+    dom.window.close();
+});
+
+test('createApplicationQueueFilters still supports an optional termOptions select', () => {
     const dom = new JSDOM('<main></main>');
     const document = dom.window.document;
     const submitted = [];
@@ -95,7 +180,7 @@ test('createApplicationQueueFilters renders a Dönem select that defaults to all
     dom.window.close();
 });
 
-test('online queue shows term pills, defaults to all, and filters by pill or dropdown', async (context) => {
+test('online queue shows the Dönem picker, filters through it, keeps the term on Filtrele, and has no measurement panel', async (context) => {
     const { document, root } = createStaffDom();
     installDocument(context, document);
     const queries = [];
@@ -111,29 +196,57 @@ test('online queue shows term pills, defaults to all, and filters by pill or dro
     document.querySelector('.home-actions [data-workspace-view="applications"]').click();
     await settle();
 
-    const bar = root.querySelector('.staff-term-summary-bar');
-    assert.ok(bar);
-    assert.deepEqual(pillLabels(bar), ['Tüm dönemler (49)', '2026-2027 Bahar (7)', '2026-2027 Güz (42)']);
-    assert.equal(bar.querySelector('.is-active').dataset.academicTerm, 'all');
+    assert.equal(root.querySelectorAll('.staff-term-picker').length, 1);
+    assert.equal(root.querySelector('.staff-term-summary-bar'), null);
+    assert.equal(termSelect(root), null);
+    assert.equal(root.querySelector('.doc-kind-measurement'), null);
+    assert.equal(trigger(root).getAttribute('aria-expanded'), 'false');
+    assert.equal(menu(root).hidden, true);
+    assert.equal(trigger(root).querySelector('.staff-term-picker-value').textContent, 'Tüm dönemler');
+    assert.equal(trigger(root).querySelector('.staff-term-picker-badge').textContent, '49');
+    assert.equal(trigger(root).classList.contains('is-filtered'), false);
     assert.equal(Object.hasOwn(queries[0], 'academic_term'), false);
-    assert.equal(termSelect(root).value, 'all');
-    assert.equal(termSelect(root).querySelector('option[value="2026-2027-fall"]').textContent, '2026-2027 Güz (42)');
+    assert.ok(optionTerms(root).includes('2026-2027-spring'));
 
-    root.querySelector('[data-academic-term="2026-2027-fall"]').click();
+    trigger(root).click();
+    assert.equal(trigger(root).getAttribute('aria-expanded'), 'true');
+    assert.equal(menu(root).hidden, false);
+    optionByTerm(root, '2026-2027-fall').click();
     await settle();
     assert.equal(queries.at(-1).academic_term, '2026-2027-fall');
-    assert.equal(root.querySelector('.staff-term-summary-bar .is-active').dataset.academicTerm, '2026-2027-fall');
-    assert.equal(termSelect(root).value, '2026-2027-fall');
+    assert.equal(trigger(root).querySelector('.staff-term-picker-value').textContent, '2026-2027 Güz');
+    assert.equal(trigger(root).querySelector('.staff-term-picker-badge').textContent, '42');
+    assert.ok(trigger(root).classList.contains('is-filtered'));
+    assert.equal(trigger(root).getAttribute('aria-expanded'), 'false');
+    assert.equal(menu(root).hidden, true);
+    assert.equal(optionByTerm(root, '2026-2027-fall').classList.contains('is-active'), true);
 
-    termSelect(root).value = '2026-2027-spring';
-    termSelect(root).dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
-    await settle();
-    assert.equal(queries.at(-1).academic_term, '2026-2027-spring');
-
-    termSelect(root).value = 'all';
+    // The top filter bar keeps the chosen term when it is submitted or when Durum changes.
     root.querySelector('.staff-applications-filters').dispatchEvent(new document.defaultView.Event('submit', { bubbles: true, cancelable: true }));
     await settle();
+    assert.equal(queries.at(-1).academic_term, '2026-2027-fall');
+    const status = root.querySelector('.staff-applications-filters select[name="status"]');
+    status.value = 'under_review';
+    status.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+    await settle();
+    assert.equal(queries.at(-1).academic_term, '2026-2027-fall');
+    assert.equal(queries.at(-1).status, 'under_review');
+
+    // Escape and an outside click close the open menu.
+    trigger(root).click();
+    assert.equal(menu(root).hidden, false);
+    document.dispatchEvent(new document.defaultView.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.equal(menu(root).hidden, true);
+    trigger(root).click();
+    document.body.click();
+    assert.equal(menu(root).hidden, true);
+
+    // Choosing "Tüm dönemler" clears the filter again.
+    trigger(root).click();
+    optionByTerm(root, 'all').click();
+    await settle();
     assert.equal(Object.hasOwn(queries.at(-1), 'academic_term'), false);
+    assert.equal(trigger(root).classList.contains('is-filtered'), false);
 });
 
 test('online detail shows the formatted Dönem and saves an edited term through the PATCH', async (context) => {
@@ -239,7 +352,7 @@ test('a read-only online detail shows the formatted Dönem without an edit selec
     assert.equal(root.querySelector('.staff-academic-term-form'), null);
 });
 
-test('physical queue renders the Dönem select and term pills, defaults to all, and submits the term', () => {
+test('physical queue renders the Dönem popover picker, defaults to all, and submits the term', () => {
     const dom = new JSDOM('<main></main>');
     const root = dom.window.document.querySelector('main');
     const submitted = [];
@@ -267,19 +380,28 @@ test('physical queue renders the Dönem select and term pills, defaults to all, 
         search: (query) => submitted.push(query)
     });
 
-    const select = root.querySelector('select[name="academic_term"]');
-    assert.equal(select.value, 'all');
-    assert.equal(select.options[0].textContent, 'Tüm dönemler');
-    const bar = root.querySelector('.staff-term-summary-bar');
-    assert.deepEqual(pillLabels(bar), ['Tüm dönemler (49)', '2026-2027 Bahar (7)', '2026-2027 Güz (42)']);
-    assert.equal(bar.querySelector('.is-active').dataset.academicTerm, 'all');
+    assert.equal(root.querySelector('select[name="academic_term"]'), null);
+    assert.equal(root.querySelector('.staff-term-summary-bar'), null);
+    assert.equal(root.querySelectorAll('.staff-term-picker').length, 1);
+    assert.equal(trigger(root).querySelector('.staff-term-picker-value').textContent, 'Tüm dönemler');
+    assert.equal(trigger(root).querySelector('.staff-term-picker-badge').textContent, '49');
+    assert.equal(menu(root).hidden, true);
 
-    root.querySelector('select[name="academic_term"]').value = '2026-2027-fall';
+    trigger(root).click();
+    assert.equal(menu(root).hidden, false);
+    optionByTerm(root, '2026-2027-spring').click();
+    assert.equal(submitted.at(-1).academic_term, '2026-2027-spring');
+    assert.equal(menu(root).hidden, true);
+
+    // Submitting the filter bar keeps the active term.
+    state.query.academic_term = '2026-2027-fall';
+    renderPhysicalIntakes(root, state, {
+        newReceipt() {}, open() {}, back() {}, page() {}, retry() {}, queryChange() {},
+        search: (query) => submitted.push(query)
+    });
+    assert.ok(trigger(root).classList.contains('is-filtered'));
     root.querySelector('form').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
     assert.equal(submitted.at(-1).academic_term, '2026-2027-fall');
-
-    root.querySelector('[data-academic-term="2026-2027-spring"]').click();
-    assert.equal(submitted.at(-1).academic_term, '2026-2027-spring');
     dom.window.close();
 });
 

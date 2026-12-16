@@ -233,9 +233,8 @@ test('queue translates ready A4 state and preserves stale document warning', () 
     assert.equal(root.querySelector('tbody tr td[data-label="Pasaport No"]').dataset.label, 'Pasaport No');
     assert.equal(root.querySelectorAll('input[type=date]').length, 2);
     assert.equal(root.querySelector('select[name="has_note"]'), null);
-    // Durum and the Dönem select (added to the physical queue; it defaults to 'all').
-    assert.equal(root.querySelectorAll('select').length, 2);
-    assert.equal(root.querySelector('select[name="academic_term"]').value, 'all');
+    // Durum is the only select on the physical queue.
+    assert.equal(root.querySelectorAll('select').length, 1);
     const statusOptions = [...root.querySelectorAll('select[name="status"] option')].map(option => [option.value, option.textContent]);
     assert.deepEqual(statusOptions, [
         ['all', 'Tüm durumlar'],

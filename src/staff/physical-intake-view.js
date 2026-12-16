@@ -2,7 +2,6 @@ import { PHYSICAL_STATUS_LABELS, PHYSICAL_PDF_EDIT_STATUSES } from '../config/ph
 import { renderPhysicalReceiptDialog, closePhysicalReceiptDialog } from './physical-receipt-dialog.js';
 import { renderPhysicalReceiptDraft, renderPhysicalReceiptControls } from './physical-receipt-view.js';
 import {
-    createAcademicTermSummaryBar,
     createApplicationQueueTable,
     createStatusWithMigrationBadge,
     createStudentNameWithMissingDocBadge,
@@ -11,8 +10,8 @@ import {
 import { buildPhysicalPdfUrl } from './physical-intake-client.js';
 import { bindPhysicalUppercaseInput } from './physical-uppercase-input.js';
 import {
-    buildAcademicTermFilterOptions,
     createAcademicTermEditSelect,
+    createAcademicTermPicker,
     createApplicationQueueFilters
 } from './application-queue-filters.js';
 import { formatAcademicTermLabel } from '../shared/academicTerm.js';
@@ -77,8 +76,8 @@ function formatDeliveryDate(document, item) {
     return cell;
 }
 
-/** Reads the physical filter controls. academic_term is included only when it narrows the list ('all' is the default). */
-function readFilterQuery(form) {
+/** Reads the physical filter controls. academic_term (kept by the picker, not a form field) is included only when it narrows the list. */
+function readFilterQuery(form, academicTerm = 'all') {
     const query = {
         q: form.querySelector('[name="q"]')?.value || '',
         status: form.elements.namedItem('status')?.value || 'all',
@@ -86,7 +85,6 @@ function readFilterQuery(form) {
         to_date: form.elements.namedItem('to_date')?.value || ''
     };
     if (form.elements.namedItem('reminder')?.checked) query.reminder = 'due';
-    const academicTerm = form.elements.namedItem('academic_term')?.value;
     if (academicTerm && academicTerm !== 'all') query.academic_term = academicTerm;
     return query;
 }
@@ -95,17 +93,17 @@ function createFilters(document, state, handlers) {
     const form = createApplicationQueueFilters(document, {
         query: state.query || { q: '', status: 'all', from_date: '', to_date: '', reminder: 'all' },
         statusOptions: FILTERS,
-        termOptions: buildAcademicTermFilterOptions(state.termCounts, state.query?.academic_term || 'all'),
         idPrefix: 'staff-physical',
         disabled: Boolean(state.loading),
         onSubmit: handlers.search
     });
     const search = form.querySelector('[name="q"]');
+    const currentTerm = () => state.query?.academic_term || 'all';
     /* Çevrimiçi listeyle aynı canlı arama ve anlık filtreleme davranışını uygular. */
     if (typeof handlers.queryChange === 'function') {
-        search?.addEventListener('input', () => handlers.queryChange(readFilterQuery(form), true));
+        search?.addEventListener('input', () => handlers.queryChange(readFilterQuery(form, currentTerm()), true));
         form.querySelectorAll('select, input[type="date"], input[type="checkbox"]').forEach((input) => {
-            input.addEventListener('change', () => handlers.queryChange(readFilterQuery(form), false));
+            input.addEventListener('change', () => handlers.queryChange(readFilterQuery(form, currentTerm()), false));
         });
     }
     return form;
@@ -161,14 +159,11 @@ function renderQueue(document, panel, options) {
         }
         panel.append(links);
     }
-    const termCounts = Array.isArray(state.termCounts) ? state.termCounts : [];
-    if (termCounts.length > 0) {
-        panel.append(createAcademicTermSummaryBar(document, {
-            termCounts,
-            activeTerm: state.query?.academic_term || 'all',
-            onSelect: (term) => handlers.search({ ...readFilterQuery(filters), academic_term: term })
-        }));
-    }
+    panel.append(createAcademicTermPicker(document, {
+        termCounts: state.termCounts,
+        activeTerm: state.query?.academic_term || 'all',
+        onSelect: (term) => handlers.search(readFilterQuery(filters, term))
+    }));
     if (state.loading && !state.result) {
         panel.append(text(document, 'p', 'Fiziksel teslimler yükleniyor…', 'staff-applications-state'));
         return;
