@@ -185,3 +185,27 @@ test('workspaceSideNav.css ızgara alanlarını, view-panel min-width: 0 sınır
 
     assert.match(SIDE_NAV_CSS, /@media\s*\(\s*max-width:\s*900px\s*\)/);
 });
+
+test('home.css dar ekranlarda (<=900px) sabit 5 satırlı sıkıştırmayı kaldırıp dikey kaydırma ile kart çakışmasını önler', () => {
+    assert.doesNotMatch(
+        HOME_CSS,
+        /grid-template-rows:\s*repeat\(5,\s*minmax\(0,\s*1fr\)\)/,
+        'Dar ekranda kartları üst üste bindiren sabit repeat(5, minmax(0, 1fr)) satır sıkıştırması olmamalıdır'
+    );
+
+    assert.match(
+        HOME_CSS,
+        /@media\s*\(\s*max-width:\s*900px\s*\)\s*\{\s*body:has\(#app-content:not\(\[hidden\]\)\s+#home-screen:not\(\[hidden\]\)\)\s*\{[^}]*height:\s*auto;[^}]*overflow-y:\s*auto;/,
+        '<=900px ekranlarda #home-screen görünürken body dikey kaydırmaya izin vermelidir'
+    );
+    assert.match(
+        HOME_CSS,
+        /body:has\(#app-content:not\(\[hidden\]\)\s+#home-screen:not\(\[hidden\]\)\)\s+#home-screen\s+\.home-actions\s*\{[^}]*height:\s*auto;[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);[^}]*grid-template-rows:\s*none;[^}]*grid-auto-rows:\s*auto;/,
+        '<=900px ekranlarda .home-actions otomatik satır yüksekliği kullanmalıdır'
+    );
+    assert.match(
+        HOME_CSS,
+        /body:has\(#app-content:not\(\[hidden\]\)\s+#home-screen:not\(\[hidden\]\)\)\s+#home-screen\s+\.home-action\s*\{\s*height:\s*auto;\s*\}/,
+        '<=900px ekranlarda .home-action height: auto olmalıdır'
+    );
+});
