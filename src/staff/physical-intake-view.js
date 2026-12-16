@@ -239,7 +239,10 @@ function renderQueue(document, panel, options) {
         deleteBtn.classList.remove('btn-outline');
         deleteBtn.classList.add('btn-danger', 'btn-permanent-delete');
     });
-    panel.append(table, createPagination(document, state.result.pagination, handlers));
+    const tableWrap = document.createElement('div');
+    tableWrap.className = 'staff-applications-table-wrap';
+    tableWrap.append(table);
+    panel.append(tableWrap, createPagination(document, state.result.pagination, handlers));
 }
 
 function createField(document, form, options) {

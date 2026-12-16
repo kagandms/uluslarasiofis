@@ -143,23 +143,55 @@ export function initializeScannerManager(root, api = createScannerApi()) {
     toggle.type = 'button';
     toggle.className = 'btn btn-outline btn-sm staff-scanner-toggle';
     toggle.dataset.action = 'toggle-scanner-details';
-    toggle.textContent = 'Ayrıntılar ▼';
     toggle.setAttribute('aria-expanded', 'false');
+
+    const toggleLabel = document.createElement('span');
+    toggleLabel.className = 'staff-scanner-toggle-label';
+    toggleLabel.textContent = 'Ayrıntılar';
+
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    const chevron = document.createElementNS(SVG_NS, 'svg');
+    chevron.setAttribute('class', 'staff-scanner-toggle-chevron');
+    chevron.setAttribute('width', '14');
+    chevron.setAttribute('height', '14');
+    chevron.setAttribute('viewBox', '0 0 24 24');
+    chevron.setAttribute('fill', 'none');
+    chevron.setAttribute('stroke', 'currentColor');
+    chevron.setAttribute('stroke-width', '2');
+    chevron.setAttribute('stroke-linecap', 'round');
+    chevron.setAttribute('stroke-linejoin', 'round');
+    chevron.setAttribute('aria-hidden', 'true');
+    const chevronPath = document.createElementNS(SVG_NS, 'path');
+    chevronPath.setAttribute('d', 'm6 9 6 6 6-6');
+    chevron.append(chevronPath);
+    toggle.append(toggleLabel, chevron);
 
     actions.append(refresh, toggle);
     header.append(titleGroup, actions);
     root.append(header);
 
+    const detailsCollapse = document.createElement('div');
+    detailsCollapse.className = 'staff-scanner-details-collapse';
+    detailsCollapse.setAttribute('aria-hidden', 'true');
+    detailsCollapse.inert = true;
+
+    const detailsInner = document.createElement('div');
+    detailsInner.className = 'staff-scanner-details-inner';
+
     const detailsRoot = document.createElement('div');
     detailsRoot.className = 'staff-scanner-details';
-    detailsRoot.hidden = true;
-    root.append(detailsRoot);
+
+    detailsInner.append(detailsRoot);
+    detailsCollapse.append(detailsInner);
+    root.append(detailsCollapse);
 
     toggle.addEventListener('click', () => {
         isDetailsOpen = !isDetailsOpen;
-        detailsRoot.hidden = !isDetailsOpen;
+        detailsCollapse.classList.toggle('is-open', isDetailsOpen);
+        detailsCollapse.setAttribute('aria-hidden', String(!isDetailsOpen));
+        detailsCollapse.inert = !isDetailsOpen;
         toggle.setAttribute('aria-expanded', String(isDetailsOpen));
-        toggle.textContent = isDetailsOpen ? 'Ayrıntıları Gizle ▲' : 'Ayrıntılar ▼';
+        toggleLabel.textContent = isDetailsOpen ? 'Ayrıntıları Gizle' : 'Ayrıntılar';
     });
 
     function renderStatus(status) {

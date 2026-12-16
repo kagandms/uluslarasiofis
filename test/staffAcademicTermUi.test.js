@@ -425,3 +425,80 @@ test('physical list requests send academic_term only when it narrows the list', 
         { q: '', status: 'all', academic_term: '2026-2027-fall', page: 1 }
     ]);
 });
+
+// Forward-looking staff window on 2026-12-16: the current term plus three future terms; past terms only when they hold records.
+const FORWARD_WINDOW_REFERENCE = new Date('2026-12-16T12:00:00Z');
+const FORWARD_WINDOW_VALUES = ['all', '2026-2027-fall', '2026-2027-spring', '2027-2028-fall', '2027-2028-spring'];
+
+test('staff term pickers hide empty past terms on 2026-12-16 and list the current and three future terms in order', () => {
+    for (const termCounts of [[], [{ academic_term: '2025-2026-fall', count: 0 }]]) {
+        const options = buildAcademicTermFilterOptions(termCounts, 'all', FORWARD_WINDOW_REFERENCE);
+        assert.deepEqual(options.map(([value]) => value), FORWARD_WINDOW_VALUES);
+        assert.deepEqual(options.slice(1).map(([, label]) => label), [
+            '2026-2027 Güz',
+            '2026-2027 Bahar',
+            '2027-2028 Güz',
+            '2027-2028 Bahar'
+        ]);
+
+        const dom = new JSDOM('<main></main>');
+        const picker = createAcademicTermPicker(dom.window.document, {
+            termCounts,
+            referenceDate: FORWARD_WINDOW_REFERENCE,
+            onSelect: () => {}
+        });
+        dom.window.document.querySelector('main').append(picker);
+        assert.deepEqual(optionTerms(picker), FORWARD_WINDOW_VALUES);
+        assert.equal(picker.querySelector('[data-academic-term="2025-2026-fall"]'), null);
+        assert.equal(picker.querySelector('[data-academic-term="2025-2026-spring"]'), null);
+        dom.window.close();
+    }
+});
+
+test('a past term that holds records stays selectable after the upcoming terms on 2026-12-16', () => {
+    const termCounts = [{ academic_term: '2025-2026-spring', count: 3 }];
+    const options = buildAcademicTermFilterOptions(termCounts, 'all', FORWARD_WINDOW_REFERENCE);
+    assert.deepEqual(options.map(([value]) => value), [...FORWARD_WINDOW_VALUES, '2025-2026-spring']);
+    assert.deepEqual(options.at(-1), ['2025-2026-spring', '2025-2026 Bahar (3)']);
+
+    const dom = new JSDOM('<main></main>');
+    const picker = createAcademicTermPicker(dom.window.document, {
+        termCounts,
+        referenceDate: FORWARD_WINDOW_REFERENCE,
+        onSelect: () => {}
+    });
+    dom.window.document.querySelector('main').append(picker);
+    assert.deepEqual(optionTerms(picker), [...FORWARD_WINDOW_VALUES, '2025-2026-spring']);
+    assert.equal(picker.querySelector('[data-academic-term="2025-2026-spring"] .staff-term-picker-badge').textContent, '3');
+    dom.window.close();
+});
+
+test('physical queue wraps its table in .staff-applications-table-wrap', () => {
+    const dom = new JSDOM('<main></main>');
+    const root = dom.window.document.querySelector('main');
+    const result = {
+        items: [{ id: 'physical-wrap-1', first_name: 'Test', last_name: 'Öğrenci', passport_number: 'P000002', status: 'under_review', academic_term: '2026-2027-fall' }],
+        pagination: { page: 1, page_size: 25, total_pages: 1, total_items: 1 }
+    };
+    const state = {
+        view: 'queue',
+        loading: false,
+        error: false,
+        query: { q: '', status: 'all', from_date: '', to_date: '', academic_term: 'all', page: 1, page_size: 25 },
+        termCounts: TERM_COUNTS,
+        result,
+        recordNotes: new Map(),
+        recordNotesResult: result
+    };
+    renderPhysicalIntakes(root, state, {
+        newReceipt() {}, open() {}, back() {}, page() {}, retry() {}, queryChange() {}, search() {}
+    });
+
+    const wrap = root.querySelector('.staff-applications-table-wrap');
+    assert.ok(wrap, 'table wrapper is rendered');
+    assert.equal(wrap.firstElementChild?.tagName, 'TABLE');
+    assert.equal(root.querySelectorAll('table').length, 1);
+    assert.equal(root.querySelector('table').parentElement, wrap);
+    assert.equal(wrap.querySelectorAll('tbody tr').length, 1);
+    dom.window.close();
+});
