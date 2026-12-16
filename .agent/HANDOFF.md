@@ -3,8 +3,22 @@
 > Public repository: keep every entry public-safe (see `AGENTS.md` → redaction rule). Updated at the end of each session. Last update: 2026-12-16 · Antigravity (Gemini 4 Neon)
 
 ## 1. Aktif Branch ve Son Commit
-- Branch: `agent/ofis-olcum-docs-evrak-pdf` (cut from `production` at `5d5c78d`, after PRs #102–#107 merged). Waiting for local owner verification before merge.
-- **Released 2026-12-11:** PR #100 (`68b7fa2`) and PR #101 (`27efa1f`, migration `0052`) are live. PRs #103–#107 are merged on `production` (`5d5c78d`, code-only fast release pending).
+- Branch: `agent/ofis-olcum-docs-evrak-pdf` (Draft PR #108, cut from `production` at `5d5c78d`, after PRs #102–#107 merged). Waiting for local owner verification before merge.
+- **Released 2026-12-11:** PR #100 (`68b7fa2`) and PR #101 (`27efa1f`, migration `0052`) are live. PRs #103–#107 are merged on `production` (`5d5c78d`).
+
+## 1b. PR #108 Özeti (2026-12-16, yerel doğrulama bekliyor)
+1. **Evrak tanıma ölçümü tarih filtresi:** `from_date` / `to_date` seçimi (`src/staff/documentKindMeasurement.js`).
+2. **Yeni A4 akış şeması PDF'i:** `public/documents/ikamet_kimlik_basvurusu_icin_verilmesi_gereken_evraklar.pdf` (`documentPolicy.js` ile birebir uyumlu, 1 sayfa A4, Türkçe).
+3. **Dokümantasyon:** `docs/inquiry-reply-drafts.md` eklendi, `docs/README.md` ve `.agent/TASKS.md` güncellendi.
+4. **Gelen Sorular & Chatbot iyileştirmeleri:**
+   - `lTU` / bitişik öğrenci numarası ayıklama (`inquiryIdentifiers.js`), gerçek soru kalıpları (`inquiryTopics.js`), yanlış e-posta/telefon kurtarma durumu (`manual('forgot_wrong_contact')`), 5 dilde `migration_approved` hazır taslağı, güncellenmiş `upload` taslağı, telefon çakışmasında ad + tek taslak-dışı kayıt elemesi, DTO'da `reply_draft.application_id`.
+   - Gelen Sorular Topi (AI) önerisine yalnızca kişisel veri içermeyen izinli başvuru olguları (`recordContext`) eklendi (`staffInquiryRoutes.js`, `inquiryAiSuggestionService.js`).
+   - Halka açık chatbot takip özetine mevcut takip sonucundan deterministik eksik belge adları/son tarih, yeniden yükleme sayısı ve `migration_approved` PTT teslimat bilgisi eklendi (`chatbotStatusText.js`; ek D1 sorgusu ve kişisel veri yok).
+5. **İkamet Başvuruları arama & Gelen Sorular kısayolu:**
+   - Ortak `src/shared/fuzzyNameMatch.js`, Online ve Fiziksel başvurular için tam eşleşme önce + benzer adlar sonra sıralaması ve `"Benzer eşleşme"` rozeti (`application-queue-table.js`).
+   - Online başvurularda telefon numarasıyla arama (`applications.student_phone`; fiziksel kuyruk placeholder'ında telefon yok).
+   - `findActiveByStudentNumber` silinmiş kayıtları hariç tutar.
+   - Gelen Sorular ekranında eşleşen kayıt için `"Başvuruyu aç"` kısayolu (`inquiryManager.js`, `main.js`).
 
 ## 2. Tamamlananlar
 **Rule-based staff inbox reply drafts + Topi reference-number dialog (PR #100, merged and released 2026-12-11):**
@@ -41,11 +55,10 @@
 - Reference-looking seed codes containing `0`/`1` are rejected by `isValidApplicationReference` (`[2-9A-HJKMNP-Z]`).
 - Do not run `wrangler d1 execute` without `--local` (would hit remote).
 
-## 5. Son Test / Doğrulama Çıktısı (2026-12-11, this worktree)
-- `npm test`: 2993 tests, 2992 pass, 0 fail, 1 skipped
-- `npm run build:production`: ok, only the known `INEFFECTIVE_DYNAMIC_IMPORT` warning
-- `WRANGLER_SEND_METRICS=false npm run ci:local`: PASS (52 migrations on empty local D1; synthetic Worker smoke)
-- Not run: scanner/print-agent Python tests, `test:receipt-stability`, `npm audit`, any remote/dry-run command.
+## 5. Son Test / Doğrulama Çıktısı (2026-12-16, `agent/ofis-olcum-docs-evrak-pdf`)
+- `npm test`: 3039 tests, 3038 pass, 0 fail, 1 skipped
+- `npm run build:production`: ok (594ms, zero `INEFFECTIVE_DYNAMIC_IMPORT` warnings)
+- Not run on this branch yet: scanner/print-agent Python tests, `test:receipt-stability`, `npm audit`, any remote/dry-run command.
 
 ## 6. BLOCKED
 - None.
