@@ -72,11 +72,11 @@ export const APPLICATION_STATUS_LABELS = Object.freeze({
  */
 export const CHATBOT_STATUS_FIXED_TEXTS = Object.freeze({
     notFound: Object.freeze({
-        tr: 'Bu başvuru numarasıyla görüntülenebilir bir başvuru bulunamadı. Numarayı kontrol edip tekrar deneyebilir veya ana sayfadaki soru formunu kullanarak Uluslararası Öğrenci Ofisine ulaşabilirsiniz.',
-        en: 'No application was found for this reference number. Please check the number and try again, or use the question form on the home page to contact the International Student Office.',
-        ru: 'По этому номеру заявки не найдено доступного для просмотра заявления. Проверьте номер и повторите попытку или обратитесь в Международный студенческий офис через форму вопросов на главной странице.',
-        tk: 'Bu arza belgisi boýunça görkezilip bilinjek arza tapylmady. Belgini barlap gaýtadan synanyşyň ýa-da baş sahypadaky sorag formasy arkaly Halkara talyplar ofisine ýüz tutuň.',
-        ar: 'لم يتم العثور على طلب متاح للعرض بهذا الرقم المرجعي. يرجى التحقق من الرقم والمحاولة مرة أخرى، أو استخدام نموذج الأسئلة في الصفحة الرئيسية للتواصل مع مكتب الطلاب الدوليين.'
+        tr: 'Bu başvuru numarasıyla görüntülenebilir bir başvuru bulunamadı. Numarayı kontrol edip tekrar deneyebilir veya ana sayfadaki soru formunu kullanarak Uluslararası Öğrenci Ofisine ulaşabilirsiniz. Başvurunuzu henüz göndermediyseniz «Başvuruma Devam Et» sayfasından devam edebilirsiniz.',
+        en: 'No application was found for this reference number. Please check the number and try again, or use the question form on the home page to contact the International Student Office. If you have not submitted your application yet, you can continue it from the "Continue My Application" page.',
+        ru: 'По этому номеру заявки не найдено доступного для просмотра заявления. Проверьте номер и повторите попытку или обратитесь в Международный студенческий офис через форму вопросов на главной странице. Если вы ещё не отправили заявку, вы можете продолжить её на странице «Продолжить заявку».',
+        tk: 'Bu arza belgisi boýunça görkezilip bilinjek arza tapylmady. Belgini barlap gaýtadan synanyşyň ýa-da baş sahypadaky sorag formasy arkaly Halkara talyplar ofisine ýüz tutuň. Arzaňyzy entek ibermedik bolsaňyz, «Arzama dowam et» sahypasyndan dowam edip bilersiňiz.',
+        ar: 'لم يتم العثور على طلب متاح للعرض بهذا الرقم المرجعي. يرجى التحقق من الرقم والمحاولة مرة أخرى، أو استخدام نموذج الأسئلة في الصفحة الرئيسية للتواصل مع مكتب الطلاب الدوليين. إذا لم تقدّموا طلبكم بعد، يمكنكم متابعته من صفحة «متابعة طلبي».'
     }),
     unknownStatus: Object.freeze({
         tr: 'Başvurunuz işlem sürecindedir. Güncel durum ve ayrıntılar için "Başvurumu Sorgula" sayfasını inceleyebilirsiniz.',

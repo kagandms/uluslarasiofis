@@ -1,7 +1,7 @@
 import { buildInquiryDraft } from '../../staff/inquiryWhatsAppDraft.js';
 import { CHATBOT_LANGUAGES } from './chatbotKnowledge.js';
 import { INQUIRY_REPLY_TEXTS, pickInquiryReplyText } from './inquiryReplyTexts.js';
-import { isMigrationDateQuestion, isWrongContactForRecovery } from './inquiryTopics.js';
+import { foldInquiryText, isMigrationDateQuestion, isWrongContactForRecovery } from './inquiryTopics.js';
 
 const APPLICATION_NOT_FOUND_TEXTS = Object.freeze({
     tr: 'Paylaştığınız numarayla eşleşen bir başvuru bulunamadı. Lütfen ITU başvuru numaranızı veya öğrenci numaranızı kontrol edip tekrar gönderin.',
@@ -58,7 +58,30 @@ function insertBodyIntoSkeleton(skeleton, body) {
     return skeleton.replace('\n\n\n\n', () => `\n\n${body}\n\n`);
 }
 
-const REVIEW_STATUSES = Object.freeze(['submitted', 'under_review', 'approved_for_processing']);
+const IMMIGRATION_CHANNEL_PATTERNS = Object.freeze([
+    /\b(goc\w*|e-?ikamet|ikamet\s+portal\w*|immigration|migration|sms)\b/,
+    /\b(gullug\w*|habar)\b/,
+    /миграц|смс|sms/,
+    /الهجرة|رسالة/
+]);
+
+const UPLOAD_ASK_PATTERNS = Object.freeze([
+    /\b(yukle\w*|yukl\w*|upload\w*|portal\w*)\b/,
+    /загруз|портал/,
+    /رفع|تحميل|البوابة/
+]);
+
+function mentionsImmigrationChannel(message) {
+    const folded = foldInquiryText(message);
+    return IMMIGRATION_CHANNEL_PATTERNS.some((pattern) => pattern.test(folded));
+}
+
+function asksAboutUploading(message) {
+    const folded = foldInquiryText(message);
+    return UPLOAD_ASK_PATTERNS.some((pattern) => pattern.test(folded));
+}
+
+const REVIEW_STATUSES =Object.freeze(['submitted', 'under_review', 'approved_for_processing']);
 const MIGRATION_STATUSES = Object.freeze(['sent_to_migration', 'migration_approved']);
 
 function ready(topic, reason, group, language, skeleton) {
@@ -91,6 +114,16 @@ export function buildInquiryReplyDraft({ language, message, topic = 'other', ide
 
     // Kayda bakmadan da yanıtlanabilen konular.
     if (topic === 'immigration_missing_sms') {
+        // "eksik belgelerimi nasıl yükleyebilirim?" gibi göç idaresi/SMS belirtmeyen sorular portal yüklemesidir.
+        if (!mentionsImmigrationChannel(message)) {
+            const portalStatus = match?.found === true ? match.application?.status : null;
+            if (portalStatus === 'resubmission_required') {
+                return ready('x', 'status_resubmission', INQUIRY_REPLY_TEXTS.resubmission, lang, skeleton);
+            }
+            if (asksAboutUploading(message)) {
+                return ready('x', 'topic_upload', INQUIRY_REPLY_TEXTS.upload, lang, skeleton);
+            }
+        }
         return ready('x', 'topic_immigration_sms', INQUIRY_REPLY_TEXTS.immigrationMissing, lang, skeleton);
     }
     if (topic === 'police_document') {

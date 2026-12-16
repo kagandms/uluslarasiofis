@@ -278,3 +278,14 @@ test('classifyInquiryTopic returns other for non-string, empty, and non-inquiry 
         assert.equal(classifyInquiryTopic(input), 'other', `Expected other for: ${String(input)}`);
     }
 });
+
+test('classifyInquiryTopic matches Russian type-change phrasings as type_correction', () => {
+    const samples = [
+        'Здравствуйте, можно ли изменить тип заявки с первичной на продление после отправки?',
+        'Хочу поменять тип заявления',
+        'Нужно сменить тип заявки с продления на первичную'
+    ];
+    for (const sample of samples) {
+        assert.equal(classifyInquiryTopic(sample), 'type_correction', `Expected type_correction for: ${sample}`);
+    }
+});

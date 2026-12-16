@@ -82,6 +82,11 @@ async function safeReadFileContent(readFileText, file) {
     }
 }
 
+/** True for a readable PDF that yielded no text at all (typically a scanned/image-only PDF). */
+function isTextlessPdf(file, content) {
+    return isPdfFile(file) && content?.readFailed !== true && !(content?.text || '').trim();
+}
+
 function abortThumbnailTasks(items) {
     for (const item of items) {
         if (item?.kind === 'combined-pdf' && item.thumbnailAbortController) {
@@ -401,6 +406,13 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
             details.append(badge);
         }
         meta.append(name, details);
+        if (item.scannedPdfHint === true && item.assignedCode === '') {
+            const hint = doc.createElement('span');
+            hint.className = 'bulk-drop-scanned-hint';
+            hint.dataset.scannedPdfHint = 'true';
+            hint.textContent = messages.scannedPdfHint;
+            meta.append(hint);
+        }
 
         const selectWrap = doc.createElement('div');
         selectWrap.className = 'bulk-drop-select-wrap';
@@ -823,7 +835,8 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
                         totalPageCount,
                         truncated: isTruncated,
                         pages: grouped.pages
-                    } : null
+                    } : null,
+                    scannedPdfHint: !grouped.singleSlot && isTextlessPdf(file, content)
                 });
                 continue;
             }
@@ -850,7 +863,8 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
                 file,
                 suggestedCode,
                 assignedCode: suggestedCode || '',
-                confidence: detection.confidence
+                confidence: detection.confidence,
+                scannedPdfHint: !suggestedCode && isTextlessPdf(file, content)
             });
         }
 

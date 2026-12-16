@@ -346,3 +346,18 @@ test('renderStatusSummary names open requested documents and counts resubmission
     assert.equal(plain.includes('Ofisin sizden istediği'), false);
     assert.equal(plain.includes('Yeniden yüklemeniz'), false);
 });
+
+test('notFound text carries a privacy-safe draft-continue hint in all 5 languages without claiming a draft exists', () => {
+    const hints = {
+        tr: 'Başvuruma Devam Et',
+        en: 'Continue My Application',
+        ru: 'Продолжить заявку',
+        tk: 'Arzama dowam et',
+        ar: 'متابعة طلبي'
+    };
+    for (const language of ['tr', 'en', 'ru', 'tk', 'ar']) {
+        const text = getChatbotStatusFixedText('notFound', language);
+        assert.ok(text.includes(hints[language]), `${language} mentions the continue page`);
+        assert.equal(/\bdraft\b|taslak|черновик/iu.test(text), false, `${language} does not mention a draft`);
+    }
+});

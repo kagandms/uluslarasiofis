@@ -692,3 +692,41 @@ test('buildInquiryReplyDraft is deterministic, preserves quoting/truncation rule
     assert.ok(quotedMatch[1].endsWith('…'));
     assert.ok(quotedMatch[1].length <= 401);
 });
+
+test('immigration_missing_sms without an explicit Migration Authority mention routes to portal resubmission or upload', () => {
+    const message = 'Merhaba öğrenci no:20269999 için eksik belgelerimi nasıl yükleyebilirim?';
+    for (const language of LANGUAGES) {
+        const resubmission = buildInquiryReplyDraft({
+            language,
+            message,
+            topic: 'immigration_missing_sms',
+            identifiers: EMPTY_IDENTIFIERS,
+            match: makeMatch('resubmission_required')
+        });
+        assert.equal(resubmission.kind, 'ready', `${language} resubmission kind`);
+        assert.equal(resubmission.reason, 'status_resubmission', `${language} resubmission reason`);
+
+        const upload = buildInquiryReplyDraft({
+            language,
+            message,
+            topic: 'immigration_missing_sms',
+            identifiers: EMPTY_IDENTIFIERS,
+            match: makeMatch('under_review')
+        });
+        assert.equal(upload.reason, 'topic_upload', `${language} upload reason`);
+    }
+});
+
+test('immigration_missing_sms keeps explicit Migration Authority wording even on resubmission_required', () => {
+    const message = 'Göç İdaresi eksik evrak mesajı geldi';
+    for (const language of LANGUAGES) {
+        const result = buildInquiryReplyDraft({
+            language,
+            message,
+            topic: 'immigration_missing_sms',
+            identifiers: EMPTY_IDENTIFIERS,
+            match: makeMatch('resubmission_required')
+        });
+        assert.equal(result.reason, 'topic_immigration_sms', `${language} reason`);
+    }
+});

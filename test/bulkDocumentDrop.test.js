@@ -727,3 +727,22 @@ test('warns when a PDF could not be read (readFailed or a thrown reader error) a
     assert.ok([...mount.querySelectorAll('[data-bulk-select]')].every((select) => select.value === ''));
     controller.destroy();
 });
+
+test('shows a non-blocking scanned-PDF hint only on unmatched PDFs that are readable but textless', async (context) => {
+    const { window, mount } = createDom(context);
+    const controller = mountBulkDocumentDrop(mount, {
+        requirements: SAMPLE_REQUIREMENTS,
+        locale: 'tr',
+        readFileText: async (file) => (file.name === 'bozuk.pdf' ? { text: '', readFailed: true } : { text: '' })
+    });
+
+    await controller.addFiles([makeFile(window, 'taranmis.pdf'), makeFile(window, 'bozuk.pdf')]);
+
+    const rows = [...mount.querySelectorAll('[data-group="unmatched"] li')];
+    const hintFor = (name) => rows
+        .find((li) => li.querySelector('.bulk-drop-file-name')?.textContent === name)
+        ?.querySelector('[data-scanned-pdf-hint]');
+    assert.match(hintFor('taranmis.pdf').textContent, /Metin okunamadı \(taranmış PDF\) — belge kutusunu elle seçin/);
+    assert.equal(hintFor('bozuk.pdf'), null, 'readFailed PDFs keep the existing warning instead of the hint');
+    controller.destroy();
+});
