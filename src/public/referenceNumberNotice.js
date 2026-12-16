@@ -115,8 +115,8 @@ const STYLES = `
 .reference-notice-steps{margin:0;padding-inline-start:1.25rem;display:grid;gap:.4rem;line-height:1.4}
 .reference-notice-actions{display:flex;flex-wrap:wrap;gap:.6rem}
 .reference-notice-steps li:last-child{padding-inline-start:.15rem;font-weight:600;color:var(--public-burgundy,#7e1830)}
-.reference-notice-card.submission-notice-card{display:flex;flex-direction:column;gap:0;width:min(35rem,100%);padding:0;overflow:hidden}
-.submission-notice-hero{display:flex;align-items:center;gap:1rem;padding:1.15rem 1.4rem;flex:none;
+.reference-notice-card.submission-notice-card{display:flex;flex-direction:column;gap:0;width:min(35rem,100%);max-height:94vh;padding:0;overflow:hidden}
+.submission-notice-hero{display:flex;align-items:center;gap:1rem;padding:.9rem 1.25rem;flex-shrink:0;
   background:linear-gradient(135deg,#ecfdf5 0%,#d1fae5 100%);border-bottom:1px solid #a7f3d0}
 .submission-notice-hero-text{display:grid;gap:.35rem;justify-items:start;min-width:0}
 .submission-notice-badge{display:inline-flex;align-items:center;gap:.35rem;padding:.2rem .65rem;background:#15803d;color:#fff;
@@ -124,20 +124,23 @@ const STYLES = `
 .submission-notice-badge svg{width:.9rem;height:.9rem;flex:none}
 .submission-notice-title{margin:0;color:#065f46;font-size:1.32rem;font-weight:800;line-height:1.2}
 .submission-notice-lead{margin:0;color:#064e3b;font-size:.92rem;line-height:1.4}
-.submission-notice-body{display:grid;gap:.85rem;padding:1.1rem 1.4rem 1.25rem;overflow:auto;min-height:0}
+.submission-notice-body{display:grid;flex:1 1 auto;min-height:0;gap:.6rem;padding:.85rem 1.25rem;overflow-y:auto}
 .submission-notice-code-row{display:flex;align-items:center;justify-content:space-between;gap:.75rem;padding:.65rem .9rem;
   background:var(--public-burgundy-soft,#fbf2f4);border:2px dashed var(--public-burgundy,#7e1830);border-radius:.75rem}
 .submission-notice-code-row .reference-notice-label{margin:0}
 .submission-notice-code{margin:0;font-size:1.3rem;font-weight:700;letter-spacing:.06em;user-select:all;overflow-wrap:anywhere}
 .submission-notice-reminder{margin:0;font-size:.86rem;line-height:1.4;color:#475467}
-.submission-notice-rating .application-rating.is-compact{padding:.75rem .9rem;margin:0}
-.submission-notice-rating .application-rating.is-compact textarea{min-height:3.6rem}
+.submission-notice-rating .application-rating.is-compact{gap:.35rem;padding:.65rem .85rem;margin-block:0}
+.submission-notice-rating .application-rating.is-compact h4{font-size:.98rem}
+.submission-notice-rating .application-rating.is-compact .application-rating-intro{font-size:.82rem;line-height:1.3}
+.submission-notice-rating .application-rating.is-compact .rating-stars-control{--rating-star-size:1.85rem}
+.submission-notice-rating .application-rating.is-compact textarea{min-height:3.1rem}
 .submission-notice-rating .application-rating.is-compact h4,
 .submission-notice-rating .application-rating.is-compact p{margin-block:.25rem}
-.submission-notice-footer{display:flex;justify-content:flex-end;gap:.6rem;flex-wrap:wrap}
+.submission-notice-footer{flex-shrink:0;display:flex;justify-content:flex-end;gap:.6rem;flex-wrap:wrap;padding:.65rem 1.25rem;border-top:1px solid #f0e4e7;background:#fff}
 @media (max-width:520px){
   .submission-notice-hero{padding:1rem}.submission-notice-body{padding:1rem}
-  .submission-notice-code-row{flex-wrap:wrap}.submission-notice-footer .application-button{width:100%}
+  .submission-notice-code-row{flex-wrap:wrap}.submission-notice-footer{padding:.65rem 1rem}.submission-notice-footer .application-button{width:100%}
 }
 `;
 
@@ -295,7 +298,7 @@ export function showSubmissionSuccessNotice(document, {
     lead.className = 'submission-notice-lead';
     lead.textContent = texts.lead;
     heroText.append(badge, title, lead);
-    hero.append(createTopi(document, { state: 'understood', size: 68 }), heroText);
+    hero.append(createTopi(document, { state: 'understood', size: 62 }), heroText);
 
     const body = document.createElement('div');
     body.className = 'submission-notice-body';
@@ -359,8 +362,7 @@ export function showSubmissionSuccessNotice(document, {
         ratingSlot.append(ratingSection);
         body.append(ratingSlot);
     }
-    body.append(footer);
-    card.append(hero, body);
+    card.append(hero, body, footer);
     overlay.append(card);
     document.body.append(overlay);
     (rateButton || closeButton).focus();
