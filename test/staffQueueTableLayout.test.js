@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { createApplicationQueueTable } from '../src/staff/application-queue-table.js';
 
 const INDEX_CSS = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
+const HOME_CSS = readFileSync(new URL('../src/staff/home.css', import.meta.url), 'utf8');
 
 function createQueueDom(context) {
     const dom = new JSDOM('<!DOCTYPE html><html lang="tr"><body></body></html>', { url: 'https://portal.test/yetkili/' });
@@ -103,7 +104,11 @@ test('createApplicationQueueTable marks physical intake columns including Ofis D
 });
 
 test('queue table CSS enforces column widths, whole-word wrapping, action wrapping, horizontal scroll, and mobile cards', () => {
-    assert.match(INDEX_CSS, /\.staff-applications-queue(?:,\s*\.staff-archive-queue)?\s*\{[^}]*overflow-x:\s*auto;/s);
+    // Horizontal scroll is intentionally split: the archive queue scrolls itself, the applications queue stays
+    // visible so the empty .staff-term-picker-menu is never clipped, and the applications table wrapper scrolls.
+    assert.match(INDEX_CSS, /\.staff-archive-queue\s*\{[^}]*overflow-x:\s*auto;/s);
+    assert.match(INDEX_CSS, /\.staff-applications-queue\s*\{[^}]*overflow:\s*visible;/s);
+    assert.match(HOME_CSS, /\.staff-applications-table-wrap\s*\{[^}]*overflow-x:\s*auto;/s);
     assert.match(INDEX_CSS, /\.staff-applications-table\s+th,\s*\.staff-applications-table\s+td\s*\{[^}]*overflow-wrap:\s*break-word;[^}]*word-break:\s*normal;/s);
     assert.doesNotMatch(INDEX_CSS, /\.staff-applications-table\s+th,\s*\.staff-applications-table\s+td\s*\{[^}]*(overflow-wrap:\s*anywhere|word-break:\s*break-all)/s);
     assert.match(INDEX_CSS, /\.staff-applications-table\s+td\[data-label="Ad Soyad"\]\s*\{[^}]*min-width:\s*10rem;/s);

@@ -5,9 +5,16 @@
     border-radius: 14px;
     background: var(--card-bg);
     color: var(--text-primary);
+    transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.staff-ratings-panel > summary:hover {
+    background-color: rgba(127, 127, 127, 0.08);
 }
 
 .staff-ratings-panel > summary {
+    transition: background-color 160ms ease;
+    border-radius: 13px;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -35,7 +42,33 @@
     font-variant-numeric: tabular-nums;
 }
 
+.staff-ratings-summary-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+}
+
+.staff-ratings-chevron {
+    flex: none;
+    color: var(--text-secondary);
+    transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms ease;
+}
+
+.staff-ratings-panel.is-open .staff-ratings-chevron,
+.staff-ratings-panel[open]:not(.is-closing) .staff-ratings-chevron {
+    transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .staff-ratings-panel,
+    .staff-ratings-panel > summary,
+    .staff-ratings-chevron {
+        transition: none;
+    }
+}
+
 .staff-ratings-body {
+    box-sizing: border-box;
     display: grid;
     gap: 0.75rem;
     padding: 0 1.1rem 1rem;

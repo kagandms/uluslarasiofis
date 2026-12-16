@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
     ACADEMIC_TERM_PATTERN,
+    compareAcademicTermsAsc,
     compareAcademicTermsDesc,
     deriveAcademicTermFromDate,
     formatAcademicTermLabel,
@@ -262,4 +263,47 @@ test('listSelectableAcademicTerms always returns unique valid terms sorted newes
     assert.equal(new Set(terms).size, terms.length);
     assert.ok(terms.every(isValidAcademicTerm));
     assert.deepEqual([...terms].sort(compareAcademicTermsDesc), terms);
+});
+
+test('listSelectableAcademicTerms with no past window lists the current term and three future terms, newest first', () => {
+    assert.deepEqual(listSelectableAcademicTerms('2026-12-16', [], { pastCount: 0, futureCount: 3 }), [
+        '2027-2028-spring',
+        '2027-2028-fall',
+        '2026-2027-spring',
+        '2026-2027-fall'
+    ]);
+});
+
+test('listSelectableAcademicTerms with no past window still keeps valid existing past terms and ignores invalid ones', () => {
+    assert.deepEqual(listSelectableAcademicTerms('2026-12-16', ['2025-2026-spring', 'bogus'], { pastCount: 0, futureCount: 3 }), [
+        '2027-2028-spring',
+        '2027-2028-fall',
+        '2026-2027-spring',
+        '2026-2027-fall',
+        '2025-2026-spring'
+    ]);
+});
+
+test('compareAcademicTermsAsc puts older terms first, with fall before spring in the same start year', () => {
+    const terms = ['2027-2028-spring', '2026-2027-spring', '2027-2028-fall', '2026-2027-fall'];
+    assert.deepEqual([...terms].sort(compareAcademicTermsAsc), [
+        '2026-2027-fall',
+        '2026-2027-spring',
+        '2027-2028-fall',
+        '2027-2028-spring'
+    ]);
+});
+
+test('compareAcademicTermsAsc returns a sign consistent with the ordering, zero for equal terms, and sorts invalid entries last', () => {
+    assert.ok(compareAcademicTermsAsc('2026-2027-fall', '2026-2027-spring') < 0);
+    assert.ok(compareAcademicTermsAsc('2026-2027-spring', '2027-2028-fall') < 0);
+    assert.ok(compareAcademicTermsAsc('2027-2028-fall', '2026-2027-spring') > 0);
+    assert.equal(compareAcademicTermsAsc('2026-2027-spring', '2026-2027-spring'), 0);
+    assert.equal(compareAcademicTermsAsc('bogus', null), 0);
+    assert.deepEqual(['bogus', '2027-2028-spring', null, '2026-2027-fall'].sort(compareAcademicTermsAsc), [
+        '2026-2027-fall',
+        '2027-2028-spring',
+        'bogus',
+        null
+    ]);
 });

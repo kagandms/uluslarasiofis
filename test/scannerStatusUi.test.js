@@ -399,3 +399,44 @@ test('staff scanner panel warns, without going offline, when signatures are olde
         document.defaultView.close();
     }
 });
+
+test('staff scanner details toggle starts collapsed, opens on click, and closes cleanly on a second click', async () => {
+    const module = await import('../src/staff/scanner-manager.js');
+    const document = new JSDOM('<section></section>').window.document;
+    const root = document.querySelector('section');
+    document.defaultView.setTimeout = () => 0;
+    const api = {
+        readStatus: async () => ({ jobs: [], runners: [], last_successful_scan: null, failed_jobs: [] }),
+        retry: async () => {}
+    };
+    module.initializeScannerManager(root, api);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    const toggle = root.querySelector('[data-action="toggle-scanner-details"]');
+    const collapse = root.querySelector('.staff-scanner-details-collapse');
+    const toggleLabel = () => toggle.querySelector('.staff-scanner-toggle-label').textContent.trim();
+
+    // Starts collapsed.
+    assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(collapse.classList.contains('is-open'), false);
+    assert.equal(collapse.getAttribute('aria-hidden'), 'true');
+    assert.equal(collapse.inert, true);
+    assert.equal(toggleLabel(), 'Ayrıntılar');
+
+    // First click opens.
+    toggle.click();
+    assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+    assert.equal(collapse.classList.contains('is-open'), true);
+    assert.equal(collapse.getAttribute('aria-hidden'), 'false');
+    assert.equal(collapse.inert, false);
+    assert.equal(toggleLabel(), 'Ayrıntıları Gizle');
+
+    // Second click closes and restores the collapsed state.
+    toggle.click();
+    assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(collapse.classList.contains('is-open'), false);
+    assert.equal(collapse.getAttribute('aria-hidden'), 'true');
+    assert.equal(collapse.inert, true);
+    assert.equal(toggleLabel(), 'Ayrıntılar');
+    document.defaultView.close();
+});

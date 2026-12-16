@@ -169,17 +169,35 @@ export function compareAcademicTermsDesc(a, b) {
 }
 
 /**
+ * Comparator for Array.prototype.sort that puts older terms first. Invalid terms sort last.
+ * @param {unknown} a First term.
+ * @param {unknown} b Second term.
+ * @returns {number} Negative, zero, or positive per the sort contract.
+ */
+export function compareAcademicTermsAsc(a, b) {
+    const parsedA = parseAcademicTerm(a);
+    const parsedB = parseAcademicTerm(b);
+    if (!parsedA || !parsedB) return (parsedA ? 0 : 1) - (parsedB ? 0 : 1);
+    return termOrdinal(parsedA) - termOrdinal(parsedB);
+}
+
+/**
  * Lists selectable terms: the two terms before and after the reference term, plus valid existing terms.
  * @param {Date|string} [referenceDate=new Date()] Reference date, as accepted by deriveAcademicTermFromDate.
  * @param {string[]} [existingTerms=[]] Terms already in use; invalid entries are ignored.
+ * @param {{pastCount?: number, futureCount?: number}} [options] Window size; each side defaults to 2.
  * @returns {string[]} Unique valid term codes, newest first. If the reference date is invalid, only valid existing terms are returned.
  */
-export function listSelectableAcademicTerms(referenceDate = new Date(), existingTerms = []) {
+export function listSelectableAcademicTerms(referenceDate = new Date(), existingTerms = [], options = {}) {
+    const { pastCount = SELECTABLE_TERM_RADIUS, futureCount = SELECTABLE_TERM_RADIUS } = options && typeof options === 'object' ? options : {};
+    const normalize = (value) => (Number.isFinite(Number(value)) ? Math.max(0, Math.floor(Number(value))) : SELECTABLE_TERM_RADIUS);
+    const past = normalize(pastCount);
+    const future = normalize(futureCount);
     const terms = new Set();
     const current = parseAcademicTerm(deriveAcademicTermFromDate(referenceDate));
     if (current) {
         const currentOrdinal = termOrdinal(current);
-        for (let offset = -SELECTABLE_TERM_RADIUS; offset <= SELECTABLE_TERM_RADIUS; offset += 1) {
+        for (let offset = -past; offset <= future; offset += 1) {
             const code = termFromOrdinal(currentOrdinal + offset);
             if (isValidAcademicTerm(code)) terms.add(code);
         }

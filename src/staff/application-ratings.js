@@ -162,7 +162,107 @@ export function initializeStaffApplicationRatings(root, api = createRatingsApi()
     }
 
     refreshButton.addEventListener('click', () => { void refresh(); });
-    root.addEventListener('toggle', () => { if (root.open) void refresh(); });
+    const body = root.querySelector('.staff-ratings-body');
+    const summary = root.querySelector(':scope > summary');
+    const view = document.defaultView;
+    const prefersReducedMotion = () => Boolean(view?.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+    let activeAnimation = null;
+    let isClosing = false;
+
+    function clearInlineStyles() {
+        if (!body) return;
+        body.style.height = '';
+        body.style.overflow = '';
+        body.style.opacity = '';
+        body.style.transform = '';
+        body.style.paddingBottom = '';
+    }
+
+    /**
+     * Current padding-bottom (the animated value while an animation runs, otherwise the CSS value).
+     * Falls back to 16px, the .staff-ratings-body CSS default (1rem).
+     */
+    function readPaddingBottom() {
+        return view?.getComputedStyle?.(body)?.paddingBottom || '16px';
+    }
+
+    /** Cancels any in-flight animation so it can never fire its finish handler. */
+    function cancelActive() {
+        const animation = activeAnimation;
+        activeAnimation = null;
+        if (animation) animation.cancel();
+    }
+
+    /**
+     * Animates the body. The end keyframe is held with fill 'forwards' so the element never snaps back
+     * mid-task; finish() clears the inline styles first and only then drops the fill, all synchronously,
+     * so no frame paints a stale state.
+     */
+    function animateBody(from, to, duration, easing, onDone) {
+        body.style.overflow = 'hidden';
+        const animation = body.animate([from, to], { duration, easing, fill: 'forwards' });
+        activeAnimation = animation;
+        const finish = () => {
+            if (activeAnimation !== animation) return;
+            activeAnimation = null;
+            onDone();
+            animation.cancel();
+        };
+        animation.onfinish = finish;
+        return animation;
+    }
+
+    function openPanel() {
+        const startHeight = activeAnimation ? body.getBoundingClientRect().height : 0;
+        const startPadding = activeAnimation ? readPaddingBottom() : '0px';
+        cancelActive();
+        isClosing = false;
+        root.classList.remove('is-closing');
+        root.classList.add('is-open');
+        root.open = true;
+        const targetHeight = body.scrollHeight;
+        const targetPadding = readPaddingBottom();
+        animateBody(
+            { height: `${startHeight}px`, paddingBottom: startPadding, opacity: startHeight ? 0.5 : 0, transform: 'translateY(-6px)' },
+            { height: `${targetHeight}px`, paddingBottom: targetPadding, opacity: 1, transform: 'translateY(0)' },
+            280,
+            'cubic-bezier(0.22, 1, 0.36, 1)',
+            clearInlineStyles
+        );
+    }
+
+    function closePanel() {
+        const startHeight = body.getBoundingClientRect().height || body.scrollHeight;
+        const startPadding = readPaddingBottom();
+        cancelActive();
+        isClosing = true;
+        root.classList.add('is-closing');
+        root.classList.remove('is-open');
+        animateBody(
+            { height: `${startHeight}px`, paddingBottom: startPadding, opacity: 1, transform: 'translateY(0)' },
+            { height: '0px', paddingBottom: '0px', opacity: 0, transform: 'translateY(-6px)' },
+            220,
+            'cubic-bezier(0.4, 0, 0.2, 1)',
+            () => {
+                root.open = false;
+                isClosing = false;
+                root.classList.remove('is-closing');
+                clearInlineStyles();
+            }
+        );
+    }
+
+    summary?.addEventListener('click', (event) => {
+        if (!body || typeof body.animate !== 'function' || prefersReducedMotion()) return;
+        event.preventDefault();
+        if (root.open && !isClosing) closePanel();
+        else openPanel();
+    });
+
+    root.addEventListener('toggle', () => {
+        root.classList.toggle('is-open', root.open && !isClosing);
+        if (root.open) void refresh();
+    });
     void refresh();
     return { refresh };
 }

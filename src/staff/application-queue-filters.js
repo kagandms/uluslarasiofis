@@ -1,5 +1,7 @@
 import {
+    compareAcademicTermsAsc,
     compareAcademicTermsDesc,
+    deriveAcademicTermFromDate,
     formatAcademicTermLabel,
     isValidAcademicTerm,
     listSelectableAcademicTerms
@@ -32,9 +34,45 @@ export function readAcademicTermCounts(termCounts) {
         .map(([academic_term, count]) => ({ academic_term, count }));
 }
 
+/** Staff window: the current term and three future terms; past terms appear only when they hold records. */
+const STAFF_TERM_WINDOW = Object.freeze({ pastCount: 0, futureCount: 3 });
+
 /**
- * Builds the Dönem filter options: "Tüm dönemler" first, then the selectable terms (newest first), each labelled with
- * its count when it has records. The active filter term is kept even when the counts no longer list it.
+ * Orders terms forward-looking: current and future terms chronologically, then past terms newest first.
+ * Without a valid current term the order falls back to newest first.
+ * @param {string[]} terms Valid term codes.
+ * @param {Date|string} referenceDate Reference date.
+ * @returns {string[]} Ordered copy.
+ */
+function orderTermsForStaff(terms, referenceDate) {
+    const currentTerm = deriveAcademicTermFromDate(referenceDate);
+    if (!currentTerm) return [...terms].sort(compareAcademicTermsDesc);
+    const upcoming = terms.filter((term) => compareAcademicTermsAsc(term, currentTerm) >= 0).sort(compareAcademicTermsAsc);
+    const past = terms.filter((term) => compareAcademicTermsAsc(term, currentTerm) < 0).sort(compareAcademicTermsDesc);
+    return [...upcoming, ...past];
+}
+
+/**
+ * Selectable terms for the staff pickers: the staff window plus terms with records, the active term, and extras.
+ * @param {Date|string} referenceDate Reference date.
+ * @param {Array<{academic_term: string, count: number}>} counts Valid term counts.
+ * @param {unknown[]} [extraTerms] Terms that must stay selectable (active or current record term).
+ * @param {{pastCount?: number, futureCount?: number}} [window] Window override.
+ * @returns {string[]} Ordered unique terms.
+ */
+function listStaffTerms(referenceDate, counts, extraTerms = [], window = STAFF_TERM_WINDOW) {
+    const used = counts.filter(({ count }) => count > 0).map(({ academic_term: term }) => term);
+    const terms = listSelectableAcademicTerms(referenceDate, used, window);
+    for (const term of extraTerms) {
+        if (isValidAcademicTerm(term) && !terms.includes(term)) terms.push(term);
+    }
+    return orderTermsForStaff(terms, referenceDate);
+}
+
+/**
+ * Builds the Dönem filter options: "Tüm dönemler" first, then the current and future terms chronologically, then any
+ * past terms that hold records (newest first), each labelled with its count when it has records. The active filter
+ * term is kept even when the counts no longer list it.
  * @param {unknown} termCounts Response `term_counts`.
  * @param {string} [activeTerm='all'] Current filter value.
  * @param {Date|string} [referenceDate=new Date()] Reference date for the selectable window.
@@ -43,11 +81,7 @@ export function readAcademicTermCounts(termCounts) {
 export function buildAcademicTermFilterOptions(termCounts, activeTerm = ACADEMIC_TERM_ALL, referenceDate = new Date()) {
     const counts = readAcademicTermCounts(termCounts);
     const countByTerm = new Map(counts.map(({ academic_term: term, count }) => [term, count]));
-    const terms = listSelectableAcademicTerms(referenceDate, counts.map(({ academic_term: term }) => term));
-    if (isValidAcademicTerm(activeTerm) && !terms.includes(activeTerm)) {
-        terms.push(activeTerm);
-        terms.sort(compareAcademicTermsDesc);
-    }
+    const terms = listStaffTerms(referenceDate, counts, [activeTerm]);
     return [
         [ACADEMIC_TERM_ALL, ACADEMIC_TERM_ALL_LABEL],
         ...terms.map((term) => {
@@ -79,7 +113,10 @@ export function createAcademicTermEditSelect(document, currentTerm, options = {}
         placeholder.selected = true;
         select.append(placeholder);
     }
-    for (const term of listSelectableAcademicTerms(options.referenceDate || new Date(), current ? [current] : [])) {
+    const referenceDate = options.referenceDate || new Date();
+    // Editing keeps the default window so a record can still be corrected to a recent past term.
+    const editTerms = orderTermsForStaff(listSelectableAcademicTerms(referenceDate, current ? [current] : []), referenceDate);
+    for (const term of editTerms) {
         const option = createText(document, 'option', formatAcademicTermLabel(term, 'tr'));
         option.value = term;
         option.selected = term === current;
@@ -124,11 +161,7 @@ export function createAcademicTermPicker(document, { termCounts, activeTerm = AC
     const countByTerm = new Map(counts.map(({ academic_term: term, count }) => [term, count]));
     const total = counts.reduce((sum, entry) => sum + entry.count, 0);
     const active = isValidAcademicTerm(activeTerm) ? activeTerm : ACADEMIC_TERM_ALL;
-    const terms = listSelectableAcademicTerms(referenceDate, counts.map(({ academic_term: term }) => term));
-    if (active !== ACADEMIC_TERM_ALL && !terms.includes(active)) {
-        terms.push(active);
-        terms.sort(compareAcademicTermsDesc);
-    }
+    const terms = listStaffTerms(referenceDate, counts, [active]);
     const labelOf = (term) => (term === ACADEMIC_TERM_ALL ? ACADEMIC_TERM_ALL_LABEL : formatAcademicTermLabel(term, 'tr'));
     const activeCount = active === ACADEMIC_TERM_ALL ? total : (countByTerm.get(active) || 0);
 
