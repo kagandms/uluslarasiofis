@@ -116,6 +116,8 @@ export function createFileInput(document, requirement, task, messages, options =
     if (options.ariaInvalid) input.setAttribute('aria-invalid', 'true');
     const docTitle = messages[requirement.label_key] || messages.documentNotUploaded;
     help.id = `upload-help-${requirement.code}`;
+    // Keep the help in the DOM for aria-describedby, but hide the long policy text once uploaded.
+    if (requirement.filename && requirement.upload_status === 'finalized') help.classList.add('application-upload-sr');
     help.textContent = `${createFilePolicyText(document, requirement, messages)} ${messages.multiFileUploadWarning.replace('{document}', docTitle)}`;
     input.setAttribute('aria-describedby', options.statusId ? `${help.id} ${options.statusId}` : help.id);
     input.tabIndex = -1;
@@ -218,9 +220,10 @@ export function populateDocumentCard(card, requirement, state, options = {}) {
     actions.append(status);
 
     if (requirement.filename) appendFilename(document, actions, `${messages.currentFile}: ${requirement.filename}`);
-    if (requirement.filename && requirement.upload_status === 'finalized') {
-        actions.append(createDocumentPreviewLink(document, requirement.code, messages));
-    }
+    const previewLink = requirement.filename && requirement.upload_status === 'finalized'
+        ? createDocumentPreviewLink(document, requirement.code, messages)
+        : null;
+    if (previewLink && !allowUpload) actions.append(previewLink);
     if (task?.file && task.state !== 'complete') appendFilename(document, actions, `${messages.selectedReplacement}: ${task.file.name}`);
     const progress = createUploadProgress(document, task, messages);
     if (progress) actions.append(progress);
@@ -240,9 +243,19 @@ export function populateDocumentCard(card, requirement, state, options = {}) {
             cancelBtn.disabled = Boolean(options.disabled);
             actions.append(cancelBtn);
         }
+        let remove = null;
         if (allowDelete && (requirement.filename || requirement.cleanup_status === 'pending')) {
-            const remove = createButton(document, messages, requirement.cleanup_status === 'pending' ? 'retryCleanup' : 'deleteDocument', 'document-delete');
+            remove = createButton(document, messages, requirement.cleanup_status === 'pending' ? 'retryCleanup' : 'deleteDocument', 'document-delete');
             remove.disabled = Boolean(options.disabled) || isDeleting;
+        }
+        if (previewLink && remove) {
+            const secondary = document.createElement('div');
+            secondary.className = 'application-document-secondary-actions';
+            secondary.append(previewLink, remove);
+            actions.append(secondary);
+        } else if (previewLink) {
+            actions.append(previewLink);
+        } else if (remove) {
             actions.append(remove);
         }
     }
