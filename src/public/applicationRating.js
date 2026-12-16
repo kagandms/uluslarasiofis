@@ -106,14 +106,15 @@ function createStarControl(document, messages, locale, onSelect) {
  * It preloads any rating already saved for this application and posts updates through the owner session.
  * @param {Document} document Owning document.
  * @param {{readCurrentApplicationRating?: Function, saveCurrentApplicationRating?: Function}} api Applicant API.
+ * @param {{compact?: boolean, locale?: string, onSaved?: (rating: object) => void}} [options] Optional compact layout, locale override and saved callback.
  * @returns {HTMLElement} Rating section element.
  */
-export function createApplicationRatingSection(document, api) {
-    const locale = document.documentElement.lang || 'tr';
+export function createApplicationRatingSection(document, api, options = {}) {
+    const locale = options.locale || document.documentElement.lang || 'tr';
     const messages = readApplicationRatingMessages(locale);
     const uid = Math.random().toString(36).slice(2, 8);
     const section = document.createElement('section');
-    section.className = 'application-rating';
+    section.className = options.compact ? 'application-rating is-compact' : 'application-rating';
     section.setAttribute('aria-labelledby', `rating-heading-${uid}`);
 
     const heading = document.createElement('h4');
@@ -140,7 +141,7 @@ export function createApplicationRatingSection(document, api) {
     const feedbackTitle = document.createElement('span');
     feedbackTitle.textContent = messages.ratingFeedbackLabel;
     const textarea = document.createElement('textarea');
-    textarea.rows = 4;
+    textarea.rows = options.compact ? 2 : 4;
     textarea.maxLength = FEEDBACK_MAX_LENGTH;
     textarea.placeholder = messages.ratingFeedbackPlaceholder;
     feedbackLabel.append(feedbackTitle, textarea);
@@ -210,6 +211,7 @@ export function createApplicationRatingSection(document, api) {
             });
             applySaved(payload.rating);
             setStatus(messages.ratingSaved, 'success');
+            try { options.onSaved?.(payload.rating); } catch { /* A caller's sync failure must not mask a saved rating. */ }
         } catch {
             setStatus(messages.ratingSaveFailed, 'error');
         } finally {

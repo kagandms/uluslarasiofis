@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
+import { createApplicationRatingSection } from '../src/public/applicationRating.js';
 import { maskEmailForNotice, showReferenceNumberNotice, showSubmissionSuccessNotice } from '../src/public/referenceNumberNotice.js';
 
 function createDocument(context) {
@@ -57,6 +58,7 @@ test('notice falls back to Turkish for unknown locales and does nothing without 
 
 test('submission notice renders in all five locales with RTL only for Arabic', (context) => {
     const titles = new Set();
+    const badges = new Set();
     for (const locale of ['tr', 'en', 'ru', 'tk', 'ar']) {
         const document = createDocument(context);
         const handle = showSubmissionSuccessNotice(document, { referenceNumber: 'ITU-ABCD-2345', locale });
@@ -68,12 +70,46 @@ test('submission notice renders in all five locales with RTL only for Arabic', (
         const number = overlay.querySelector('[data-submission-notice-number="true"]');
         assert.equal(number.textContent, 'ITU-ABCD-2345');
         assert.equal(number.dir, 'ltr');
-        assert.equal(overlay.querySelectorAll('li').length, 3);
-        assert.ok(overlay.querySelector('svg'), 'Topi mascot is rendered');
-        assert.equal(document.activeElement, overlay.querySelector('[data-submission-notice-rate="true"]'));
+        assert.ok(overlay.querySelector('.submission-notice-card'));
+        assert.ok(overlay.querySelector('.submission-notice-hero svg'), 'Topi mascot is rendered');
+        const badge = overlay.querySelector('.submission-notice-badge');
+        assert.ok(badge.querySelector('svg'), 'badge has a check icon');
+        assert.ok(badge.textContent.trim().length > 0);
+        assert.ok(overlay.querySelector('.submission-notice-lead').textContent.length > 0);
+        assert.ok(overlay.querySelector('.submission-notice-reminder').textContent.length > 0);
+        assert.ok(overlay.querySelector('.submission-notice-code-row [data-submission-notice-copy="true"]'));
+        assert.equal(overlay.querySelector('[data-submission-notice-rate="true"]'), null);
+        assert.equal(document.activeElement, overlay.querySelector('[data-submission-notice-close="true"]'));
         titles.add(overlay.querySelector('h2').textContent);
+        badges.add(badge.textContent.trim());
     }
     assert.equal(titles.size, 5, 'each locale has its own title');
+    assert.equal(badges.size, 5, 'each locale has its own badge');
+});
+
+test('submission notice embeds the rating section and saves a rating inside the modal', async (context) => {
+    const document = createDocument(context);
+    const saved = [];
+    const api = {
+        saveCurrentApplicationRating: async (input) => {
+            saved.push(input);
+            return { rating: { rating: input.rating, feedback: input.feedback, updated_at: '2026-09-30T10:05:00.000Z' } };
+        }
+    };
+    let syncs = 0;
+    const ratingSection = createApplicationRatingSection(document, api, { compact: true, onSaved: () => { syncs += 1; } });
+    assert.ok(ratingSection.classList.contains('is-compact'));
+    assert.equal(ratingSection.querySelector('textarea').rows, 2);
+    showSubmissionSuccessNotice(document, { referenceNumber: 'ITU-ABCD-2345', locale: 'en', ratingSection });
+    const overlay = document.querySelector('[data-submission-notice="true"]');
+    assert.ok(overlay.querySelector('.submission-notice-rating .application-rating.is-compact'));
+    overlay.querySelector('[data-half="9"]').click();
+    overlay.querySelector('textarea').value = 'Very clear';
+    overlay.querySelector('.rating-submit').click();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(saved, [{ rating: 4.5, feedback: 'Very clear' }]);
+    assert.equal(syncs, 1);
+    assert.ok(document.querySelector('[data-submission-notice="true"]'), 'modal stays open after saving');
 });
 
 test('submission notice falls back to Turkish and returns null without a number', (context) => {

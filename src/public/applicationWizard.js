@@ -2325,10 +2325,20 @@ async function submitApplication(root, state, api) {
         state.isSubmitting = false;
         renderWizard(root, state);
         if (submitted && state.application?.reference_number) {
+            const noticeLocale = readActiveLocale(root.ownerDocument);
+            // Modal body.append edildiği için root'u yeniden çizmek açık modalı bozmadan arka plandaki onay ekranını eşitler.
+            const ratingSection = typeof api?.saveCurrentApplicationRating === 'function'
+                ? createApplicationRatingSection(root.ownerDocument, api, {
+                    compact: true,
+                    locale: noticeLocale,
+                    onSaved: () => renderWizard(root, state)
+                })
+                : null;
             showSubmissionSuccessNotice(root.ownerDocument, {
                 referenceNumber: state.application.reference_number,
                 email: state.application.student_email,
-                locale: readActiveLocale(root.ownerDocument),
+                locale: noticeLocale,
+                ratingSection,
                 onGoToRating: () => {
                     const rating = root.querySelector('.application-rating');
                     rating?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });

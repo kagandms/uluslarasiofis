@@ -57,59 +57,44 @@ const NOTICE_MESSAGES = Object.freeze({
 // Başvuru başarıyla gönderildiğinde gösterilir: Topi tebrik eder, numarayı hatırlatır ve değerlendirme ister.
 const SUBMISSION_NOTICE_MESSAGES = Object.freeze({
     tr: {
+        badge: 'Başvuru tamamlandı',
         title: 'Başvurunuz başarıyla tamamlandı!',
-        lead: 'Tebrikler, ben Topi! Başvurunuz ofise iletildi. Başvuru numaranızı kaybetmeyin ve sistemimizi geliştirmemize yardımcı olmak için kısa bir değerlendirme bırakmayı unutmayın.',
-        steps: [
-            'Başvuru numaranızı saklayın veya ekran görüntüsü alın; durum sorgulama ve eksik belge yükleme için gerekecek.',
-            'Onay ekranındaki başvuru belgenizi indirip yanınızda bulundurmayı unutmayın.',
-            'Sistemi geliştirebilmemiz için puan verip kısa bir yorum bırakırsanız çok seviniriz.'
-        ],
-        numberLabel: 'Başvuru numaranız', copy: 'Numarayı kopyala', copied: 'Kopyalandı',
-        rate: 'Değerlendirme bırak', close: 'Kapat'
+        lead: 'Tebrikler, ben Topi! Başvurunuz ofisimize güvenle ulaştı. Takip numaranızı kaydetmeyi unutmayın.',
+        reminder: 'Durum sorgulama ve eksik belge yükleme için bu numarayı saklayın; onay ekranından başvuru belgenizi indirin.',
+        numberLabel: 'Başvuru numaranız', copy: 'Kopyala', copied: 'Kopyalandı',
+        rate: 'Değerlendirme bırak', close: 'Onay ekranına geç'
     },
     en: {
+        badge: 'Application complete',
         title: 'Your application is complete!',
-        lead: 'Congratulations, I am Topi! Your application has been sent to the office. Please do not lose your application number, and consider leaving a short rating to help us improve the system.',
-        steps: [
-            'Keep your application number or take a screenshot; you will need it to check your status and upload missing documents.',
-            'Remember to download your application document on the confirmation screen and keep it with you.',
-            'We would be very happy if you gave a rating and left a short comment to help us improve the system.'
-        ],
-        numberLabel: 'Your application number', copy: 'Copy number', copied: 'Copied',
-        rate: 'Leave a rating', close: 'Close'
+        lead: 'Congratulations, I am Topi! Your application has safely reached our office. Do not forget to save your tracking number.',
+        reminder: 'Keep this number to check your status and upload missing documents; download your application document from the confirmation screen.',
+        numberLabel: 'Your application number', copy: 'Copy', copied: 'Copied',
+        rate: 'Leave a rating', close: 'Go to confirmation'
     },
     ru: {
+        badge: 'Заявка завершена',
         title: 'Ваша заявка успешно завершена!',
-        lead: 'Поздравляю, я Топи! Ваша заявка передана в офис. Не потеряйте номер заявки и, пожалуйста, оставьте короткий отзыв, чтобы помочь нам улучшить систему.',
-        steps: [
-            'Сохраните номер заявки или сделайте снимок экрана: он понадобится для проверки статуса и загрузки недостающих документов.',
-            'Не забудьте скачать документ заявки на экране подтверждения и иметь его при себе.',
-            'Мы будем очень рады, если вы поставите оценку и оставите короткий комментарий для улучшения системы.'
-        ],
-        numberLabel: 'Номер вашей заявки', copy: 'Скопировать номер', copied: 'Скопировано',
-        rate: 'Оставить отзыв', close: 'Закрыть'
+        lead: 'Поздравляю, я Топи! Ваша заявка благополучно дошла до нашего офиса. Не забудьте сохранить номер для отслеживания.',
+        reminder: 'Сохраните этот номер для проверки статуса и загрузки недостающих документов; скачайте документ заявки на экране подтверждения.',
+        numberLabel: 'Номер вашей заявки', copy: 'Копировать', copied: 'Скопировано',
+        rate: 'Оставить отзыв', close: 'Перейти к подтверждению'
     },
     tk: {
+        badge: 'Arza tamamlandy',
         title: 'Arzaňyz üstünlikli tamamlandy!',
-        lead: 'Gutlaýaryn, men Topi! Arzaňyz ofise iberildi. Arza belgiňizi ýitirmäň we ulgamy gowulandyrmaga kömek etmek üçin gysga baha bermegi ýatdan çykarmaň.',
-        steps: [
-            'Arza belgiňizi saklaň ýa-da ekranyň suratyny alyň; ýagdaýy barlamak we ýetmeýän resminamalary ýüklemek üçin gerek bolar.',
-            'Tassyklama ekranyndaky arza resminamaňyzy ýükläp, ýanyňyzda saklamagy unutmaň.',
-            'Ulgamy gowulandyrmak üçin baha berip, gysga düşündiriş galdyrsaňyz, örän şat bolarys.'
-        ],
-        numberLabel: 'Arza belgiňiz', copy: 'Belgini göçür', copied: 'Göçürildi',
-        rate: 'Baha ber', close: 'Ýap'
+        lead: 'Gutlaýaryn, men Topi! Arzaňyz ofisimize ygtybarly ýetdi. Yzarlaýyş belgiňizi saklamagy unutmaň.',
+        reminder: 'Ýagdaýy barlamak we ýetmeýän resminamalary ýüklemek üçin bu belgini saklaň; arza resminamaňyzy tassyklama ekranyndan ýükläp alyň.',
+        numberLabel: 'Arza belgiňiz', copy: 'Göçür', copied: 'Göçürildi',
+        rate: 'Baha ber', close: 'Tassyklama ekranyna geç'
     },
     ar: {
+        badge: 'اكتمل الطلب',
         title: 'تم إكمال طلبك بنجاح!',
-        lead: 'تهانينا، أنا توبي! تم إرسال طلبك إلى المكتب. لا تفقد رقم طلبك، ويسعدنا أن تترك تقييماً قصيراً لمساعدتنا على تحسين النظام.',
-        steps: [
-            'احتفظ برقم طلبك أو التقط لقطة شاشة؛ ستحتاجه للاستعلام عن الحالة ولرفع المستندات الناقصة.',
-            'لا تنس تنزيل وثيقة طلبك من شاشة التأكيد والاحتفاظ بها معك.',
-            'سنكون سعداء إذا قيّمت النظام وتركت تعليقاً قصيراً لمساعدتنا على تحسينه.'
-        ],
-        numberLabel: 'رقم طلبك', copy: 'نسخ الرقم', copied: 'تم النسخ',
-        rate: 'اترك تقييماً', close: 'إغلاق'
+        lead: 'تهانينا، أنا توبي! وصل طلبك إلى مكتبنا بأمان. لا تنس حفظ رقم المتابعة.',
+        reminder: 'احتفظ بهذا الرقم للاستعلام عن الحالة ورفع المستندات الناقصة، وقم بتنزيل وثيقة طلبك من شاشة التأكيد.',
+        numberLabel: 'رقم طلبك', copy: 'نسخ', copied: 'تم النسخ',
+        rate: 'اترك تقييماً', close: 'الانتقال إلى شاشة التأكيد'
     }
 });
 
@@ -130,6 +115,30 @@ const STYLES = `
 .reference-notice-steps{margin:0;padding-inline-start:1.25rem;display:grid;gap:.4rem;line-height:1.4}
 .reference-notice-actions{display:flex;flex-wrap:wrap;gap:.6rem}
 .reference-notice-steps li:last-child{padding-inline-start:.15rem;font-weight:600;color:var(--public-burgundy,#7e1830)}
+.reference-notice-card.submission-notice-card{display:flex;flex-direction:column;gap:0;width:min(35rem,100%);padding:0;overflow:hidden}
+.submission-notice-hero{display:flex;align-items:center;gap:1rem;padding:1.15rem 1.4rem;flex:none;
+  background:linear-gradient(135deg,#ecfdf5 0%,#d1fae5 100%);border-bottom:1px solid #a7f3d0}
+.submission-notice-hero-text{display:grid;gap:.35rem;justify-items:start;min-width:0}
+.submission-notice-badge{display:inline-flex;align-items:center;gap:.35rem;padding:.2rem .65rem;background:#15803d;color:#fff;
+  border-radius:999px;font-size:.74rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase}
+.submission-notice-badge svg{width:.9rem;height:.9rem;flex:none}
+.submission-notice-title{margin:0;color:#065f46;font-size:1.32rem;font-weight:800;line-height:1.2}
+.submission-notice-lead{margin:0;color:#064e3b;font-size:.92rem;line-height:1.4}
+.submission-notice-body{display:grid;gap:.85rem;padding:1.1rem 1.4rem 1.25rem;overflow:auto;min-height:0}
+.submission-notice-code-row{display:flex;align-items:center;justify-content:space-between;gap:.75rem;padding:.65rem .9rem;
+  background:var(--public-burgundy-soft,#fbf2f4);border:2px dashed var(--public-burgundy,#7e1830);border-radius:.75rem}
+.submission-notice-code-row .reference-notice-label{margin:0}
+.submission-notice-code{margin:0;font-size:1.3rem;font-weight:700;letter-spacing:.06em;user-select:all;overflow-wrap:anywhere}
+.submission-notice-reminder{margin:0;font-size:.86rem;line-height:1.4;color:#475467}
+.submission-notice-rating .application-rating.is-compact{padding:.75rem .9rem;margin:0}
+.submission-notice-rating .application-rating.is-compact textarea{min-height:3.6rem}
+.submission-notice-rating .application-rating.is-compact h4,
+.submission-notice-rating .application-rating.is-compact p{margin-block:.25rem}
+.submission-notice-footer{display:flex;justify-content:flex-end;gap:.6rem;flex-wrap:wrap}
+@media (max-width:520px){
+  .submission-notice-hero{padding:1rem}.submission-notice-body{padding:1rem}
+  .submission-notice-code-row{flex-wrap:wrap}.submission-notice-footer .application-button{width:100%}
+}
 `;
 
 /**
@@ -250,10 +259,12 @@ export function showReferenceNumberNotice(document, { referenceNumber, email = '
 /**
  * Başvuru gönderildiğinde Topi'nin tebrik ve değerlendirme daveti penceresini açar.
  * @param {Document} document Sayfa belgesi.
- * @param {{referenceNumber: string, email?: string, locale?: string, onGoToRating?: () => void, onClose?: () => void}} options Numara, e-posta, dil ve işlevler.
+ * @param {{referenceNumber: string, email?: string, locale?: string, ratingSection?: HTMLElement|null, onGoToRating?: () => void, onClose?: () => void}} options Numara, e-posta, dil, gömülü değerlendirme bölümü ve işlevler.
  * @returns {{close: () => void}|null} Pencereyi kapatma tutamacı; numara yoksa `null`.
  */
-export function showSubmissionSuccessNotice(document, { referenceNumber, email = '', locale = 'tr', onGoToRating, onClose } = {}) {
+export function showSubmissionSuccessNotice(document, {
+    referenceNumber, email = '', locale = 'tr', ratingSection = null, onGoToRating, onClose
+} = {}) {
     if (!document?.body || !referenceNumber) return null;
     const texts = SUBMISSION_NOTICE_MESSAGES[locale] || SUBMISSION_NOTICE_MESSAGES.tr;
     ensureStyles(document);
@@ -263,44 +274,49 @@ export function showSubmissionSuccessNotice(document, { referenceNumber, email =
     overlay.dataset.submissionNotice = 'true';
     overlay.dir = locale === 'ar' ? 'rtl' : 'ltr';
     const card = document.createElement('div');
-    card.className = 'reference-notice-card';
+    card.className = 'reference-notice-card submission-notice-card';
     card.setAttribute('role', 'dialog');
     card.setAttribute('aria-modal', 'true');
 
-    const head = document.createElement('div');
-    head.className = 'reference-notice-head';
+    const hero = document.createElement('div');
+    hero.className = 'submission-notice-hero';
+    const heroText = document.createElement('div');
+    heroText.className = 'submission-notice-hero-text';
+    const badge = document.createElement('span');
+    badge.className = 'submission-notice-badge';
+    badge.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M4 10.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    badge.append(document.createTextNode(texts.badge));
     const title = document.createElement('h2');
-    title.className = 'reference-notice-title';
+    title.className = 'submission-notice-title';
     title.id = 'submission-notice-title';
     title.textContent = texts.title;
     card.setAttribute('aria-labelledby', title.id);
-    head.append(createTopi(document, { state: 'understood', size: 64 }), title);
-
     const lead = document.createElement('p');
-    lead.className = 'reference-notice-lead';
+    lead.className = 'submission-notice-lead';
     lead.textContent = texts.lead;
+    heroText.append(badge, title, lead);
+    hero.append(createTopi(document, { state: 'understood', size: 68 }), heroText);
 
+    const body = document.createElement('div');
+    body.className = 'submission-notice-body';
+
+    const codeRow = document.createElement('div');
+    codeRow.className = 'submission-notice-code-row';
     const numberWrap = document.createElement('div');
     const label = document.createElement('span');
     label.className = 'reference-notice-label';
     label.textContent = texts.numberLabel;
     const number = document.createElement('p');
-    number.className = 'reference-notice-number';
+    number.className = 'submission-notice-code';
     number.dataset.submissionNoticeNumber = 'true';
     number.dir = 'ltr';
     number.textContent = referenceNumber;
     numberWrap.append(label, number);
 
-    const list = document.createElement('ul');
-    list.className = 'reference-notice-steps';
-    texts.steps.forEach((step) => {
-        const item = document.createElement('li');
-        item.textContent = step;
-        list.append(item);
-    });
+    const reminder = document.createElement('p');
+    reminder.className = 'submission-notice-reminder';
+    reminder.textContent = texts.reminder;
 
-    const actions = document.createElement('div');
-    actions.className = 'reference-notice-actions';
     const copyButton = document.createElement('button');
     copyButton.type = 'button';
     copyButton.className = 'application-button';
@@ -314,22 +330,40 @@ export function showSubmissionSuccessNotice(document, { referenceNumber, email =
             // Kopyalama engellenirse numara zaten seçilebilir ve görünür durumdadır.
         }
     });
-    const rateButton = document.createElement('button');
-    rateButton.type = 'button';
-    rateButton.className = 'application-button application-button-primary';
-    rateButton.dataset.submissionNoticeRate = 'true';
-    rateButton.textContent = texts.rate;
+    codeRow.append(numberWrap, copyButton);
+
+    const footer = document.createElement('div');
+    footer.className = 'submission-notice-footer';
     const closeButton = document.createElement('button');
     closeButton.type = 'button';
-    closeButton.className = 'application-button';
+    closeButton.className = 'application-button application-button-primary';
     closeButton.dataset.submissionNoticeClose = 'true';
     closeButton.textContent = texts.close;
-    actions.append(copyButton, rateButton, closeButton);
+    // Gömülü değerlendirme yoksa, işlev verilmişse yedek bir "değerlendirme bırak" düğmesi gösterilir.
+    let rateButton = null;
+    if (!ratingSection && onGoToRating) {
+        rateButton = document.createElement('button');
+        rateButton.type = 'button';
+        rateButton.className = 'application-button application-button-primary';
+        rateButton.dataset.submissionNoticeRate = 'true';
+        rateButton.textContent = texts.rate;
+        closeButton.className = 'application-button';
+        footer.append(rateButton);
+    }
+    footer.append(closeButton);
 
-    card.append(head, lead, numberWrap, list, actions);
+    body.append(codeRow, reminder);
+    if (ratingSection) {
+        const ratingSlot = document.createElement('div');
+        ratingSlot.className = 'submission-notice-rating';
+        ratingSlot.append(ratingSection);
+        body.append(ratingSlot);
+    }
+    body.append(footer);
+    card.append(hero, body);
     overlay.append(card);
     document.body.append(overlay);
-    rateButton.focus();
+    (rateButton || closeButton).focus();
 
     let closed = false;
     function close(callback = onClose) {
@@ -338,7 +372,7 @@ export function showSubmissionSuccessNotice(document, { referenceNumber, email =
         overlay.remove();
         callback?.();
     }
-    rateButton.addEventListener('click', () => close(onGoToRating));
+    rateButton?.addEventListener('click', () => close(onGoToRating));
     closeButton.addEventListener('click', () => close());
     overlay.addEventListener('keydown', (event) => {
         if (event.key === 'Escape') close();

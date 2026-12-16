@@ -1411,7 +1411,47 @@ test('successful submit opens the Topi success notice and the rate button closes
     const notice = document.querySelector('[data-submission-notice="true"]');
     assert.ok(notice);
     assert.equal(notice.querySelector('[data-submission-notice-number="true"]').textContent, 'ITU-7K9M-4X2P');
+    assert.ok(notice.querySelector('.submission-notice-badge'));
+    // Minimal mock API has no rating methods: fallback rate button is shown instead of the inline widget.
+    assert.equal(notice.querySelector('.application-rating'), null);
     notice.querySelector('[data-submission-notice-rate="true"]').click();
+    assert.equal(document.querySelector('[data-submission-notice="true"]'), null);
+    document.defaultView.close();
+});
+
+test('successful submit shows the inline rating widget in the success modal and closes cleanly', async () => {
+    const { document, root, state, api } = await createFingerprintWizard('registered', 'FP-A/42');
+    api.acceptCurrentApplicationDeclaration = async (version) => {
+        state.application.declaration = {
+            current_version: version, accepted_version: version,
+            accepted_current: true, accepted_at: '2026-09-30T10:00:00.000Z'
+        };
+        return { ...state.application };
+    };
+    api.submitCurrentApplication = async () => ({
+        ...state.application, status: 'submitted', reference_number: 'ITU-7K9M-4X2P',
+        submitted_at: '2026-09-30T10:01:00.000Z'
+    });
+    const saved = [];
+    api.saveCurrentApplicationRating = async (input) => {
+        saved.push(input);
+        return { rating: { rating: input.rating, feedback: input.feedback, updated_at: '2026-09-30T10:05:00.000Z' } };
+    };
+    await advanceWizardToReview(root, state);
+    root.querySelector('[data-action="submit-application"]').click();
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    const notice = document.querySelector('[data-submission-notice="true"]');
+    assert.ok(notice.querySelector('.submission-notice-rating .application-rating.is-compact'));
+    assert.equal(notice.querySelector('[data-submission-notice-rate="true"]'), null);
+    notice.querySelector('[data-half="8"]').click();
+    notice.querySelector('.rating-submit').click();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].rating, 4);
+    assert.ok(document.querySelector('[data-submission-notice="true"]'), 'modal stays open after saving');
+    document.querySelector('[data-submission-notice-close="true"]').click();
     assert.equal(document.querySelector('[data-submission-notice="true"]'), null);
     document.defaultView.close();
 });
