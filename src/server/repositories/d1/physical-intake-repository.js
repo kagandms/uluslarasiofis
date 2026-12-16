@@ -3,6 +3,7 @@ import { searchTokens } from '../../../shared/searchFold.js';
 import { hasFuzzyNameQuery, rankSimilarNameMatches } from '../../../shared/fuzzyNameMatch.js';
 import { buildReminderDueSqlPredicate, hasMissingDocumentCasesTable } from './missingDocumentsReader.js';
 import { buildNameSearchClause, escapeLikeTerm } from './search-fold-sql.js';
+import { compareAcademicTermsDesc } from '../../../shared/academicTerm.js';
 
 // Upper bound for the non-exact candidate scan; the scan reads only (id, name, updated_at) per staff search.
 const FUZZY_CANDIDATE_LIMIT = 2500;
@@ -11,7 +12,7 @@ const INTAKE_COLUMNS = `physical_intakes.id,student_number,first_name,last_name,
     CASE WHEN application_route='transition' THEN 'transition' ELSE application_type END AS application_type,
     application_route,status,
     linked_application_id,current_pdf_id,submitted_at,updated_at,lock_version,deleted_at,rejection_reason,legacy_status,tracking_reference,application_date,metadata_version,registration_body_hash,
-    processing_closed_at,processing_closed_by_staff_id,processing_closure_reason,
+    processing_closed_at,processing_closed_by_staff_id,processing_closure_reason,physical_intakes.academic_term AS academic_term,
     (SELECT state FROM physical_intake_receipts WHERE intake_id=physical_intakes.id ORDER BY document_version DESC LIMIT 1) AS receipt_state,
     (SELECT metadata_version FROM physical_intake_receipts WHERE intake_id=physical_intakes.id ORDER BY document_version DESC LIMIT 1) AS receipt_metadata_version,
     (SELECT template_version FROM physical_intake_receipts WHERE intake_id=physical_intakes.id ORDER BY document_version DESC LIMIT 1) AS receipt_template_version,
@@ -31,6 +32,10 @@ function buildWhere(query, nowMs) {
     if (query.statuses) {
         clauses.push(`status IN (${query.statuses.map(() => '?').join(',')})`);
         bindings.push(...query.statuses);
+    }
+    if (query.academicTerm && query.academicTerm !== 'all') {
+        clauses.push('academic_term = ?');
+        bindings.push(query.academicTerm);
     }
     if (query.migrationMissingDocuments) {
         clauses.push("status = 'sent_to_migration'");
@@ -119,11 +124,25 @@ async function readIntakeRowsByIds(database, selectColumns, ids) {
     return ids.map((id) => rowsById.get(id)).filter(Boolean);
 }
 
+/**
+ * Counts non-deleted physical intakes per academic term, independent of the other list filters.
+ * @returns {Promise<Array<{ academic_term: string, count: number }>>} Newest term first.
+ */
+async function readTermCounts(database) {
+    const result = await database.prepare(`SELECT academic_term, count(*) AS total FROM physical_intakes
+        WHERE deleted_at IS NULL AND academic_term IS NOT NULL GROUP BY academic_term`).all();
+    return (result.results ?? [])
+        .map(row => ({ academic_term: row.academic_term, count: Number(row.total) }))
+        .sort((a, b) => compareAcademicTermsDesc(a.academic_term, b.academic_term));
+}
+
 async function listIntakes(database, query) {
     const nowMs = query.nowMs ?? Date.now();
     const hasMissingDocsTable = await hasMissingDocumentCasesTable(database);
+    const termCounts = await readTermCounts(database);
     if (query.reminder === 'due' && !hasMissingDocsTable) {
         return {
+            term_counts: termCounts,
             items: [],
             pagination: {
                 page: query.page,
@@ -195,7 +214,7 @@ async function listIntakes(database, query) {
                 : null
         };
     });
-    return { items, pagination: { page: query.page, page_size: query.pageSize,
+    return { items, term_counts: termCounts, pagination: { page: query.page, page_size: query.pageSize,
         total, total_pages: Math.ceil(total / query.pageSize) } };
 }
 
