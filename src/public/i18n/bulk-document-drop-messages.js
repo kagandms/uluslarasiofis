@@ -30,6 +30,7 @@ export const BULK_DOCUMENT_DROP_MESSAGES = Object.freeze({
         skipPageOption: '— Bu sayfayı kullanma —',
         continuedBadge: 'Önceki sayfayla devam',
         pdfPageLimitWarning: '{file} dosyası {total} sayfa içeriyor; performans için yalnızca ilk {limit} sayfa incelendi.',
+        pdfReadFailedWarning: '{file} okunamadı, bu yüzden belgeler otomatik ayrılamadı. Dosyayı aşağıdaki listeden doğru belgeye atayın veya belgeleri tek tek yükleyin.',
         splitFileTooLarge: '{slot} kutusu için oluşturulan PDF ({size}) bu kutunun boyut sınırını ({limit}) aştığı için yüklenmedi.',
         splitPdfError: '{file} bölünürken bir hata oluştu. Dosya şifreli veya bozuk olabilir.',
         requirementSelectLabel: '{file} için belge türü',
@@ -74,6 +75,8 @@ export const BULK_DOCUMENT_DROP_MESSAGES = Object.freeze({
         skipPageOption: '— Do not use this page —',
         continuedBadge: 'Continues previous',
         pdfPageLimitWarning: '{file} has {total} pages; only the first {limit} pages were analyzed for performance.',
+        // DRAFT: needs office approval
+        pdfReadFailedWarning: '{file} could not be read, so its documents could not be sorted automatically. Assign the file to the correct document in the list below, or upload the documents one by one.',
         splitFileTooLarge: 'The PDF created for {slot} ({size}) exceeds this box’s size limit ({limit}) and was not uploaded.',
         splitPdfError: 'Could not split {file}. The file may be encrypted or damaged.',
         requirementSelectLabel: 'Document box for {file}',
@@ -118,6 +121,8 @@ export const BULK_DOCUMENT_DROP_MESSAGES = Object.freeze({
         skipPageOption: '— Не использовать эту страницу —',
         continuedBadge: 'Продолжение',
         pdfPageLimitWarning: 'Файл {file} содержит {total} стр.; для производительности проверены только первые {limit} стр.',
+        // DRAFT: needs office approval
+        pdfReadFailedWarning: 'Не удалось прочитать файл {file}, поэтому документы не были разделены автоматически. Назначьте файл нужному документу в списке ниже или загрузите документы по одному.',
         splitFileTooLarge: 'PDF, созданный для поля «{slot}» ({size}), превышает ограничение размера ({limit}) и не был загружен.',
         splitPdfError: 'Не удалось разделить файл {file}. Возможно, файл зашифрован или повреждён.',
         requirementSelectLabel: 'Тип документа для {file}',
@@ -162,6 +167,8 @@ export const BULK_DOCUMENT_DROP_MESSAGES = Object.freeze({
         skipPageOption: '— Bu sahypany ulanma —',
         continuedBadge: 'Öňki sahypanyň dowamy',
         pdfPageLimitWarning: '{file} faýly {total} sahypadan ybarat; tizlik üçin diňe ilkinji {limit} sahypa barlandy.',
+        // DRAFT: needs office approval
+        pdfReadFailedWarning: '{file} okalmady, şonuň üçin resminamalar awtomatik bölünip bilinmedi. Faýly aşakdaky sanawda degişli resminama belläň ýa-da resminamalary birin-birin ýükläň.',
         splitFileTooLarge: '«{slot}» gutusy üçin döredilen PDF ({size}) bu gutunyň ölçeg çäginden ({limit}) geçýändigi sebäpli ýüklenmedi.',
         splitPdfError: '{file} faýlyny bölüp bolmady. Faýl şifrlenen ýa-da zaýalanan bolmagy mümkin.',
         requirementSelectLabel: '{file} üçin resminama görnüşi',
@@ -206,6 +213,8 @@ export const BULK_DOCUMENT_DROP_MESSAGES = Object.freeze({
         skipPageOption: '— لا تستخدم هذه الصفحة —',
         continuedBadge: 'متابعة للصفحة السابقة',
         pdfPageLimitWarning: 'يحتوي الملف {file} على {total} صفحة؛ تم فحص أول {limit} صفحة فقط للحفاظ على الأداء.',
+        // DRAFT: needs office approval
+        pdfReadFailedWarning: 'تعذّرت قراءة الملف {file}، ولذلك لم يُمكن فرز المستندات تلقائياً. عيّن الملف إلى المستند المناسب في القائمة أدناه، أو ارفع المستندات واحداً تلو الآخر.',
         splitFileTooLarge: 'ملف PDF المُنشأ لخانة {slot} ({size}) يتجاوز الحد الأقصى للحجم ({limit}) ولذلك لم يُرفع.',
         splitPdfError: 'تعذر تقسيم الملف {file}. قد يكون الملف مشفراً أو تالفاً.',
         requirementSelectLabel: 'نوع المستند للملف {file}',

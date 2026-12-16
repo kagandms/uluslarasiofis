@@ -57,7 +57,7 @@ function normalizePageDetection(entry, requirementCodes) {
 /**
  * Groups per-page detections for a PDF into either a collapsed single-document result
  * (when single-page or when every page confidently maps to the same kind/slot) or a
- * combined-PDF per-page plan with forward-fill for consecutive unreadable pages.
+ * combined-PDF per-page plan in which unreadable pages stay unassigned for manual selection.
  *
  * @param {Array<{ kind?: string|null, confidence?: number }|string|null|undefined>} pageDetections
  * @param {{ requirementCodes?: Set<string>|string[] }} [options]
@@ -129,10 +129,8 @@ export function groupDetectedPages(pageDetections, { requirementCodes } = {}) {
         };
     }
 
-    let lastAssignedCode = '';
     const pages = normalized.map((page) => {
         if (page.detectedSlot) {
-            lastAssignedCode = page.detectedSlot;
             return {
                 ...page,
                 assignedCode: page.detectedSlot,
@@ -141,26 +139,8 @@ export function groupDetectedPages(pageDetections, { requirementCodes } = {}) {
                 isForwardFilled: false
             };
         }
-        if (page.detectedKind) {
-            // Readable page matching a kind not requested in this application; do not carry the previous document onto it.
-            lastAssignedCode = '';
-            return {
-                ...page,
-                assignedCode: '',
-                defaultCode: '',
-                isAutoFilled: false,
-                isForwardFilled: false
-            };
-        }
-        if (lastAssignedCode) {
-            return {
-                ...page,
-                assignedCode: lastAssignedCode,
-                defaultCode: lastAssignedCode,
-                isAutoFilled: true,
-                isForwardFilled: true
-            };
-        }
+        // Unreadable / low-confidence page, or a readable kind not requested in this application.
+        // Never copy the previous page's slot onto it: the student picks these pages manually.
         return {
             ...page,
             assignedCode: '',

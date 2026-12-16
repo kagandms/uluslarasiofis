@@ -54,18 +54,18 @@ test('groupDetectedPages keeps single-page and same-kind multi-page PDFs collaps
     assert.deepEqual(passportAndVisaSeparate.pages.map((p) => p.assignedCode), ['passport', 'visa']);
 });
 
-test('groupDetectedPages applies forward-fill for unreadable pages after a detection and leaves leading unreadable pages empty', () => {
+test('groupDetectedPages leaves unreadable pages after a detection unassigned instead of carrying the previous slot forward', () => {
     const reqCodes = new Set(['passport', 'student_certificate', 'health_insurance']);
     const result = groupDetectedPages([
-        { kind: null, confidence: 0 },                      // p1: before any detection -> ''
+        { kind: null, confidence: 0 },                      // p1: unreadable -> ''
         { kind: 'passport', confidence: 0.45 },             // p2: low confidence -> ''
         { kind: 'passport', confidence: 0.95 },             // p3: confident -> passport
-        { kind: null, confidence: 0 },                      // p4: forward-fill -> passport
-        { kind: null, confidence: 0 },                      // p5: forward-fill -> passport
-        { kind: 'dormitory_tax_certificate', confidence: 0.92 }, // p6: confident kind NOT in reqCodes -> '', resets forward-fill
-        { kind: null, confidence: 0 },                      // p7: stays '' (does not inherit passport across p6)
+        { kind: null, confidence: 0 },                      // p4: unreadable -> '' (no forward-fill)
+        { kind: null, confidence: 0 },                      // p5: unreadable -> '' (no forward-fill)
+        { kind: 'dormitory_tax_certificate', confidence: 0.92 }, // p6: confident kind NOT in reqCodes -> ''
+        { kind: null, confidence: 0 },                      // p7: unreadable -> ''
         { kind: 'health_insurance', confidence: 0.89 },     // p8: confident -> health_insurance
-        { kind: null, confidence: 0 }                       // p9: forward-fill -> health_insurance
+        { kind: null, confidence: 0 }                       // p9: unreadable -> '' (no forward-fill)
     ], { requirementCodes: reqCodes });
 
     assert.equal(result.isCombined, true);
@@ -73,18 +73,20 @@ test('groupDetectedPages applies forward-fill for unreadable pages after a detec
         result.pages.map((p) => ({
             pageNumber: p.pageNumber,
             assignedCode: p.assignedCode,
+            defaultCode: p.defaultCode,
+            isAutoFilled: p.isAutoFilled,
             isForwardFilled: p.isForwardFilled
         })),
         [
-            { pageNumber: 1, assignedCode: '', isForwardFilled: false },
-            { pageNumber: 2, assignedCode: '', isForwardFilled: false },
-            { pageNumber: 3, assignedCode: 'passport', isForwardFilled: false },
-            { pageNumber: 4, assignedCode: 'passport', isForwardFilled: true },
-            { pageNumber: 5, assignedCode: 'passport', isForwardFilled: true },
-            { pageNumber: 6, assignedCode: '', isForwardFilled: false },
-            { pageNumber: 7, assignedCode: '', isForwardFilled: false },
-            { pageNumber: 8, assignedCode: 'health_insurance', isForwardFilled: false },
-            { pageNumber: 9, assignedCode: 'health_insurance', isForwardFilled: true }
+            { pageNumber: 1, assignedCode: '', defaultCode: '', isAutoFilled: false, isForwardFilled: false },
+            { pageNumber: 2, assignedCode: '', defaultCode: '', isAutoFilled: false, isForwardFilled: false },
+            { pageNumber: 3, assignedCode: 'passport', defaultCode: 'passport', isAutoFilled: true, isForwardFilled: false },
+            { pageNumber: 4, assignedCode: '', defaultCode: '', isAutoFilled: false, isForwardFilled: false },
+            { pageNumber: 5, assignedCode: '', defaultCode: '', isAutoFilled: false, isForwardFilled: false },
+            { pageNumber: 6, assignedCode: '', defaultCode: '', isAutoFilled: false, isForwardFilled: false },
+            { pageNumber: 7, assignedCode: '', defaultCode: '', isAutoFilled: false, isForwardFilled: false },
+            { pageNumber: 8, assignedCode: 'health_insurance', defaultCode: 'health_insurance', isAutoFilled: true, isForwardFilled: false },
+            { pageNumber: 9, assignedCode: '', defaultCode: '', isAutoFilled: false, isForwardFilled: false }
         ]
     );
 });

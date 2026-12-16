@@ -591,14 +591,14 @@ test('wizard splits a combined multi-page PDF per slot, uploads each through per
     assert.ok(root.querySelector('[data-combined-pdf="true"]'));
     assert.deepEqual(
         [...root.querySelectorAll('[data-page-select]')].map((el) => el.value),
-        ['passport', 'passport', 'student_certificate']
+        ['passport', '', 'student_certificate']
     );
 
     root.querySelector('[data-action="confirm-assignments"]').click();
     await settle(24);
 
     assert.deepEqual(uploadedCalls, [
-        { code: 'passport', fileName: 'tek-pdf-Pasaport-ve-Vize.pdf', pageCount: 2 },
+        { code: 'passport', fileName: 'tek-pdf-Pasaport-ve-Vize.pdf', pageCount: 1 },
         { code: 'student_certificate', fileName: 'tek-pdf-Ogrenci-belgesi.pdf', pageCount: 1 }
     ]);
     assert.equal(state.uploads.passport.state, 'complete');

@@ -11,3 +11,4 @@
 - [ ] Add a short `docs/` page for the reply-draft rules and link it from `docs/README.md` (shared single-owner file: owner or explicit assignment).
 - [x] Rename the branch to `agent/inquiry-reply-drafts` before the first push; open a Draft PR into `production` (2026-12-11). Release uses the full path (migration 0052); owner only.
 - [ ] (owner) `docs/README.md` line 13 says the reference-number e-mail setup is "not yet deployed": the reference-number e-mail is confirmed working in production; update the stale index wording (`docs/reference-mail-setup.md`).
+- [ ] Run the staff "Evrak tanıma ölçümü" (owner, needs staff login), then tune detector rules for the weakest document types; consider in-browser OCR for text-less scans.
