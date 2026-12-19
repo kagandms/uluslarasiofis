@@ -1,7 +1,9 @@
 import { ApiError } from '../domain/errors.js';
 import { requireStaff } from '../auth/staffAuth.js';
 import { readJsonBody } from '../http/requestBody.js';
-import { requireMethod, requireSameOrigin } from './shared.js';
+import { OCR_GOOGLE_DAILY_LIMIT } from '../security/application-rate-limits.js';
+import { consumePublicRateLimit } from '../security/requestRateLimit.js';
+import { createRepositories, requireMethod, requireSameOrigin } from './shared.js';
 
 const MAX_OCR_IMAGE_BYTES = 15_000_000;
 const MAX_JSON_BYTES = Math.ceil(MAX_OCR_IMAGE_BYTES * 4 / 3) + 4096;
@@ -74,8 +76,25 @@ async function readAzure(imageBytes, environment) {
     }
 }
 
-async function readGoogle(imageBytes, apiKey) {
+/** Reserves one paid read; a counter failure stops the call so the daily cap cannot be skipped. */
+async function reserveGoogleRead(environment) {
+    let isAllowed;
+    try {
+        isAllowed = await consumePublicRateLimit(createRepositories(environment).rateLimits, {
+            ...OCR_GOOGLE_DAILY_LIMIT, nowSeconds: Math.floor(Date.now() / 1000)
+        });
+    } catch {
+        throw new ApiError(503, 'OCR_UNAVAILABLE', 'Belge şu anda otomatik okunamıyor. Lütfen tekrar deneyin.', true);
+    }
+    if (!isAllowed) {
+        throw new ApiError(429, 'RATE_LIMITED', 'Günlük otomatik okuma sınırına ulaşıldı. Bilgileri elle girin.');
+    }
+}
+
+async function readGoogle(imageBytes, environment) {
+    const apiKey = environment.GOOGLE_VISION_API_KEY;
     if (!apiKey) throw new ApiError(503, 'OCR_UNAVAILABLE', 'Belge şu anda otomatik okunamıyor. Lütfen tekrar deneyin.', true);
+    await reserveGoogleRead(environment);
     let binary = '';
     for (let offset = 0; offset < imageBytes.length; offset += 32_768) {
         binary += String.fromCharCode(...imageBytes.subarray(offset, offset + 32_768));
@@ -83,9 +102,9 @@ async function readGoogle(imageBytes, apiKey) {
     const imageContent = btoa(binary);
     let response;
     try {
-        response = await fetch(`https://eu-vision.googleapis.com/v1/images:annotate?key=${encodeURIComponent(apiKey)}`, {
+        response = await fetch('https://eu-vision.googleapis.com/v1/images:annotate', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': apiKey },
             body: JSON.stringify({
                 requests: [{ image: { content: imageContent }, features: [{ type: 'DOCUMENT_TEXT_DETECTION' }], imageContext: { languageHints: ['tr', 'en'] } }]
             }),
@@ -118,5 +137,5 @@ export async function recognizeDocument(request, environment) {
     if (imageBytes.length > MAX_OCR_IMAGE_BYTES) throw new ApiError(413, 'REQUEST_TOO_LARGE', 'Belge görüntüsü boyut sınırını aşıyor.');
     const azureResult = await readAzure(imageBytes, environment);
     if (azureResult) return azureResult;
-    return readGoogle(imageBytes, environment.GOOGLE_VISION_API_KEY);
+    return readGoogle(imageBytes, environment);
 }
