@@ -919,7 +919,7 @@ test('C07 sent_to_migration with reviewing overlay shows no warning in owner tra
                 fullName: 'Kerem Yılmaz',
                 gocStatus: 'Eksik Belge İstendi',
                 missingNote: secretNote,
-                missingDeadline: '2026-12-19',
+                missingDeadline: '2099-12-31',
                 gocLastQueryAt: '2026-11-20'
             })
         ]
@@ -948,7 +948,7 @@ test('C07 sent_to_migration with reviewing overlay shows no warning in owner tra
     });
     assert.equal(chatWhileMissing.response.status, 200);
     assert.ok(chatWhileMissing.json.reply.includes('Göç İdaresi dosyanız için eksik evrak istiyor'));
-    assert.ok(chatWhileMissing.json.reply.includes('19.12.2026'));
+    assert.ok(chatWhileMissing.json.reply.includes('31.12.2099'));
     assert.equal(chatWhileMissing.json.reply.includes(secretNote), false);
     assert.equal(chatWhileMissing.json.reply.includes(eIkametNo), false);
 
@@ -1006,8 +1006,8 @@ test('C07 sent_to_migration with reviewing overlay shows no warning in owner tra
     });
     assert.equal(chatAfterClear.response.status, 200);
     assert.equal(chatAfterClear.json.reply.includes('eksik evrak'), false);
-    assert.equal(chatAfterClear.json.reply.includes('19.12.2026'), false);
-    assert.equal(chatAfterClear.json.reply.includes('2026-12-19'), false);
+    assert.equal(chatAfterClear.json.reply.includes('31.12.2099'), false);
+    assert.equal(chatAfterClear.json.reply.includes('2099-12-31'), false);
 
     // 2. Physical record: sent_to_migration with missing_documents vs reviewing overlay
     const physicalId = 'phys-c07-reviewing';

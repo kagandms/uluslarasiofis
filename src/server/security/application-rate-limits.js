@@ -52,3 +52,8 @@ export const STAFF_ASSISTANT_DAILY_LIMIT = Object.freeze({
 export const CHAT_FEEDBACK_RATE_LIMIT = Object.freeze({
     endpoint: 'chat-feedback', maxRequests: 60, windowSeconds: 900
 });
+
+/** Global daily cap across paid OCR provider calls; one passport may need up to 8 reads. */
+export const OCR_GOOGLE_DAILY_LIMIT = Object.freeze({
+    endpoint: 'ocr-google-global-daily', identity: 'global', maxRequests: 500, windowSeconds: 86400
+});
