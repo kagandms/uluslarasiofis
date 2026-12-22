@@ -888,6 +888,7 @@ export function initYknManager() {
     let shouldOpenCropperWhenReady = false;
     let shouldAutoTransferYoksisAfterAcceptance = false;
     let shouldAutoRunAcceptanceAfterSearch = false;
+    let lastSearchedPassport = '';
     let shouldAutoRunCopyAfterSearch = false;
     const pendingDocumentReads = new Set();
     const cropSourceObjectUrls = new Set();
@@ -1176,6 +1177,16 @@ export function initYknManager() {
         // Sessiz zincirde ekran gizli olabilir; tarih yalnızca burada girilebildiği için görünür yapılır.
         if (isSilentAutoRun) revealYknWorkspaceView();
         inputLastEntryDate?.focus();
+    }
+
+    /** Aranan numara Apply kaydındakinden farklıysa durur; yeniden aramak aynı kaydı getirir ve sonsuz döngü olur. */
+    function stopForPassportMismatch(applyPassport) {
+        const message = `Apply’daki pasaport numarası farklı: ${applyPassport}. Öğrenciyi kontrol edin; doğruysa bu numarayla yeniden arayın.`;
+        if (autoFlow.isActive()) autoFlow.cancel(message);
+        if (isSilentAutoRun) revealYknWorkspaceView();
+        addStatus(message, 'error');
+        showToast(message, 'error');
+        inputPassport?.focus();
     }
 
     function resetLastEntryDate() {
@@ -2614,6 +2625,7 @@ export function initYknManager() {
                 return;
             }
             
+            lastSearchedPassport = passportNo.replace(/[^A-Z0-9]/gi, '');
             clearStatus();
             clearSearchTimeout();
             setSearchButtonLoading(true);
@@ -2718,6 +2730,10 @@ export function initYknManager() {
 
             // Yalnızca kullanıcı kutucuğa mevcut öğrenciden TAMAMEN FARKLI bir pasaport yazmışsa yeni arama tetikle
             if (cleanEntered && cleanCurrent && cleanEntered !== cleanCurrent) {
+                if (cleanEntered === lastSearchedPassport) {
+                    stopForPassportMismatch(currentPassport);
+                    return;
+                }
                 if (btnSearch) {
                     shouldAutoRunAcceptanceAfterSearch = true;
                     btnSearch.click();
@@ -2795,6 +2811,10 @@ export function initYknManager() {
 
             // Yalnızca kullanıcı kutucuğa mevcut öğrenciden TAMAMEN FARKLI bir pasaport yazmışsa yeni arama tetikle
             if (cleanEntered && cleanCurrent && cleanEntered !== cleanCurrent) {
+                if (cleanEntered === lastSearchedPassport) {
+                    stopForPassportMismatch(currentPassport);
+                    return;
+                }
                 if (btnSearch) {
                     shouldAutoRunCopyAfterSearch = true;
                     btnSearch.click();
