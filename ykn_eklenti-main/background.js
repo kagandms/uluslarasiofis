@@ -1218,12 +1218,16 @@ async function runYoksisZkCommand(tabId, options) {
     return results?.[0]?.result || { success: false, verified: false };
 }
 
+// Ofis kararı: YÖKSİS'te belge türü her öğrencide Hususi Pasaport seçilir.
+const FIXED_YOKSIS_DOCUMENT_TYPE = 'Hususi Pasaport';
+
 function buildYoksisCountrySelections(studentData) {
     return [
         { field: 'nationality', label: 'Uyruğu', value: studentData?.uyruk },
         { field: 'birthNationality', label: 'Doğum Uyruğu', value: studentData?.uyruk },
         { field: 'birthCountry', label: 'Doğum Yeri Ülkesi', value: studentData?.dogumUlkesi || studentData?.uyruk },
-        { field: 'issuerCountry', label: 'Belgeyi Veren Ülke', value: studentData?.uyruk }
+        { field: 'issuerCountry', label: 'Belgeyi Veren Ülke', value: studentData?.uyruk },
+        { field: 'documentType', label: 'Belge Türü', value: FIXED_YOKSIS_DOCUMENT_TYPE }
     ].filter(selection => String(selection.value || '').trim());
 }
 
@@ -1809,7 +1813,7 @@ async function syncYoksisFormInMainWorld(tabId, studentData, options = {}) {
 }
 
 function getExpectedYoksisFields(studentData) {
-    const expected = new Set();
+    const expected = new Set(['Belge Türü']);
     const hasValue = (...values) => values.some((value) => String(value ?? '').trim() !== '');
     if (hasValue(studentData?.firstName, studentData?.adi, studentData?.ad)) expected.add('Adı');
     if (hasValue(studentData?.lastName, studentData?.soyadi, studentData?.soyad)) expected.add('Soyadı');

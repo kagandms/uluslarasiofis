@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "YKN ve Pasaport Aktarıcı",
-  "version": "3.2.0",
+  "version": "3.3.0",
   "description": "Topkapı Üniversitesi - YÖKSİS Veri Aktarım Eklentisi",
   "icons": {
     "16": "icons/icon-16.png",
@@ -88,6 +88,15 @@
       ],
       "matches": [
         "https://apply.topkapi.edu.tr/*"
+      ]
+    },
+    {
+      "resources": [
+        "icons/print-university.png",
+        "icons/print-migration.png"
+      ],
+      "matches": [
+        "https://yoksis.yok.gov.tr/*"
       ]
     }
   ]

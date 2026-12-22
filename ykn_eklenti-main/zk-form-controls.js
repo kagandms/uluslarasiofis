@@ -1,5 +1,5 @@
 (() => {
-    if (window.YknZkForm?.version === '3.2.0') return;
+    if (window.YknZkForm?.version === '3.3.0') return;
     const confirmedSelections = new WeakMap();
     const attemptedSelections = new Set();
     const COUNTRY_ALIAS_GROUPS = [
@@ -46,7 +46,8 @@
         nationality: ['Uyruğu', 'Nationality'],
         birthNationality: ['Doğum Uyruğu', 'Birth Nationality'],
         birthCountry: ['Doğum Yeri Ülkesi', 'Birth Country', 'Born Country'],
-        issuerCountry: ['Belgeyi Veren Ülke', 'Document Issuing Country']
+        issuerCountry: ['Belgeyi Veren Ülke', 'Document Issuing Country'],
+        documentType: ['Belge Türü']
     });
 
     function normalizeLabel(value) {
@@ -978,7 +979,13 @@
         return COUNTRY_ALIAS_GROUPS.find(aliases => aliases.includes(normalized)) || [normalized];
     }
 
-    function findCountryOption(select, value) {
+    function findCountryOption(select, value, field) {
+        if (field === 'documentType') {
+            // Seçenek metninde ek açıklama olabilir; değer yalnız tek bir seçenekte geçiyorsa kabul edilir.
+            const matches = Array.from(select.options).filter(option => !option.disabled && option.value
+                && normalizeCompact(option.text).includes(normalizeCompact(value).replace(/pasaport$/, '')));
+            return matches.length === 1 ? matches[0] : null;
+        }
         const variants = readCountryVariants(value).filter(Boolean);
         if (!variants.length) return null;
         const options = Array.from(select.options).filter(option => !option.disabled && option.value && normalizeCompact(option.text));
@@ -995,7 +1002,7 @@
         const select = candidates[0];
         const targetWindow = select.ownerDocument.defaultView;
         const widget = targetWindow?.zk?.Widget?.$(select);
-        const option = findCountryOption(select, options.value);
+        const option = findCountryOption(select, options.value, options.field);
         if (!option || (targetWindow?.zk && widget?.className !== 'zul.sel.Select')) return null;
         return { select, option, widget, targetWindow };
     }
@@ -1101,5 +1108,5 @@
         }
     }
 
-    window.YknZkForm = Object.freeze({ version: '3.2.0', execute });
+    window.YknZkForm = Object.freeze({ version: '3.3.0', execute });
 })();

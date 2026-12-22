@@ -163,6 +163,27 @@ test('consecutive country transfers use fresh request proofs and preserve Englis
     } finally { fixture.close(); }
 });
 
+for (const [name, options, expected] of [
+    ['is always Hususi Pasaport, even when YÖKSİS suggested another type', ['Umuma Mahsus Pasaport', 'Hususi Pasaport'], '2'],
+    ['accepts an extended option text', ['Umuma Mahsus Pasaport', 'Hususi (Yeşil) Pasaport'], '2'],
+    ['is not guessed when the list has no Hususi option', ['Umuma Mahsus Pasaport', 'Hizmet Pasaportu'], undefined],
+    ['is not guessed between two Hususi options', ['Hususi Pasaport', 'Hususi Damgalı Pasaport'], undefined]
+]) {
+    test(`document type ${name}`, async () => {
+        const dom = new JSDOM(`<table><tr><td>Belge Türü</td><td><select id="type"><option value=""></option>${options.map((text, index) => `<option value="${index + 1}">${text}</option>`).join('')}</select></td></tr></table>`,
+            { runScripts: 'outside-only', url: 'https://yoksis.yok.gov.tr/' });
+        dom.window.document.querySelector('select').value = '1';
+        const framework = installCountryFramework(dom.window);
+        dom.window.eval(fieldTargets);
+        dom.window.eval(source);
+        try {
+            const result = await dom.window.YknZkForm.execute({ action: 'selectCountry', field: 'documentType', value: 'Hususi Pasaport', requestId: 'document-type' });
+            assert.equal(result.verified, expected !== undefined);
+            assert.equal(framework.serverValues.get('type'), expected);
+        } finally { dom.window.close(); }
+    });
+}
+
 test('ambiguous country options are refused before any server event', async () => {
     const fixture = createCountryFixture();
     fixture.dom.window.document.querySelector('select').insertAdjacentHTML('beforeend', '<option value="duplicate">Türkmenistan</option>');
