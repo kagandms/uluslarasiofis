@@ -20,17 +20,17 @@
   body{display:none !important}
   #${SHEET_ID}{display:block;box-sizing:border-box;width:100%;padding:18mm 16mm 0;break-inside:avoid;
     background:#fff;color:#000;font-family:Arial,Helvetica,sans-serif;line-height:1.25}
-  #${SHEET_ID} .ykn-print-header{display:flex;align-items:center;justify-content:space-between;gap:8mm;min-height:40mm;
+  #${SHEET_ID} .ykn-print-header{display:flex;align-items:center;justify-content:space-between;gap:5mm;min-height:26mm;
     padding-bottom:6mm;border-bottom:.6mm solid #8a1226}
-  #${SHEET_ID} .ykn-print-logo{flex:0 0 40mm;height:40mm}
+  #${SHEET_ID} .ykn-print-logo{flex:0 0 24mm;height:26mm}
   #${SHEET_ID} .ykn-print-logo img{display:block;width:100%;height:100%;object-fit:contain}
   #${SHEET_ID} .ykn-print-heading{flex:1;text-align:center}
   #${SHEET_ID} p{margin:0}
-  #${SHEET_ID} .ykn-print-university{font-size:18pt;font-weight:700}
-  #${SHEET_ID} .ykn-print-office{margin-top:2mm;font-size:14pt}
+  #${SHEET_ID} .ykn-print-university{font-size:24pt;font-weight:700}
+  #${SHEET_ID} .ykn-print-office{margin-top:2mm;font-size:18pt}
   #${SHEET_ID} .ykn-print-title{margin:12mm 0 9mm;font-size:21pt;font-weight:700;text-align:center}
   #${SHEET_ID} table{width:100%;border-collapse:collapse;table-layout:fixed}
-  #${SHEET_ID} th,#${SHEET_ID} td{height:38mm;box-sizing:border-box;padding:3mm 5mm;border:.3mm solid #555;text-align:left;vertical-align:middle}
+  #${SHEET_ID} th,#${SHEET_ID} td{height:40mm;box-sizing:border-box;padding:3mm 5mm;border:.3mm solid #555;text-align:left;vertical-align:middle}
   #${SHEET_ID} th{width:48mm;font-size:16pt;font-weight:400}
   #${SHEET_ID} td{font-size:25pt;font-weight:700;overflow-wrap:anywhere}
   #${SHEET_ID} .ykn-print-number{font-size:34pt;letter-spacing:.06em}
