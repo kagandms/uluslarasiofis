@@ -104,6 +104,23 @@ export async function initStaffAuth() {
         }
     };
 
+    const isLoginVisible = () => Boolean(loginOverlay) && !loginOverlay.hidden;
+
+    // Kayıtlı bilgiler otomatik dolduğunda Enter'ın çalışması için odak giriş kutusunda başlar.
+    const focusLoginField = () => {
+        const isTyping = document.activeElement && document.activeElement !== document.body;
+        if (!isLoginVisible() || isTyping) return;
+        (usernameInput?.value ? passwordInput : usernameInput)?.focus();
+    };
+
+    // Odak hiçbir alanda değilken basılan Enter tarayıcıda formu göndermez; burada gönderilir.
+    document.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter' || event.defaultPrevented || event.repeat || event.isComposing) return;
+        if (event.target !== document.body || !isLoginVisible() || !loginButton || loginButton.disabled) return;
+        event.preventDefault();
+        loginForm?.requestSubmit();
+    });
+
     const verifySession = async () => {
         try {
             const sessionState = await requestSession();
@@ -112,6 +129,7 @@ export async function initStaffAuth() {
                 return;
             }
             setAuthorized(false);
+            focusLoginField();
             if (sessionState === 'error') {
                 setAlert(loginError, 'Oturum doğrulanamadı. Bağlantınızı kontrol edip yeniden deneyin.');
             }

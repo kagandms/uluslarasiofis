@@ -66,6 +66,37 @@ test('YKN and Teblig workspaces focus their headings instead of search inputs', 
     assert.equal(document.activeElement.id, 'tebligat-search-input');
 });
 
+test('Enter outside the YKN box focuses it, searches a typed number and never restarts an open result', (context) => {
+    const dom = installWorkspace(context);
+    const document = dom.window.document;
+    const press = (target) => target.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    const input = document.getElementById('ykn-passport-input');
+    let searches = 0;
+    document.getElementById('btn-ykn-search').addEventListener('click', () => { searches += 1; });
+
+    press(document.body);
+    assert.equal(searches, 0);
+    document.querySelector('[data-workspace-view="ykn"]').click();
+    press(document.activeElement);
+    assert.equal(document.activeElement, input);
+    assert.equal(searches, 0);
+
+    input.value = 'X0000001';
+    input.blur();
+    press(document.body);
+    assert.equal(searches, 1);
+
+    document.getElementById('ykn-student-result').style.display = 'block';
+    input.blur();
+    press(document.body);
+    assert.equal(searches, 1);
+
+    document.getElementById('ykn-student-result').style.display = 'none';
+    document.querySelector('[data-workspace-view="applications"]').click();
+    press(document.body);
+    assert.equal(searches, 1);
+});
+
 test('İkamet Başvuruları navigation stays active for online and physical intake views', (context) => {
     const dom = installWorkspace(context);
     const document = dom.window.document;
