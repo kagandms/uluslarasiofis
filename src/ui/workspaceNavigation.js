@@ -114,6 +114,22 @@ function handleNavigationShortcut(event) {
     card.click();
 }
 
+// Kutu dışındayken basılan Enter: yazılı numarayı arar, yoksa imleci kutuya götürür.
+// Sonuç açıkken yeniden aramaz; yanlışlıkla basılan tuş süren işlemi sıfırlamasın.
+function handleYknEnter(event) {
+    if (event.key !== 'Enter' || event.defaultPrevented || event.repeat || event.isComposing) return;
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.target !== document.body && event.target?.id !== 'ykn-title') return;
+    if (document.getElementById('app-content')?.hidden || hasOpenDialog()) return;
+    if (getWorkspaceElements().workspaceContent.hidden || getViewPanel('ykn')?.hidden !== false) return;
+    const input = document.getElementById('ykn-passport-input');
+    if (!input) return;
+    event.preventDefault();
+    input.focus();
+    const isResultOpen = document.getElementById('ykn-student-result')?.style.display !== 'none';
+    if (input.value.trim() && !isResultOpen) document.getElementById('btn-ykn-search')?.click();
+}
+
 function focusHomeScreen() {
     showHomeScreen();
     document.getElementById('home-screen-title')?.focus();
@@ -125,6 +141,7 @@ export function initWorkspaceNavigation() {
     if (!homeScreen || !workspaceContent || !homeButton) return;
     initStaffHomePresentation();
     document.addEventListener('keydown', handleNavigationShortcut);
+    document.addEventListener('keydown', handleYknEnter);
 
     if (IS_PHYSICAL_INTAKE_ENABLED) {
         document.querySelectorAll('[data-intake-entry]').forEach(button => {

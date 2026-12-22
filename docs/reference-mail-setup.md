@@ -45,7 +45,7 @@ Secret'lar tanımlı değilse mail sessizce atlanır ve başvuru normal şekilde
 
 ## Belge yeniden yükleme e-postası (Cloudflare, yedek Gmail)
 
-Durum (2026-12-22): kod ve testler hazır, **varsayılan olarak kapalı**. Migration gerekmez. Cloudflare bilgileri aynı tarihte resmî [Email Service belgelerinden](https://developers.cloudflare.com/email-service/) okundu.
+Durum (2026-12-22): **açık**. Worker ayarları panelde yapıldı ve `wrangler.jsonc` ile eşitlendi; gerçek gönderim denemesi (4. adım) henüz yapılmadı. Migration gerekmez. Cloudflare bilgileri aynı tarihte resmî [Email Service belgelerinden](https://developers.cloudflare.com/email-service/) okundu.
 
 ### Ne yapar
 
@@ -63,11 +63,11 @@ Gönderici `src/server/services/mailSender.js` içindedir; taslak ve hatırlatma
 Kod önce kapalı hâliyle yayınlanır. Yayın denetimi canlı ayarların `wrangler.jsonc` ile birebir aynı olmasını istediği için 2. ve 3. adım arasında başka yayın yapılmamalıdır.
 
 1. **Alan adı (yapıldı, 2026-12-22):** Cloudflare panelinde **Compute > Email Service > Email Sending > Onboard Domain** yolundan `topkapiunigoc.com` alan adını ekleyin. DNS kayıtlarını Cloudflare ekler. Workers Paid planı gerekir; Free planda yalnızca doğrulanmış adreslere gönderilebilir. DMARC kaydı yoksa `p=reject` politikası eklenir; bu alan adından e-posta gönderen başka bir servis varsa önce onu kontrol edin.
-2. **Worker ayarları:** `goc` Worker'ında **Settings > Bindings** altına `EMAIL` adlı "Send email" bağlaması, değişkenlere şunları ekleyin:
+2. **Worker ayarları (yapıldı, 2026-12-22):** `goc` Worker'ında **Settings > Bindings** altına `EMAIL` adlı "Send email" bağlaması, değişkenlere şunları ekleyin:
    - `MAIL_SENDER_ADDRESS`: alan adındaki gönderici adresi, ör. `bildirim@topkapiunigoc.com`
    - `MAIL_REPLY_TO`: yanıtların geleceği, takip edilen ofis adresi
    - `RESUBMISSION_MAIL_ENABLED`: `true`
-3. **Yapılandırma kaydı:** Aynı değerler `wrangler.jsonc` içinde `env.production` altına yazılır (`"send_email": [{ "name": "EMAIL" }]` ve üç `vars` değeri) ve `docs/manual-production-release.md` içindeki yapılandırma değişikliği yolu izlenir.
+3. **Yapılandırma kaydı (yapıldı, 2026-12-22):** Aynı değerler `wrangler.jsonc` içinde `env.production` altına yazılır (`"send_email": [{ "name": "EMAIL" }]` ve üç `vars` değeri) ve `docs/manual-production-release.md` içindeki yapılandırma değişikliği yolu izlenir.
 4. **Deneme:** Gerçek öğrenci kullanmadan, kendi e-posta adresinizle açtığınız deneme başvurusunda bir belgeyi yeniden isteyin. Sonucu **Email Sending > Activity log** ekranından ve gelen kutusundan kontrol edin.
 
 Kapatmak için `RESUBMISSION_MAIL_ENABLED` değerini `false` yapın ve `wrangler.jsonc` ile eşitleyin.
