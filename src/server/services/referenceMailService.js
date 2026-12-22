@@ -18,6 +18,13 @@ export const REFERENCE_REMINDER_MAIL_DAILY_LIMIT = Object.freeze({
   maxRequests: DAILY_RECOVERY_MAIL_QUOTA,
   windowSeconds: 86_400
 });
+// Diğer bildirimler Gmail'i yalnızca yedek olarak kullanır; her gönderim taslakların 70'lik payından düşer.
+const GMAIL_FALLBACK_ENDPOINT = 'gmail-fallback-mail';
+const GMAIL_WINDOW_SECONDS = 86_400;
+// O anda gönderilmekte olan taslaklar henüz sayılamaz; yedek yol payın son 5 gönderimini onlara bırakır.
+export const GMAIL_FALLBACK_SHARED_LIMIT = DAILY_DRAFT_MAIL_QUOTA - 5;
+// Apps Script bu kodları göndermeden önce döndürür; ileti kesin çıkmamıştır.
+const UNSENT_ERROR_CODES = new Set(['unauthorized', 'bad_request', 'quota']);
 export const SUPPORTED_MAIL_LANGUAGES = Object.freeze(['tr', 'en', 'ru', 'tk', 'ar']);
 
 const SUPPORTED_MAIL_LANGUAGE_SET = new Set(SUPPORTED_MAIL_LANGUAGES);
@@ -238,12 +245,19 @@ export function buildReferenceReminderMail({ referenceNumber, studentNumber, por
   };
 }
 
+async function countGmailFallbackMails(database, nowSeconds) {
+  const row = await database.prepare('SELECT COUNT(*) AS count FROM public_rate_limits WHERE endpoint = ? AND window_started_at > ?')
+    .bind(GMAIL_FALLBACK_ENDPOINT, nowSeconds - GMAIL_WINDOW_SECONDS).first();
+  return Number(row?.count || 0);
+}
+
 /**
  * Taslak ve hatırlatma e-posta kota kullanımını sayar; taslaklar 24 saatlik kayan pencereden,
  * hatırlatma e-postaları `public_rate_limits` üzerindeki sabit 24 saatlik küresel sayaçtan okunur.
+ * Yedek olarak Gmail'den çıkan diğer bildirimler taslak payından düşülür.
  * @param {D1Database} database Cloudflare D1 bağlamı.
  * @param {string} [now] UTC ISO zaman damgası.
- * @returns {Promise<{draftSentCount: number, recoverySentCount: number, totalSentCount: number, draftRemaining: number, recoveryRemaining: number, totalRemaining: number}>}
+ * @returns {Promise<{draftSentCount: number, fallbackSentCount: number, recoverySentCount: number, totalSentCount: number, draftRemaining: number, recoveryRemaining: number, totalRemaining: number}>}
  */
 export async function readMailQuotaStatus(database, now = new Date().toISOString()) {
   const timestampMs = Date.parse(now);
@@ -251,7 +265,7 @@ export async function readMailQuotaStatus(database, now = new Date().toISOString
   const cutoff = new Date(effectiveMs - 24 * 60 * 60 * 1000).toISOString();
   const nowSeconds = Math.floor(effectiveMs / 1000);
   const reminderHash = await hashRateLimitIdentity(REFERENCE_REMINDER_MAIL_DAILY_LIMIT.identity);
-  const [draftRow, reminderRow] = await Promise.all([
+  const [draftRow, reminderRow, fallbackSentCount] = await Promise.all([
     database.prepare(`
       SELECT COUNT(*) AS count
       FROM application_reference_mails
@@ -264,23 +278,79 @@ export async function readMailQuotaStatus(database, now = new Date().toISOString
       requestKeyHash: reminderHash,
       nowSeconds,
       windowSeconds: REFERENCE_REMINDER_MAIL_DAILY_LIMIT.windowSeconds
-    })
+    }),
+    countGmailFallbackMails(database, nowSeconds)
   ]);
   const draftSentCount = Number(draftRow?.count || 0);
   // Engellenen denemeler request_count değerini 30 üstüne çıkarsa bile taslak bütçesinden düşmemek için üst sınır uygula.
   const recoverySentCount = Math.min(DAILY_RECOVERY_MAIL_QUOTA, Math.max(0, Number(reminderRow?.request_count || 0)));
-  const totalSentCount = draftSentCount + recoverySentCount;
+  const totalSentCount = draftSentCount + fallbackSentCount + recoverySentCount;
   const totalRemaining = Math.max(0, DAILY_TOTAL_MAIL_QUOTA - totalSentCount);
-  const draftRemaining = Math.min(totalRemaining, Math.max(0, DAILY_DRAFT_MAIL_QUOTA - draftSentCount));
+  const draftRemaining = Math.min(totalRemaining, Math.max(0, DAILY_DRAFT_MAIL_QUOTA - draftSentCount - fallbackSentCount));
   const recoveryRemaining = Math.min(totalRemaining, Math.max(0, DAILY_RECOVERY_MAIL_QUOTA - recoverySentCount));
   return {
     draftSentCount,
+    fallbackSentCount,
     recoverySentCount,
     totalSentCount,
     draftRemaining,
     recoveryRemaining,
     totalRemaining
   };
+}
+
+/**
+ * Reserves one Gmail send for a notification that Cloudflare refused. The check and the write are one SQL
+ * statement, so parallel requests cannot pass the shared limit; the 30 reminder sends stay untouched.
+ * @param {object} environment Worker bindings.
+ * @param {{requestKeyHash: string, now: string}} input Hashed identity of the mail and its UTC time.
+ * @returns {Promise<{isReserved: boolean, errorCode: string|null}>}
+ */
+export async function reserveGmailFallbackSlot(environment, { requestKeyHash, now }) {
+  if (!readReferenceMailConfig(environment)) return { isReserved: false, errorCode: 'unconfigured' };
+  const nowMs = Date.parse(now);
+  const nowSeconds = Math.floor(nowMs / 1000);
+  const cutoffSeconds = nowSeconds - GMAIL_WINDOW_SECONDS;
+  const result = await environment.DB.prepare(`
+    INSERT INTO public_rate_limits (endpoint, request_key_hash, window_started_at, request_count)
+    SELECT ?, ?, ?, 1
+    WHERE (SELECT COUNT(*) FROM public_rate_limits WHERE endpoint = ? AND window_started_at > ?)
+        + (SELECT COUNT(*) FROM application_reference_mails
+           WHERE status = 'sent' AND sent_at IS NOT NULL AND datetime(sent_at) >= datetime(?)) < ?
+    ON CONFLICT(endpoint, request_key_hash) DO UPDATE SET
+      window_started_at = excluded.window_started_at, updated_at = CURRENT_TIMESTAMP
+    WHERE public_rate_limits.window_started_at <= ?
+  `).bind(GMAIL_FALLBACK_ENDPOINT, requestKeyHash, nowSeconds, GMAIL_FALLBACK_ENDPOINT, cutoffSeconds,
+    new Date(nowMs - GMAIL_WINDOW_SECONDS * 1000).toISOString(), GMAIL_FALLBACK_SHARED_LIMIT, cutoffSeconds).run();
+  const isReserved = result?.meta?.changes === 1;
+  return { isReserved, errorCode: isReserved ? null : 'quota' };
+}
+
+/** Gives back a reserved Gmail send after Apps Script confirmed that nothing was sent. */
+export async function releaseGmailFallbackSlot(environment, { requestKeyHash, now }) {
+  await environment.DB.prepare(`
+    DELETE FROM public_rate_limits WHERE endpoint = ? AND request_key_hash = ? AND window_started_at = ?
+  `).bind(GMAIL_FALLBACK_ENDPOINT, requestKeyHash, Math.floor(Date.parse(now) / 1000)).run();
+}
+
+/**
+ * Sends one already reserved mail through the office Gmail account.
+ * @param {object} environment Worker bindings.
+ * @param {{to: string, subject: string, text: string}} message Recipient and plain-text content.
+ * @param {{fetchImplementation?: Function}} [options] Test transport.
+ * @returns {Promise<{status: 'sent'|'rejected'|'unknown', errorCode: string|null}>} `rejected` means nothing left Gmail.
+ */
+export async function sendGmailFallbackMail(environment, { to, subject, text }, { fetchImplementation } = {}) {
+  const config = readReferenceMailConfig(environment);
+  if (!config) return { status: 'rejected', errorCode: 'unconfigured' };
+  try {
+    const { status, errorCode } = await postToMailer(config, { to, subject, text },
+      fetchImplementation || environment?.REFERENCE_MAIL_FETCH || fetch);
+    if (status === 'sent') return { status, errorCode };
+    return { status: UNSENT_ERROR_CODES.has(errorCode) ? 'rejected' : 'unknown', errorCode };
+  } catch {
+    return { status: 'unknown', errorCode: 'network' };
+  }
 }
 
 /** Queues one reference mail per application. Existing rows are left unchanged. */
@@ -381,6 +451,9 @@ export async function sendDraftReferenceMail(environment, { applicationId, porta
     for (const retryRow of retry.results || []) {
       if (remainingDraftQuota <= 0) break;
       if (!EMAIL_PATTERN.test(retryRow.student_email || '') || !REFERENCE_PATTERN.test(retryRow.reference_number)) continue;
+      // Kuyruk gönderilirken araya giren yedek bildirimler de aynı 70'lik paydan düşer.
+      const newFallbackCount = await countGmailFallbackMails(database, Math.floor(Date.parse(now) / 1000)) - quota.fallbackSentCount;
+      if (remainingDraftQuota - newFallbackCount <= 0) break;
       const retryOutcome = await deliverReferenceMail(database, config, {
         applicationId: retryRow.application_id, recipient: retryRow.student_email,
         mail: mailFromRow(retryRow, portalUrl), now: new Date().toISOString(), fetchImplementation: transport

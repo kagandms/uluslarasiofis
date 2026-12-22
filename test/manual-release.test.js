@@ -156,6 +156,17 @@ test('optional Workers AI binding is accepted only as a single ai binding and su
     assertStagedVersion({annotations:{'workers/message':`release:${sha}`},resources:{bindings:withAi.bindings,
         script_runtime:{compatibility_date:withAi.compatibility_date,compatibility_flags:[]},script:{handlers:['fetch','scheduled']}}},{handlers:['fetch','scheduled']},withAi,sha);
 });
+test('a mail binding is accepted only when it is declared, single and of the reviewed type',()=>{
+    const base={vars:{PRINT_ENABLED:'true'},r2_buckets:[{binding:'DOCUMENTS'},{binding:'PRINT_FILES'}]};
+    const prod={...base,send_email:[{name:'EMAIL'}]};const mail={name:'EMAIL',type:'send_email'};
+    const withMail={...settings,bindings:[...settings.bindings,mail]};
+    assertWorkerSettings(withMail,prod,'2026-09-28');
+    assert.throws(()=>assertWorkerSettings(withMail,base,'2026-09-28'));
+    assert.throws(()=>assertWorkerSettings(settings,prod,'2026-09-28'));
+    assert.throws(()=>assertWorkerSettings({...withMail,bindings:[...withMail.bindings,mail]},prod,'2026-09-28'));
+    assert.throws(()=>assertWorkerSettings({...settings,bindings:[...settings.bindings,{name:'EMAIL',type:'plain_text'}]},prod,'2026-09-28'));
+    assert.throws(()=>assertWorkerSettings({...settings,bindings:settings.bindings.map(b=>b.name==='PRINT_ENABLED'?{...b,type:'send_email'}:b)},base,'2026-09-28'));
+});
 test('activation uses only staged candidate at 100%, once, after final source/live checks',async()=>{
     const calls=[];const form=new FormData();form.set('metadata','{}');let uploaded=false;
     await publishPrepared({bundle:{form,metadata:{main_module:'index.js',compatibility_date:'2026-09-28'}},plan:{manifest:{},byHash:new Map()},settings,sha,activeVersion:old,

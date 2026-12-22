@@ -43,6 +43,40 @@ Taslak otomatik kaydedildiğinde mail gönderilmez, çünkü öğrenci henüz e-
 
 Secret'lar tanımlı değilse mail sessizce atlanır ve başvuru normal şekilde tamamlanır.
 
+## Belge yeniden yükleme e-postası (Cloudflare, yedek Gmail)
+
+Durum (2026-12-22): kod ve testler hazır, **varsayılan olarak kapalı**. Migration gerekmez. Cloudflare bilgileri aynı tarihte resmî [Email Service belgelerinden](https://developers.cloudflare.com/email-service/) okundu.
+
+### Ne yapar
+
+- Personel başvurudaki bir belgeyi yeniden istediğinde öğrencinin kayıtlı adresine tek dilli, düz metin bir bilgilendirme gider. İçerik yalnızca "belge yeniden yüklenmeli" bilgisi ve `/basvurum/` bağlantısıdır; belge adı, personel notu, pasaport bilgisi ve erişim kodu yoktur.
+- Dil: öğrencinin WhatsApp izninde seçtiği dil, yoksa uyruğuna göre önerilen dil, o da bilinmiyorsa İngilizce.
+- Başvuru başına 24 saatte en fazla bir e-posta gider. E-posta hatası personelin işlemini bozmaz veya bekletmez.
+- Ana yol Cloudflare Email Sending'dir. Cloudflare limit, plan, askıya alma veya kurulum hatasıyla kesin ret verirse mevcut Gmail/Apps Script yolu kullanılır. Zaman aşımı gibi belirsiz sonuçta ikinci kez gönderilmez.
+- Gmail yedeği taslak e-postalarının günlük 70'lik payından düşer ve toplam 65'e ulaşınca durur; hatırlatmalara ayrılan 30'a dokunmaz.
+- Adres ve gövde saklanmaz, loglanmaz. `public_rate_limits` tablosunda başvuru kimliğinin özeti ve gönderim zamanı tutulur. İki kanal da kesin reddederse e-posta kuyruğa alınmaz; sonraki yeniden isteme işleminde tekrar denenir.
+
+Gönderici `src/server/services/mailSender.js` içindedir; taslak ve hatırlatma e-postaları ileride aynı işlevle taşınabilir.
+
+### Açma adımları (sahip yapar)
+
+Kod önce kapalı hâliyle yayınlanır. Yayın denetimi canlı ayarların `wrangler.jsonc` ile birebir aynı olmasını istediği için 2. ve 3. adım arasında başka yayın yapılmamalıdır.
+
+1. **Alan adı (yapıldı, 2026-12-22):** Cloudflare panelinde **Compute > Email Service > Email Sending > Onboard Domain** yolundan `topkapiunigoc.com` alan adını ekleyin. DNS kayıtlarını Cloudflare ekler. Workers Paid planı gerekir; Free planda yalnızca doğrulanmış adreslere gönderilebilir. DMARC kaydı yoksa `p=reject` politikası eklenir; bu alan adından e-posta gönderen başka bir servis varsa önce onu kontrol edin.
+2. **Worker ayarları:** `goc` Worker'ında **Settings > Bindings** altına `EMAIL` adlı "Send email" bağlaması, değişkenlere şunları ekleyin:
+   - `MAIL_SENDER_ADDRESS`: alan adındaki gönderici adresi, ör. `bildirim@topkapiunigoc.com`
+   - `MAIL_REPLY_TO`: yanıtların geleceği, takip edilen ofis adresi
+   - `RESUBMISSION_MAIL_ENABLED`: `true`
+3. **Yapılandırma kaydı:** Aynı değerler `wrangler.jsonc` içinde `env.production` altına yazılır (`"send_email": [{ "name": "EMAIL" }]` ve üç `vars` değeri) ve `docs/manual-production-release.md` içindeki yapılandırma değişikliği yolu izlenir.
+4. **Deneme:** Gerçek öğrenci kullanmadan, kendi e-posta adresinizle açtığınız deneme başvurusunda bir belgeyi yeniden isteyin. Sonucu **Email Sending > Activity log** ekranından ve gelen kutusundan kontrol edin.
+
+Kapatmak için `RESUBMISSION_MAIL_ENABLED` değerini `false` yapın ve `wrangler.jsonc` ile eşitleyin.
+
+### Sınırlar
+
+- Workers Paid ayda 3.000 e-postayı içerir, sonrası 1.000 e-posta başına 0,35 ABD dolarıdır. Yeni hesaplarda günlük limit düşük başlar ve sayı belgede yazmaz; yaz döneminden önce **Settings > Limits > Request increase** ile artış istenebilir.
+- Günlük limit dolduğunda kayıt `mail_not_sent` ve `E_DAILY_LIMIT_EXCEEDED` olarak Worker loglarında görünür.
+
 ## Teslim edilebilirlik ve spam kontrolü
 
 Canlıya geçiş öncesinde Gmail, Outlook/Hotmail, Yandex, Mail.ru, iCloud ve bir Türk e-posta sağlayıcısında `tr`, `ru` ve `ar` dilleri için gelen kutusu / spam / SPF / DKIM / DMARC sonuçları ölçülmelidir. Tam kontrol listesi, içerik kuralları, `topkapiunigoc.com` DNS önerileri ve boş sonuç tablosu için bkz.:

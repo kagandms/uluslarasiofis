@@ -292,7 +292,7 @@ async function routeApi(request, environment, requestId, cache, executionContext
         if (staffDocumentMatch[3] === 'unapprove') {
             return unapproveStaffApplicationDocument({ request, environment, applicationId, code: documentCode, requestId });
         }
-        return requestStaffDocumentResubmission({ request, environment, applicationId, code: documentCode, requestId });
+        return requestStaffDocumentResubmission({ request, environment, applicationId, code: documentCode, requestId, executionContext });
     }
     const staffResetMatch = pathname.match(/^\/api\/staff\/applications\/([^/]+)\/reset-access-code$/);
     if (staffResetMatch) {

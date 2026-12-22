@@ -4,6 +4,8 @@ import { listApplicationDocumentPolicies, readApplicationDocumentPolicy } from '
 import { ApiError } from '../domain/errors.js';
 import { createD1Repositories } from '../repositories/d1/index.js';
 import { readJsonBody } from '../http/requestBody.js';
+import { resolveMailPortalUrl } from '../services/referenceMailService.js';
+import { sendResubmissionRequestMail } from '../services/resubmissionMailService.js';
 import { requireMethod, requireSameOrigin } from './shared.js';
 
 const STAFF_ROLES = Object.freeze(['reviewer', 'admin']);
@@ -148,12 +150,21 @@ export async function unapproveStaffApplicationDocument({ request, environment, 
     return { document_status: 'under_review', revision_number: revisionNumber };
 }
 
+// İstek kaydedildikten sonra çalışır ve hata fırlatmaz; mümkünse personel yanıtını bekletmez.
+async function notifyResubmissionRequest({ request, environment, applicationId, executionContext }) {
+    const mailTask = sendResubmissionRequestMail(environment, {
+        applicationId, portalUrl: resolveMailPortalUrl(environment, request.url)
+    });
+    if (typeof executionContext?.waitUntil === 'function') executionContext.waitUntil(mailTask);
+    else await mailTask;
+}
+
 /**
  * Requests a missing document or replacement without opening it; stores the reason atomically.
- * @param {{request: Request, environment: object, applicationId: string, code: string, requestId: string}} input Staff route context.
+ * @param {{request: Request, environment: object, applicationId: string, code: string, requestId: string, executionContext?: object|null}} input Staff route context.
  * @returns {Promise<object>} Safe mutation result.
  */
-export async function requestStaffDocumentResubmission({ request, environment, applicationId, code, requestId }) {
+export async function requestStaffDocumentResubmission({ request, environment, applicationId, code, requestId, executionContext = null }) {
     requireMethod(request, 'POST');
     requireSameOrigin(request);
     const staff = await requireStaff(request, environment, STAFF_ROLES);
@@ -174,6 +185,7 @@ export async function requestStaffDocumentResubmission({ request, environment, a
             documentRecordId: crypto.randomUUID(), auditId: crypto.randomUUID(), noteId: crypto.randomUUID()
         });
         if (!updated) throw reviewConflict();
+        await notifyResubmissionRequest({ request, environment, applicationId, executionContext });
         return { application_status: 'resubmission_required', document_status: 'resubmission_required', revision_number: null };
     }
     const document = await resolveResubmissionTarget({ repositories, applicationId, code, revisionNumber });
@@ -184,6 +196,7 @@ export async function requestStaffDocumentResubmission({ request, environment, a
         code, staffId: staff.id, reason, now, requestId, auditId: crypto.randomUUID(), noteId: crypto.randomUUID()
     });
     if (!updated) throw reviewConflict();
+    await notifyResubmissionRequest({ request, environment, applicationId, executionContext });
     return { application_status: 'resubmission_required', document_status: 'resubmission_required', revision_number: revisionNumber };
 }
 
