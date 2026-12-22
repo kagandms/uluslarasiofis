@@ -18,23 +18,23 @@
   @page{size:A4 portrait;margin:0}
   html{height:auto !important;min-height:0 !important;margin:0 !important;padding:0 !important;overflow:visible !important;background:#fff !important}
   body{display:none !important}
-  #${SHEET_ID}{display:block;box-sizing:border-box;width:100%;padding:16mm 18mm 0;break-inside:avoid;
+  #${SHEET_ID}{display:block;box-sizing:border-box;width:100%;padding:18mm 16mm 0;break-inside:avoid;
     background:#fff;color:#000;font-family:Arial,Helvetica,sans-serif;line-height:1.25}
-  #${SHEET_ID} .ykn-print-header{display:flex;align-items:center;justify-content:space-between;gap:8mm;min-height:30mm;
+  #${SHEET_ID} .ykn-print-header{display:flex;align-items:center;justify-content:space-between;gap:8mm;min-height:40mm;
     padding-bottom:6mm;border-bottom:.6mm solid #8a1226}
-  #${SHEET_ID} .ykn-print-logo{flex:0 0 30mm;height:30mm}
+  #${SHEET_ID} .ykn-print-logo{flex:0 0 40mm;height:40mm}
   #${SHEET_ID} .ykn-print-logo img{display:block;width:100%;height:100%;object-fit:contain}
   #${SHEET_ID} .ykn-print-heading{flex:1;text-align:center}
   #${SHEET_ID} p{margin:0}
-  #${SHEET_ID} .ykn-print-university{font-size:15pt;font-weight:700}
-  #${SHEET_ID} .ykn-print-office{margin-top:1mm;font-size:12pt}
-  #${SHEET_ID} .ykn-print-title{margin:10mm 0 6mm;font-size:16pt;font-weight:700;text-align:center}
+  #${SHEET_ID} .ykn-print-university{font-size:18pt;font-weight:700}
+  #${SHEET_ID} .ykn-print-office{margin-top:2mm;font-size:14pt}
+  #${SHEET_ID} .ykn-print-title{margin:12mm 0 9mm;font-size:21pt;font-weight:700;text-align:center}
   #${SHEET_ID} table{width:100%;border-collapse:collapse;table-layout:fixed}
-  #${SHEET_ID} th,#${SHEET_ID} td{height:15mm;box-sizing:border-box;padding:3mm 5mm;border:.3mm solid #555;text-align:left;vertical-align:middle}
-  #${SHEET_ID} th{width:52mm;font-size:12pt;font-weight:400}
-  #${SHEET_ID} td{font-size:17pt;font-weight:700;overflow-wrap:anywhere}
-  #${SHEET_ID} .ykn-print-number{font-size:23pt;letter-spacing:.06em}
-  #${SHEET_ID} .ykn-print-warning{margin-top:5mm;font-size:12pt}
+  #${SHEET_ID} th,#${SHEET_ID} td{height:38mm;box-sizing:border-box;padding:3mm 5mm;border:.3mm solid #555;text-align:left;vertical-align:middle}
+  #${SHEET_ID} th{width:48mm;font-size:16pt;font-weight:400}
+  #${SHEET_ID} td{font-size:25pt;font-weight:700;overflow-wrap:anywhere}
+  #${SHEET_ID} .ykn-print-number{font-size:34pt;letter-spacing:.06em}
+  #${SHEET_ID} .ykn-print-warning{margin-top:5mm;font-size:14pt}
 }`;
 
     function listDocuments(rootDocument) {
@@ -175,8 +175,8 @@
         addRows(sheet, [
             ['Adı', owner?.name || '', 'ykn-print-name'],
             ['Soyadı', owner?.surname || '', 'ykn-print-surname'],
-            ['YKN', result.ykn, 'ykn-print-number'],
-            ['Pasaport No', owner?.passport || '', 'ykn-print-passport']
+            ['Pasaport No', owner?.passport || '', 'ykn-print-passport'],
+            ['YKN', result.ykn, 'ykn-print-number']
         ]);
         if (!owner) addElement(sheet, 'p', 'ykn-print-warning', 'Öğrenci doğrulanamadı. Boş alanları elle doldurun.');
         rootDocument.documentElement.append(style, sheet);

@@ -67,6 +67,7 @@ test('printout is a single sheet with only name, surname, YKN and passport of th
     const { document } = window;
     print(window);
     assert.deepEqual(readRows(document), { 'Adı': 'ÖRNEK', 'Soyadı': 'BİRİNCİ', 'YKN': YKN_98, 'Pasaport No': 'X0000001' });
+    assert.deepEqual(Object.keys(readRows(document)), ['Adı', 'Soyadı', 'Pasaport No', 'YKN'], 'YKN is the last row');
     assert.doesNotMatch(document.getElementById('ykn-print-sheet').textContent, /DENEME|X0000002/);
     // YÖKSİS sayfası kâğıda hiç girmez; ikinci sayfanın nedeni oydu.
     assert.match(document.getElementById('ykn-print-style').textContent, /body\{display:none !important\}/);
