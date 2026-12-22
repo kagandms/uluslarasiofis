@@ -19,6 +19,19 @@ const REJECTED_ERROR_CODES = new Set([
   'E_VALIDATION_ERROR', 'E_FIELD_MISSING', 'E_RECIPIENT_SUPPRESSED', 'E_CONTENT_TOO_LARGE', 'E_DELIVERY_FAILED'
 ]);
 
+// Aynı alıcı ve içerikle tekrar denemek sonucu değiştirmez.
+const PERMANENT_ERROR_CODES = new Set(['E_VALIDATION_ERROR', 'E_FIELD_MISSING', 'E_RECIPIENT_SUPPRESSED', 'E_CONTENT_TOO_LARGE']);
+
+/** Returns whether the Cloudflare binding and a valid sender address are both configured. */
+export function isCloudflareMailReady(environment) {
+  return typeof environment?.EMAIL?.send === 'function' && EMAIL_PATTERN.test(environment.MAIL_SENDER_ADDRESS || '');
+}
+
+/** Returns whether Cloudflare refused the recipient or content itself, so repeating the same mail is pointless. */
+export function isPermanentMailRejection(errorCode) {
+  return PERMANENT_ERROR_CODES.has(errorCode);
+}
+
 /**
  * @typedef {{status: 'sent'|'rejected'|'unknown', channel: 'cloudflare'|'fallback', errorCode: string|null}} MailOutcome
  * `rejected`: ileti kesin gönderilmedi. `unknown`: gönderilmiş olabilir; tekrar denenmemeli.
@@ -32,11 +45,10 @@ function classifyCloudflareError(error) {
 }
 
 async function sendWithCloudflare(environment, { to, subject, text }, timeoutMs) {
-  const sender = environment?.MAIL_SENDER_ADDRESS;
-  if (typeof environment?.EMAIL?.send !== 'function' || !EMAIL_PATTERN.test(sender || '')) {
+  if (!isCloudflareMailReady(environment)) {
     return { status: 'rejected', errorCode: 'unconfigured', canUseFallback: true };
   }
-  const message = { to, from: { email: sender, name: MAIL_SENDER_NAME }, subject, text };
+  const message = { to, from: { email: environment.MAIL_SENDER_ADDRESS, name: MAIL_SENDER_NAME }, subject, text };
   if (EMAIL_PATTERN.test(environment.MAIL_REPLY_TO || '')) message.replyTo = environment.MAIL_REPLY_TO;
 
   let timer;

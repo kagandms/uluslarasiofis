@@ -1,5 +1,6 @@
 import { createRateLimitRepository } from '../repositories/d1/rateLimitRepository.js';
 import { hashRateLimitIdentity } from '../security/requestRateLimit.js';
+import { isCloudflareMailReady, isPermanentMailRejection, sendMail } from './mailSender.js';
 
 const MAX_ATTEMPTS = 5;
 const REQUEST_TIMEOUT_MS = 5_000;
@@ -18,6 +19,15 @@ export const REFERENCE_REMINDER_MAIL_DAILY_LIMIT = Object.freeze({
   maxRequests: DAILY_RECOVERY_MAIL_QUOTA,
   windowSeconds: 86_400
 });
+// Cloudflare yolunda hatırlatmaların günlük üst sınırı; hesabın ortak günlük gönderim payını korur.
+export const REFERENCE_REMINDER_CLOUDFLARE_DAILY_LIMIT = Object.freeze({
+  endpoint: 'reference-reminder-cloudflare-daily',
+  identity: 'global',
+  maxRequests: 200,
+  windowSeconds: 86_400
+});
+// Tabloda ayrı kanal sütunu yoktur: Cloudflare'den giden 'sent' satırları bu işareti taşır ve Gmail kotasına sayılmaz.
+const CLOUDFLARE_SENT_MARK = 'via_cloudflare';
 // Diğer bildirimler Gmail'i yalnızca yedek olarak kullanır; her gönderim taslakların 70'lik payından düşer.
 const GMAIL_FALLBACK_ENDPOINT = 'gmail-fallback-mail';
 const GMAIL_WINDOW_SECONDS = 86_400;
@@ -272,7 +282,8 @@ export async function readMailQuotaStatus(database, now = new Date().toISOString
       WHERE status = 'sent'
         AND sent_at IS NOT NULL
         AND datetime(sent_at) >= datetime(?)
-    `).bind(cutoff).first(),
+        AND COALESCE(last_error_code, '') <> ?
+    `).bind(cutoff, CLOUDFLARE_SENT_MARK).first(),
     createRateLimitRepository(database).peek({
       endpoint: REFERENCE_REMINDER_MAIL_DAILY_LIMIT.endpoint,
       requestKeyHash: reminderHash,
@@ -316,12 +327,13 @@ export async function reserveGmailFallbackSlot(environment, { requestKeyHash, no
     SELECT ?, ?, ?, 1
     WHERE (SELECT COUNT(*) FROM public_rate_limits WHERE endpoint = ? AND window_started_at > ?)
         + (SELECT COUNT(*) FROM application_reference_mails
-           WHERE status = 'sent' AND sent_at IS NOT NULL AND datetime(sent_at) >= datetime(?)) < ?
+           WHERE status = 'sent' AND sent_at IS NOT NULL AND datetime(sent_at) >= datetime(?)
+             AND COALESCE(last_error_code, '') <> ?) < ?
     ON CONFLICT(endpoint, request_key_hash) DO UPDATE SET
       window_started_at = excluded.window_started_at, updated_at = CURRENT_TIMESTAMP
     WHERE public_rate_limits.window_started_at <= ?
   `).bind(GMAIL_FALLBACK_ENDPOINT, requestKeyHash, nowSeconds, GMAIL_FALLBACK_ENDPOINT, cutoffSeconds,
-    new Date(nowMs - GMAIL_WINDOW_SECONDS * 1000).toISOString(), GMAIL_FALLBACK_SHARED_LIMIT, cutoffSeconds).run();
+    new Date(nowMs - GMAIL_WINDOW_SECONDS * 1000).toISOString(), CLOUDFLARE_SENT_MARK, GMAIL_FALLBACK_SHARED_LIMIT, cutoffSeconds).run();
   const isReserved = result?.meta?.changes === 1;
   return { isReserved, errorCode: isReserved ? null : 'quota' };
 }
@@ -374,22 +386,57 @@ async function postToMailer(config, payload, fetchImplementation) {
   return { status: 'failed', errorCode };
 }
 
+async function postThroughGmail(config, message, fetchImplementation) {
+  try {
+    return await postToMailer(config, message, fetchImplementation);
+  } catch {
+    return { status: 'failed', errorCode: 'network' };
+  }
+}
+
+/**
+ * Sends one mail through Cloudflare; Gmail is used only when Cloudflare definitely refused it for a limit, plan or
+ * setup reason. Without a Cloudflare setup the office Gmail account stays the only channel.
+ * @param {object} environment Worker bindings.
+ * @param {{to: string, subject: string, text: string}} message Recipient and plain-text content.
+ * @param {{config: object|null, fetchImplementation: Function, hasGmailQuota: () => Promise<boolean>}} options
+ * @returns {Promise<{status: 'sent'|'quota_deferred'|'failed', errorCode: string|null, channel: 'cloudflare'|'gmail'}>}
+ */
+async function sendReferenceMessage(environment, message, { config, fetchImplementation, hasGmailQuota }) {
+  if (!isCloudflareMailReady(environment)) {
+    return { ...await postThroughGmail(config, message, fetchImplementation), channel: 'gmail' };
+  }
+  let gmailOutcome = null;
+  const sendFallback = async () => {
+    gmailOutcome = await hasGmailQuota()
+      ? await postThroughGmail(config, message, fetchImplementation)
+      : { status: 'quota_deferred', errorCode: 'quota' };
+    return gmailOutcome;
+  };
+  const outcome = await sendMail(environment, message, { sendFallback: config ? sendFallback : undefined });
+  if (gmailOutcome) return { ...gmailOutcome, channel: 'gmail' };
+  return { status: outcome.status === 'sent' ? 'sent' : 'failed', errorCode: outcome.errorCode, channel: 'cloudflare' };
+}
+
 /**
  * Sends one queued mail and records the outcome. Never throws for delivery problems.
- * @returns {Promise<'sent'|'quota_deferred'|'failed'>} Recorded outcome.
+ * @returns {Promise<{status: 'sent'|'quota_deferred'|'failed', channel: 'cloudflare'|'gmail'}>} Recorded outcome.
  */
-export async function deliverReferenceMail(database, config, { applicationId, recipient, mail, now, fetchImplementation = fetch }) {
-  let outcome;
-  try {
-    outcome = await postToMailer(config, { to: recipient, subject: mail.subject, text: mail.text }, fetchImplementation);
-  } catch {
-    outcome = { status: 'failed', errorCode: 'network' };
-  }
+async function deliverReferenceMail(environment, { config, applicationId, recipient, mail, now, fetchImplementation }) {
+  const database = environment.DB;
+  const outcome = await sendReferenceMessage(environment, { to: recipient, subject: mail.subject, text: mail.text }, {
+    config, fetchImplementation,
+    hasGmailQuota: async () => (await readMailQuotaStatus(database, now)).draftRemaining > 0
+  });
+  const isSent = outcome.status === 'sent';
+  const code = isSent && outcome.channel === 'cloudflare' ? CLOUDFLARE_SENT_MARK : outcome.errorCode;
+  // Kesin geçersiz alıcı kuyruktan yeniden denenmez; öğrenci adresini düzeltip ilerlerse yine gönderilir.
+  const minimumAttempts = isPermanentMailRejection(outcome.errorCode) ? MAX_ATTEMPTS : 0;
   await database.prepare(`UPDATE application_reference_mails
-      SET status = ?, attempts = attempts + 1, last_error_code = ?, updated_at = ?, sent_at = ?
+      SET status = ?, attempts = MAX(attempts + 1, ?), last_error_code = ?, updated_at = ?, sent_at = ?
       WHERE application_id = ?`)
-    .bind(outcome.status, outcome.errorCode, now, outcome.status === 'sent' ? now : null, applicationId).run();
-  return outcome.status;
+    .bind(outcome.status, minimumAttempts, code, now, isSent ? now : null, applicationId).run();
+  return outcome;
 }
 
 function mailFromRow(row, portalUrl, language = null) {
@@ -412,7 +459,8 @@ export async function sendDraftReferenceMail(environment, { applicationId, porta
   try {
     const config = readReferenceMailConfig(environment);
     const database = environment.DB;
-    if (!config || !database || typeof applicationId !== 'string') return;
+    const isCloudflareReady = isCloudflareMailReady(environment);
+    if ((!config && !isCloudflareReady) || !database || typeof applicationId !== 'string') return;
     const transport = fetchImplementation || environment?.REFERENCE_MAIL_FETCH || fetch;
 
     const row = await database.prepare(`SELECT a.student_email, a.reference_number, a.application_type, a.application_route, s.student_number
@@ -424,9 +472,10 @@ export async function sendDraftReferenceMail(environment, { applicationId, porta
       .bind(applicationId).first();
     if (current?.status === 'sent') return;
 
-    // İlk kayıt e-postaları kayan 24 saatte en fazla 70 gönderim yapar; 30 slot kurtarmaya ayrılır.
+    // Gmail'de ilk kayıt e-postaları kayan 24 saatte en fazla 70 gönderim yapar; 30 slot kurtarmaya ayrılır.
+    // Cloudflare açıkken bu pay yalnızca yedek yola düşen iletilerde denetlenir.
     const quota = await readMailQuotaStatus(database, now);
-    if (quota.draftRemaining <= 0) {
+    if (!isCloudflareReady && quota.draftRemaining <= 0) {
       await database.prepare(`UPDATE application_reference_mails
           SET status = 'quota_deferred', last_error_code = 'quota', updated_at = ?
           WHERE application_id = ? AND status <> 'sent'`)
@@ -434,12 +483,12 @@ export async function sendDraftReferenceMail(environment, { applicationId, porta
       return;
     }
 
-    const outcome = await deliverReferenceMail(database, config, {
-      applicationId, recipient: row.student_email, mail: mailFromRow(row, portalUrl, language), now, fetchImplementation: transport
+    const outcome = await deliverReferenceMail(environment, {
+      config, applicationId, recipient: row.student_email, mail: mailFromRow(row, portalUrl, language), now, fetchImplementation: transport
     });
-    if (outcome === 'quota_deferred') return;
+    if (outcome.status === 'quota_deferred') return;
 
-    let remainingDraftQuota = quota.draftRemaining - (outcome === 'sent' ? 1 : 0);
+    let remainingDraftQuota = isCloudflareReady ? RETRY_BATCH_SIZE : quota.draftRemaining - (outcome.status === 'sent' ? 1 : 0);
     if (remainingDraftQuota <= 0) return;
 
     const retry = await database.prepare(`SELECT m.application_id, a.student_email, a.reference_number, a.application_type, a.application_route, s.student_number
@@ -452,13 +501,15 @@ export async function sendDraftReferenceMail(environment, { applicationId, porta
       if (remainingDraftQuota <= 0) break;
       if (!EMAIL_PATTERN.test(retryRow.student_email || '') || !REFERENCE_PATTERN.test(retryRow.reference_number)) continue;
       // Kuyruk gönderilirken araya giren yedek bildirimler de aynı 70'lik paydan düşer.
-      const newFallbackCount = await countGmailFallbackMails(database, Math.floor(Date.parse(now) / 1000)) - quota.fallbackSentCount;
-      if (remainingDraftQuota - newFallbackCount <= 0) break;
-      const retryOutcome = await deliverReferenceMail(database, config, {
-        applicationId: retryRow.application_id, recipient: retryRow.student_email,
+      if (!isCloudflareReady) {
+        const newFallbackCount = await countGmailFallbackMails(database, Math.floor(Date.parse(now) / 1000)) - quota.fallbackSentCount;
+        if (remainingDraftQuota - newFallbackCount <= 0) break;
+      }
+      const retryOutcome = await deliverReferenceMail(environment, {
+        config, applicationId: retryRow.application_id, recipient: retryRow.student_email,
         mail: mailFromRow(retryRow, portalUrl), now: new Date().toISOString(), fetchImplementation: transport
       });
-      if (retryOutcome !== 'sent') break;
+      if (retryOutcome.status !== 'sent') break;
       remainingDraftQuota -= 1;
     }
   } catch {
@@ -469,18 +520,23 @@ export async function sendDraftReferenceMail(environment, { applicationId, porta
 /**
  * Başvuru numarası hatırlatma e-postasını gönderir. Gönderim hatasında asla hata fırlatmaz; uç noktanın 202 yanıtını bozmaz.
  * @param {object} environment Worker bağlamı.
- * @param {{recipient: string, referenceNumber: string, studentNumber: string, portalUrl: string, language?: string|null, fetchImplementation?: Function}} input
+ * @param {{recipient: string, referenceNumber: string, studentNumber: string, portalUrl: string, language?: string|null, fetchImplementation?: Function, reserveGmailQuota?: () => Promise<boolean>}} input
+ *   `reserveGmailQuota`, Cloudflare reddettiğinde Gmail'in günlük hatırlatma payından bir hak alır.
  * @returns {Promise<{status: 'sent'|'quota_deferred'|'failed'|'skipped', errorCode: string|null}>}
  */
-export async function sendReferenceReminderMail(environment, { recipient, referenceNumber, studentNumber, portalUrl, language = null, fetchImplementation } = {}) {
+export async function sendReferenceReminderMail(environment, { recipient, referenceNumber, studentNumber, portalUrl, language = null, fetchImplementation, reserveGmailQuota = async () => false } = {}) {
   try {
     const config = readReferenceMailConfig(environment);
-    if (!config || !EMAIL_PATTERN.test(recipient || '')) {
-      return { status: 'skipped', errorCode: config ? 'invalid_recipient' : 'unconfigured' };
+    const isConfigured = Boolean(config) || isCloudflareMailReady(environment);
+    if (!isConfigured || !EMAIL_PATTERN.test(recipient || '')) {
+      return { status: 'skipped', errorCode: isConfigured ? 'invalid_recipient' : 'unconfigured' };
     }
     const transport = fetchImplementation || environment?.REFERENCE_MAIL_FETCH || fetch;
     const mail = buildReferenceReminderMail({ referenceNumber, studentNumber, portalUrl, language });
-    return await postToMailer(config, { to: recipient, subject: mail.subject, text: mail.text }, transport);
+    const { status, errorCode } = await sendReferenceMessage(environment, { to: recipient, subject: mail.subject, text: mail.text }, {
+      config, fetchImplementation: transport, hasGmailQuota: reserveGmailQuota
+    });
+    return { status, errorCode };
   } catch {
     console.warn('reference_reminder_mail_skipped');
     return { status: 'failed', errorCode: 'network' };

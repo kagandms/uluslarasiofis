@@ -2,6 +2,17 @@
 
 Durum: taslak ve kurtarma e-postaları tek dilli gönderim, gönderici kimliği (`name`/`REPLY_TO`) ve 70/30 kota ayrımı için güncellendi (2026-11-16). Canlı Apps Script dağıtımı, Worker secret'ları ve teslim edilebilirlik testleri kullanıcı tarafından yapılacaktır.
 
+## Gönderim yolu (2026-12-22)
+
+Başvuru numarası ve hatırlatma e-postalarının ana yolu Cloudflare Email Sending'dir (`EMAIL` bağlaması ve `MAIL_SENDER_ADDRESS`). Aşağıda anlatılan Apps Script/Gmail yolu yedektir:
+
+- Cloudflare limit, plan, askıya alma veya kurulum nedeniyle kesin ret verirse Gmail kullanılır ve aşağıdaki 70/30 payından düşer. Pay doluysa taslak e-postası kuyrukta bekler.
+- Belirsiz sonuçta (ör. zaman aşımı) Gmail'e geçilmez. Taslak e-postası `failed` kalır ve sonraki taslakta yeniden denenir; bu yüzden nadiren aynı numara iki kez gelebilir.
+- Alıcı veya içerik kesin reddedilirse kuyruktan yeniden denenmez. Öğrenci adresini düzeltip onay adımından tekrar geçerse yine gönderilir.
+- Cloudflare'den giden taslak satırları `application_reference_mails.last_error_code` içinde `via_cloudflare` işareti taşır ve Gmail kotasına sayılmaz. Migration gerekmez.
+- Hatırlatmalarda Cloudflare için günlük üst sınır 200'dür. Başvuru başına günde 3 ve IP başına 15 dakikada 5 istek sınırı değişmedi.
+- `EMAIL` bağlaması yoksa eski Gmail davranışı aynen sürer. `RESUBMISSION_MAIL_ENABLED` bu iki e-postayı etkilemez.
+
 ## Ne yapar
 
 Sistem iki tür başvuru e-postası gönderir:
@@ -11,7 +22,7 @@ Sistem iki tür başvuru e-postası gönderir:
 
 **Tek dilli gönderim:** Her iki e-posta da öğrencinin istek anındaki arayüz dilinde (`tr`, `en`, `ru`, `tk`, `ar`) tek dilli konu ve tek dilli düz metin gövdeyle gönderilir. Geçerli bir dil bilgisi gelmezse mevcut beş dilli birleşik gövdeye geri dönülür.
 
-Taslak otomatik kaydedildiğinde mail gönderilmez, çünkü öğrenci henüz e-postayı düzeltebilir ve onay vermemiş olabilir. Gönderim yalnızca onay adımında veya kurtarma isteğinde yapılır. Mail Google Apps Script üzerinden ofis Google hesabından çıkar. Gönderim başarısız olursa taslak e-postaları `application_reference_mails` tablosunda kalır ve sonraki başvuru gönderimlerinde yeniden denenir. Taslak oluşturma işlemi hiçbir durumda mail hatası yüzünden başarısız olmaz.
+Taslak otomatik kaydedildiğinde mail gönderilmez, çünkü öğrenci henüz e-postayı düzeltebilir ve onay vermemiş olabilir. Gönderim yalnızca onay adımında veya kurtarma isteğinde yapılır. Mail Cloudflare'den, yedek yolda Google Apps Script üzerinden ofis Google hesabından çıkar. Gönderim başarısız olursa taslak e-postaları `application_reference_mails` tablosunda kalır ve sonraki başvuru gönderimlerinde yeniden denenir. Taslak oluşturma işlemi hiçbir durumda mail hatası yüzünden başarısız olmaz.
 
 ## Gönderici ayarları
 
@@ -21,7 +32,7 @@ Taslak otomatik kaydedildiğinde mail gönderilmez, çünkü öğrenci henüz e-
 - **Yanıt adresi (`replyTo`):** Apps Script **Komut dosyası özellikleri** içindeki `REPLY_TO` özelliğinden okunur (ör. `ofis@example.org`). Koda sabitlenmez ve `noReply` kesinlikle kullanılmaz.
 - **Biçim ve kodlama:** Gövde yalnızca düz metin (`text/plain`, UTF-8) olarak gönderilir; HTML gövde, ek dosya veya URL kısaltıcı kullanılmaz. Kiril (`ru`), Arapça (`ar`, RTL) ve Türkmence (`tk`) özel karakterleri korunur.
 
-## Kotalar
+## Kotalar (Gmail yedek yolu)
 
 - Ücretsiz Gmail hesabında günde 100 alıcı sınırı varsayılır (**doğrulanmamış; Google'ın güncel belgesinden ve Google Workspace seçeneğinin sınırlarından teyit edilmeli**: [Apps Script kotaları](https://developers.google.com/apps-script/quotas)).
 - **70/30 kota bölüşümü:** Günlük 100 gönderimlik bütçenin en fazla **70** adedi kayan 24 saatlik pencerede (`application_reference_mails`) ilk kayıt (taslak) e-postalarına, **30** adedi `public_rate_limits` üzerindeki sabit 24 saatlik küresel sayaç (`reference-reminder-mail-daily`) ile başvuru numarası hatırlatma e-postalarına ayrılır. Kotaya ulaşıldığında hatırlatma isteği yine genel `202` yanıtı döner ve e-posta göndermez.
@@ -45,7 +56,7 @@ Secret'lar tanımlı değilse mail sessizce atlanır ve başvuru normal şekilde
 
 ## Belge yeniden yükleme e-postası (Cloudflare, yedek Gmail)
 
-Durum (2026-12-22): **açık**. Worker ayarları panelde yapıldı ve `wrangler.jsonc` ile eşitlendi; gerçek gönderim denemesi (4. adım) henüz yapılmadı. Migration gerekmez. Cloudflare bilgileri aynı tarihte resmî [Email Service belgelerinden](https://developers.cloudflare.com/email-service/) okundu.
+Durum (2026-12-22): **açık**. Worker ayarları panelde yapıldı ve `wrangler.jsonc` ile eşitlendi; aynı gün sentetik başvuruyla (yerel veritabanı, gerçek Cloudflare gönderimi) Gmail gelen kutusuna ulaştığı görüldü. Canlı yetkili ekranından başlayan 4. adım henüz yapılmadı. Migration gerekmez. Cloudflare bilgileri aynı tarihte resmî [Email Service belgelerinden](https://developers.cloudflare.com/email-service/) okundu.
 
 ### Ne yapar
 
@@ -56,7 +67,7 @@ Durum (2026-12-22): **açık**. Worker ayarları panelde yapıldı ve `wrangler.
 - Gmail yedeği taslak e-postalarının günlük 70'lik payından düşer ve toplam 65'e ulaşınca durur; hatırlatmalara ayrılan 30'a dokunmaz.
 - Adres ve gövde saklanmaz, loglanmaz. `public_rate_limits` tablosunda başvuru kimliğinin özeti ve gönderim zamanı tutulur. İki kanal da kesin reddederse e-posta kuyruğa alınmaz; sonraki yeniden isteme işleminde tekrar denenir.
 
-Gönderici `src/server/services/mailSender.js` içindedir; taslak ve hatırlatma e-postaları ileride aynı işlevle taşınabilir.
+Gönderici `src/server/services/mailSender.js` içindedir; taslak ve hatırlatma e-postaları da aynı işlevi kullanır.
 
 ### Açma adımları (sahip yapar)
 

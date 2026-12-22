@@ -2,6 +2,7 @@ import { ApiError } from '../domain/errors.js';
 import { readJsonBody } from '../http/requestBody.js';
 import { routeResult } from '../http/routeResult.js';
 import {
+    consumeCloudflareReminderQuota,
     consumeRecoveryApplicationRateLimit,
     consumeRecoveryIpRateLimit,
     consumeReferenceReminderMailQuota,
@@ -9,6 +10,7 @@ import {
     normalizeRecoveryLanguage,
     simulateRecoveryWork
 } from '../services/accessRecoveryService.js';
+import { isCloudflareMailReady } from '../services/mailSender.js';
 import {
     isValidReferenceMailNumber,
     isValidReferenceMailRecipient,
@@ -80,7 +82,8 @@ export async function requestEmailAccessRecovery(request, environment, _requestI
         nowSeconds
     });
     const application = await findRecoverableApplication(environment.DB, { studentNumber });
-    const mailConfig = readReferenceMailConfig(environment);
+    const isCloudflareReady = isCloudflareMailReady(environment);
+    const isMailConfigured = isCloudflareReady || Boolean(readReferenceMailConfig(environment));
 
     let appAllowed = false;
     if (ipAllowed && application) {
@@ -99,12 +102,16 @@ export async function requestEmailAccessRecovery(request, environment, _requestI
         && application
         && isValidReferenceMailNumber(application.referenceNumber)
         && isValidReferenceMailRecipient(application.studentEmail)
-        && mailConfig
+        && isMailConfigured
     );
 
     if (isEligible) {
-        // Küresel günlük 30 alıcı kotasını yalnızca gerçekten e-posta gönderilecek uygun isteklerde tüket.
-        const quotaAllowed = await consumeReferenceReminderMailQuota(repositories.rateLimits, { nowSeconds });
+        // Günlük kotayı yalnızca gerçekten e-posta gönderilecek uygun isteklerde tüket.
+        // Cloudflare açıkken Gmail'in 30'luk payı ancak yedek yola düşülürse harcanır.
+        const reserveGmailQuota = () => consumeReferenceReminderMailQuota(repositories.rateLimits, { nowSeconds });
+        const quotaAllowed = isCloudflareReady
+            ? await consumeCloudflareReminderQuota(repositories.rateLimits, { nowSeconds })
+            : await reserveGmailQuota();
         if (quotaAllowed) {
             const portalUrl = new URL('/basvuruya-devam-et/', resolveMailPortalUrl(environment, request.url)).href;
             await sendReferenceReminderMail(environment, {
@@ -112,7 +119,8 @@ export async function requestEmailAccessRecovery(request, environment, _requestI
                 referenceNumber: application.referenceNumber,
                 studentNumber,
                 portalUrl,
-                language
+                language,
+                reserveGmailQuota
             });
         } else {
             await simulateRecoveryWork();
