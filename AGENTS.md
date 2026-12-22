@@ -128,7 +128,7 @@ rm -rf .ci-venv               # keep it out of Git and out of the smoke copy
   separate from publication and do not deploy the Worker.
 - Production Worker `goc` is published **only** by the GitHub Actions **Production release (manual)**
   workflow, from `production`, for the exact full SHA equal to current `origin/production`. Once local
-  and CI checks pass, only the owner dispatches this workflow and approves the Production
+  and CI checks pass (see the fast path below for its one timing exception), only the owner dispatches this workflow and approves the Production
   environment deployment review; an orchestrator may do so only on the owner's explicit approval of
   the exact full SHA in the current session.
 - Fast path for small, code-only fixes: the owner (or an orchestrator on the owner's explicit approval)
@@ -137,6 +137,11 @@ rm -rf .ci-venv               # keep it out of Git and out of the smoke copy
   active-version comparison) before its single deployment step and stops without publishing if any
   check fails. Anything touching `migrations/`, `wrangler.jsonc`, D1/R2, cron, secrets, scanner, or
   Print Agent uses the full path: `preflight`, review of its evidence, then `publish`.
+- To save time, on the fast path the approved `publish` run may be dispatched right after the merge,
+  while the CI run for that same `production` SHA is still in progress. The Production environment
+  review is given (and its link shared) only after **both** that CI run and the release run's own
+  validation succeeded. If either fails, reject the review and do not publish. The full path still waits for
+  CI before `preflight`.
 - Before publication, verify the candidate checkout is clean, re-fetch and confirm the exact SHA,
   and reconcile the current active Worker version/source with the approved preflight (on the fast
   path, with the same run's preflight steps). Stop if any identity or live-version check is uncertain.
