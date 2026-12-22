@@ -136,6 +136,7 @@ export const TEBLIGAT_PAGE_STYLES = `
 .tebligat-page .tebligat-status-section{margin-bottom:24px}
 .tebligat-page .tebligat-status-box{border:1.5px solid #000;padding:12px 16px;font-size:16px;font-weight:700;color:#000}
 .tebligat-page .tebligat-date-section{margin-bottom:24px}
+.tebligat-page .tebligat-handover{display:grid;grid-template-columns:1fr 1fr;gap:28px;min-height:170px;margin-top:32px;font-size:18px;font-weight:700;text-align:center;color:#000}
 .tebligat-page .tebligat-footer{margin-top:auto;padding-top:12px;border-top:1px solid #999;font-size:12px;color:#333}
 `;
 
@@ -213,6 +214,13 @@ export function createTebligatPage(document, details = {}, logos = null) {
     const goDate = appendText(document, dateSection, 'div', 'tebligat-value', formatTebligatDate(details.migrationGoDate) || '—');
     goDate.dir = 'ltr';
     root.append(dateSection);
+
+    // The space below each label is left empty for a handwritten name and signature.
+    const handover = document.createElement('section');
+    handover.className = 'tebligat-handover';
+    appendText(document, handover, 'span', '', 'TESLİM EDEN');
+    appendText(document, handover, 'span', '', 'TESLİM ALAN');
+    root.append(handover);
 
     const printedLabel = formatTebligatDate(details.printedAt instanceof Date ? details.printedAt : new Date());
     appendText(document, root, 'footer', 'tebligat-footer', `Çıktı tarihi: ${printedLabel}`);

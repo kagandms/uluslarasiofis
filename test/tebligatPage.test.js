@@ -110,6 +110,11 @@ test('createTebligatPage renders required header, field order, dates, status box
         assert.deepEqual(values, ['2026-11-123456', 'P987654', '1234567890', '987654321', '09.05.2004']);
         assert.equal(page.querySelector('.tebligat-date-section .tebligat-value').textContent, '20.11.2026');
 
+        const handover = page.querySelector('.tebligat-handover');
+        assert.deepEqual([...handover.children].map((node) => node.textContent), ['TESLİM EDEN', 'TESLİM ALAN']);
+        assert.equal(handover.previousElementSibling.className, 'tebligat-date-section');
+        assert.equal(handover.nextElementSibling.className, 'tebligat-footer');
+
         const withoutIslemPage = createTebligatPage(dom.window.document, {
             firstName: 'Ayşe',
             lastName: 'Yılmaz',
