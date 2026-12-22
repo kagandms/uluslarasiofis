@@ -1,7 +1,7 @@
 // content.js
 (() => {
 if (location.hostname === 'apply.topkapi.edu.tr' && window !== window.top) return;
-const CONTENT_SCRIPT_VERSION = '3.1.0';
+const CONTENT_SCRIPT_VERSION = '3.2.0';
 if (window.__YKN_CONTENT_LOADED__ && window.__YKN_CONTENT_VERSION__ === CONTENT_SCRIPT_VERSION) return;
 window.__YKN_CONTENT_LOADED__ = true;
 window.__YKN_CONTENT_VERSION__ = CONTENT_SCRIPT_VERSION;
@@ -2974,7 +2974,7 @@ function attachApplyYknHelper() {
         if (typeof chrome === 'undefined' || !chrome?.storage?.local) return;
         chrome.storage.local.get(['lastFoundYkn', 'lastFoundYknTime'], (res) => {
             const ykn = res?.lastFoundYkn;
-            if (!ykn || !/^99\d{9}$/.test(ykn)) return;
+            if (!globalThis.YknStudentIdentity.isYkn(ykn)) return;
             if (Date.now() - (res.lastFoundYknTime || 0) > 60 * 60 * 1000) return;
 
             copyTextToClipboardDirect(ykn);
@@ -3508,8 +3508,8 @@ async function waitAndHandleYoksisModal(timeoutMs = 5000) {
 
 function parseYknFromText(text) {
     if (!text || typeof text !== 'string') return null;
-    const ykn99Match = text.match(/\b(99\d{9})\b/);
-    if (ykn99Match) return ykn99Match[1];
+    const ykn = globalThis.YknStudentIdentity.findYkn(text);
+    if (ykn) return ykn;
     const yknGeneralMatch = text.match(/(?:ykn|yabancı\s*kimlik|kimlik\s*no|durum)[\s:]*(\d{11})/i);
     if (yknGeneralMatch) return yknGeneralMatch[1];
     return null;
@@ -3549,7 +3549,7 @@ async function executeYoksisYknCycleStep(studentName, passportNo) {
     const cells = row.querySelectorAll('td');
     if (cells.length >= 2) {
         const tableYkn = (cells[1].innerText || cells[1].textContent || '').trim();
-        if (/^99\d{9}$/.test(tableYkn)) {
+        if (globalThis.YknStudentIdentity.isYkn(tableYkn)) {
             copyTextToClipboardDirect(tableYkn);
             try {
                 chrome.storage.local.set({ lastFoundYkn: tableYkn, lastFoundYknTime: Date.now() });

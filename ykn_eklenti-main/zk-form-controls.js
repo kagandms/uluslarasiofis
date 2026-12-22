@@ -1,5 +1,5 @@
 (() => {
-    if (window.YknZkForm?.version === '3.1.0') return;
+    if (window.YknZkForm?.version === '3.2.0') return;
     const confirmedSelections = new WeakMap();
     const attemptedSelections = new Set();
     const COUNTRY_ALIAS_GROUPS = [
@@ -1101,5 +1101,5 @@
         }
     }
 
-    window.YknZkForm = Object.freeze({ version: '3.1.0', execute });
+    window.YknZkForm = Object.freeze({ version: '3.2.0', execute });
 })();

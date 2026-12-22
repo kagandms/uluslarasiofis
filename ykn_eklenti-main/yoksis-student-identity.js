@@ -81,5 +81,22 @@
         };
     }
 
-    globalThis.YknStudentIdentity = Object.freeze({ matches, explain });
+    // YKN 11 hanelidir ve 9 ile başlar (99..., 98...); son iki hane T.C. kimlik numarasıyla aynı kontrol kuralına uyar.
+    function isYkn(value) {
+        const text = String(value || '');
+        if (!/^9\d{10}$/.test(text)) return false;
+        const digits = [...text].map(Number);
+        const oddSum = digits[0] + digits[2] + digits[4] + digits[6] + digits[8];
+        const evenSum = digits[1] + digits[3] + digits[5] + digits[7];
+        const tenth = (((oddSum * 7 - evenSum) % 10) + 10) % 10;
+        return digits[9] === tenth && digits[10] === (oddSum + evenSum + tenth) % 10;
+    }
+
+    // Metindeki tek geçerli YKN'yi döndürür; yoksa ya da birden çok farklı numara varsa boş metin döner.
+    function findYkn(text) {
+        const numbers = new Set((String(text || '').match(/\d+/g) || []).filter(isYkn));
+        return numbers.size === 1 ? [...numbers][0] : '';
+    }
+
+    globalThis.YknStudentIdentity = Object.freeze({ matches, explain, isYkn, findYkn });
 })();
