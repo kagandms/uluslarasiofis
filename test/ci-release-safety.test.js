@@ -234,6 +234,31 @@ test('post-deploy health check accepts canonical redirects only when Location an
     }));
 });
 
+test('CI jobs run side by side without dropping a check, and Validate fails unless all of them succeed', () => {
+    const ci = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    const readJob = (id) => ci.match(new RegExp(`\\n  ${id}:\\n([\\s\\S]*?)(?=\\n  (?:#|[a-z]+:\\n)|$)`))[1];
+
+    // Every quarter runs twice, and the quarters together use the same files as `npm test`.
+    const tests = readJob('tests');
+    const files = pkg.scripts.test.split(' ').at(-1);
+    assert.match(tests, /shard: \[1, 2, 3, 4\]/);
+    assert.match(tests, /TEST_SHARD: \$\{\{ matrix\.shard \}\}\/4/);
+    assert.equal(tests.split(`--test --test-shard="$TEST_SHARD" '${files}'`).length - 1, 2);
+    for (const command of ['actionlint"', 'npm audit --omit=dev --audit-level=high', 'test:receipt-stability -- 20',
+        'unittest discover -s test/scanner', 'unittest discover -s scripts/print_agent', 'rm -rf .ci-venv', 'npm run ci:local']) {
+        assert.ok(readJob('checks').includes(command), command);
+    }
+    assert.ok(readJob('build').includes('npm run build:production'));
+    assert.doesNotMatch(ci.replace(/steps\.download\d/g, '').replace(/continue-on-error: true\n\s+uses: actions\/download-artifact/g, ''), /continue-on-error/);
+
+    const gate = readJob('validate');
+    assert.match(gate, /name: Validate\n/);
+    assert.match(gate, /needs: \[tests, checks, build\]/);
+    assert.match(gate, /if: \$\{\{ always\(\) \}\}/);
+    for (const name of ['TESTS', 'CHECKS', 'BUILD']) assert.ok(gate.includes(`test "$${name}" = success`), name);
+});
+
 test('production release workflow stays manual, serialized, environment-gated and explicitly opted into', () => {
     const workflow = readFileSync(new URL('../.github/workflows/production-release.yml', import.meta.url), 'utf8');
     const ci = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');

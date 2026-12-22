@@ -4,7 +4,9 @@ Only `.github/workflows/production-release.yml` publishes. Dispatch it on `produ
 full reviewed SHA; the workflow rejects a SHA that differs from current `origin/production`.
 `operation=preflight` does not publish; it is the first step of the full path. Small, code-only fixes may
 use the fast path in `AGENTS.md` and request `operation=publish` directly, because that run repeats the
-same validation and protected checks before it deploys and stops on any failure. `operation=publish` requires a
+same validation and protected checks before it deploys and stops on any failure. On that path the run may be
+dispatched while CI for the same SHA is still running, but the Production environment review waits until both
+have succeeded. `operation=publish` requires a
 separate, explicit user request for that exact SHA and operation, followed by the configured
 Production environment review. Never dispatch automatically. The workflow does not merge branches;
 an unmerged candidate SHA cannot pass its `production` HEAD checks. This candidate sets the reviewed

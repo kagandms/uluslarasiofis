@@ -10,7 +10,7 @@ Durum (24 Ekim 2026): **PR #31 ile baseline güncellemesi merge edildi; exact-SH
 
 `CI` workflow’u production PR’larında, production push’larında ve manuel çalışır. Aynı dosya release provası için reusable workflow’dur. Node 24.19.0, npm 11.9.0 ve Python 3.12.14 kullanır. Action referansları sürüm etiketi yerine doğrulanmış commit SHA’larına sabittir.
 
-Sıra: `npm ci --ignore-scripts` → tüm Node bağımlılıklarında high audit kapısı → iki tam JavaScript koşusu → 20 kontrollü native D1/R2 yarış testi → scanner ve Print Agent Python testleri → yeni boş yerel D1 migration zinciri, ikinci apply, ledger ve foreign-key kontrolü → sentetik Worker smoke → production build ve SHA/config checksum artifact’ı. Her adım başarısızlığında job durur.
+Sıra: `npm ci --ignore-scripts` → tüm Node bağımlılıklarında high audit kapısı → iki tam JavaScript koşusu (dört parça, her parça kendi makinesinde iki kez) → 20 kontrollü native D1/R2 yarış testi → scanner ve Print Agent Python testleri → yeni boş yerel D1 migration zinciri, ikinci apply, ledger ve foreign-key kontrolü → sentetik Worker smoke → production build ve SHA/config checksum artifact’ı. Her adım başarısızlığında job durur.
 
 CI job’u `contents: read` dışında token yetkisi istemez; checkout credential’ları diskte kalıcı tutulmaz. Job’da Production environment, Cloudflare credential referansı, `secrets: inherit`, remote migration veya deploy komutu yoktur. Production’u yayımlayan başka servisleri tetikleyen API çağrısı da yoktur. `pull_request_target` kullanılmaz. CI için production secret tanımlamayın.
 
