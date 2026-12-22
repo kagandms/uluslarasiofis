@@ -1,6 +1,7 @@
 import { createApplicationRepository } from '../repositories/d1/applicationRepository.js';
 import { consumePublicRateLimit } from '../security/requestRateLimit.js';
 import {
+    REFERENCE_REMINDER_CLOUDFLARE_DAILY_LIMIT,
     REFERENCE_REMINDER_MAIL_DAILY_LIMIT,
     SUPPORTED_MAIL_LANGUAGES,
     normalizeMailLanguage,
@@ -111,7 +112,15 @@ export function consumeRecoveryTelegramUserRateLimit(rateLimitRepository, { tele
     });
 }
 
-/** Başvuru numarası hatırlatma e-postası için günlük 30 alıcı kotasından bir hak tüketir. */
+/** Cloudflare'den gidecek hatırlatma e-postaları için günlük 200'lük paydan bir hak tüketir. */
+export function consumeCloudflareReminderQuota(rateLimitRepository, { nowSeconds } = {}) {
+    return consumeRecoveryRateLimit(rateLimitRepository, {
+        ...REFERENCE_REMINDER_CLOUDFLARE_DAILY_LIMIT,
+        nowSeconds
+    });
+}
+
+/** Gmail'den gidecek hatırlatma e-postaları için günlük 30 alıcı kotasından bir hak tüketir. */
 export function consumeReferenceReminderMailQuota(rateLimitRepository, { nowSeconds } = {}) {
     return consumeRecoveryRateLimit(rateLimitRepository, {
         ...REFERENCE_REMINDER_MAIL_DAILY_LIMIT,

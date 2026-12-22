@@ -209,7 +209,8 @@ test('fallback mails that arrive while the draft queue is being sent also count 
     if (slot.isReserved) fallbackSends += 1;
     return Response.json({ ok: true });
   };
-  await sendDraftReferenceMail(fixture.environment, { applicationId: fixture.applicationId, portalUrl: PORTAL_URL, now: NOW, fetchImplementation });
+  // Cloudflare kapalıyken taslak kuyruğu Gmail'den gider.
+  await sendDraftReferenceMail({ ...fixture.environment, EMAIL: undefined }, { applicationId: fixture.applicationId, portalUrl: PORTAL_URL, now: NOW, fetchImplementation });
 
   const after = await readMailQuotaStatus(fixture.database, NOW);
   assert.equal(before.draftSentCount, 55);
