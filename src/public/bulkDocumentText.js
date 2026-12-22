@@ -2,6 +2,9 @@ import { buildPdfJsDocumentOptions } from '../shared/pdfjs-options.js';
 
 export const MAX_BULK_PDF_PAGES = 60;
 const THUMBNAIL_WIDTH_PX = 120;
+// Large view: wide enough to read a scanned A4 page when zoomed, small enough for a phone's canvas memory.
+const LARGE_VIEW_WIDTH_PX = 1600;
+const LARGE_VIEW_MAX_PIXELS = 5_000_000;
 const sharedPdfWorkers = new WeakMap();
 
 function isPdfFile(file) {
@@ -256,6 +259,158 @@ export async function readBulkPdfThumbnails(file, pageNumbers, {
     }
 }
 
+function releaseCanvas(canvas) {
+    if (!canvas) return;
+    canvas.width = 0;
+    canvas.height = 0;
+}
+
+function fitWithin(sourceWidth, sourceHeight, targetWidth, maxPixels, { allowUpscale }) {
+    let scale = targetWidth / sourceWidth;
+    if (!allowUpscale) scale = Math.min(1, scale);
+    const pixels = sourceWidth * sourceHeight * scale * scale;
+    if (pixels > maxPixels) scale *= Math.sqrt(maxPixels / pixels);
+    return scale;
+}
+
+/**
+ * Decodes an image file on the device and draws a reduced copy to a canvas. The object URL lives only
+ * until the browser has decoded the image. The caller releases the returned canvas.
+ *
+ * @returns {Promise<HTMLCanvasElement|null>} `null` when the image cannot be decoded or the signal aborts.
+ */
+async function drawReducedImage(file, { document: doc, signal, width, maxPixels }) {
+    const view = doc?.defaultView;
+    if (signal?.aborted || typeof view?.URL?.createObjectURL !== 'function') return null;
+    const image = doc.createElement('img');
+    const objectUrl = view.URL.createObjectURL(file);
+    let onAbort = null;
+    try {
+        const isLoaded = await new Promise((resolve) => {
+            onAbort = () => resolve(false);
+            signal?.addEventListener('abort', onAbort, { once: true });
+            image.addEventListener('load', () => resolve(true), { once: true });
+            image.addEventListener('error', () => resolve(false), { once: true });
+            image.src = objectUrl;
+        });
+        if (!isLoaded || signal?.aborted || !(image.naturalWidth > 0) || !(image.naturalHeight > 0)) return null;
+        const scale = fitWithin(image.naturalWidth, image.naturalHeight, width, maxPixels, { allowUpscale: false });
+        const canvas = doc.createElement('canvas');
+        const ctx = canvas.getContext?.('2d');
+        if (!ctx) return null;
+        canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+        // Transparent PNG/WebP areas would turn black in the JPEG thumbnail.
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+        return canvas;
+    } catch {
+        return null;
+    } finally {
+        signal?.removeEventListener('abort', onAbort);
+        image.removeAttribute('src');
+        view.URL.revokeObjectURL(objectUrl);
+    }
+}
+
+async function readBulkImageThumbnail(file, {
+    width = THUMBNAIL_WIDTH_PX,
+    document: doc = globalThis.document,
+    onThumbnail,
+    signal
+} = {}) {
+    const thumbnails = new Map();
+    const canvas = await drawReducedImage(file, { document: doc, signal, width, maxPixels: width * width * 3 });
+    if (!canvas) return thumbnails;
+    try {
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+        thumbnails.set(1, dataUrl);
+        onThumbnail?.(1, dataUrl);
+    } finally {
+        releaseCanvas(canvas);
+    }
+    return thumbnails;
+}
+
+/**
+ * Opens one dropped file for the large view. Pages are drawn only when asked for, and nothing leaves the device.
+ *
+ * @param {File} file
+ * @param {{ loadPdfJs?: () => Promise<object>, document?: Document, signal?: AbortSignal }} [options]
+ * @returns {Promise<{ pageCount: number, renderPage: (pageNumber: number, options?: { signal?: AbortSignal }) => Promise<HTMLCanvasElement|null>, destroy: () => Promise<void> }|null>}
+ *   `null` when the file cannot be opened. The caller releases every returned canvas and calls `destroy`.
+ */
+export async function openBulkDocumentPreview(file, { loadPdfJs, document: doc = globalThis.document, signal } = {}) {
+    if (!isPdfFile(file)) {
+        return {
+            pageCount: 1,
+            renderPage: (_pageNumber, { signal: renderSignal } = {}) => drawReducedImage(file, {
+                document: doc,
+                signal: renderSignal,
+                width: LARGE_VIEW_WIDTH_PX,
+                maxPixels: LARGE_VIEW_MAX_PIXELS
+            }),
+            destroy: async () => {}
+        };
+    }
+
+    let loadingTask = null;
+    let pdf = null;
+    const destroy = () => destroyPdfResources(pdf, loadingTask);
+    try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const pdfjsLib = typeof loadPdfJs === 'function' ? await loadPdfJs() : await defaultLoadPdfJs();
+        if (signal?.aborted) return null;
+        const worker = getSharedPdfWorker(pdfjsLib);
+        loadingTask = pdfjsLib.getDocument(buildPdfJsDocumentOptions({ data: bytes, ...(worker ? { worker } : {}) }));
+        pdf = await loadingTask.promise;
+        if (signal?.aborted) {
+            await destroy();
+            return null;
+        }
+    } catch {
+        await destroy();
+        return null;
+    }
+
+    return {
+        pageCount: pdf.numPages,
+        async renderPage(pageNumber, { signal: renderSignal } = {}) {
+            let page = null;
+            let canvas = null;
+            let onAbort = null;
+            try {
+                page = await pdf.getPage(pageNumber);
+                if (renderSignal?.aborted) return null;
+                const base = page.getViewport({ scale: 1 });
+                const viewport = page.getViewport({
+                    scale: fitWithin(base.width, base.height, LARGE_VIEW_WIDTH_PX, LARGE_VIEW_MAX_PIXELS, { allowUpscale: true })
+                });
+                canvas = doc.createElement('canvas');
+                canvas.width = Math.max(1, Math.round(viewport.width));
+                canvas.height = Math.max(1, Math.round(viewport.height));
+                const renderTask = page.render({ canvasContext: canvas.getContext('2d'), viewport });
+                onAbort = () => renderTask.cancel?.();
+                renderSignal?.addEventListener('abort', onAbort, { once: true });
+                await renderTask.promise;
+                if (renderSignal?.aborted) {
+                    releaseCanvas(canvas);
+                    return null;
+                }
+                return canvas;
+            } catch {
+                releaseCanvas(canvas);
+                return null;
+            } finally {
+                renderSignal?.removeEventListener('abort', onAbort);
+                page?.cleanup?.();
+            }
+        },
+        destroy
+    };
+}
+
 /**
  * Creates a `readFileText` callback bound to an optional PDF.js loader override.
  *
@@ -271,6 +426,7 @@ export function createBulkDocumentTextReader(options = {}) {
 
 /**
  * Creates a lazy thumbnail renderer bound to an optional PDF.js loader override.
+ * Image files produce a single reduced copy, reported as page 1.
  *
  * @param {{ loadPdfJs?: () => Promise<object>, width?: number }} [options]
  * @returns {(file: File, pageNumbers: number[], callOptions?: object) => Promise<Map<number, string>>}
@@ -279,8 +435,18 @@ export function createBulkDocumentThumbnailReader(options = {}) {
     const { loadPdfJs, ...restOptions } = options || {};
     const cachedLoadPdfJs = wrapCachedPdfJsLoader(loadPdfJs);
     const baseOptions = cachedLoadPdfJs ? { ...restOptions, loadPdfJs: cachedLoadPdfJs } : restOptions;
-    return (file, pageNumbers, callOptions = {}) => readBulkPdfThumbnails(file, pageNumbers, {
-        ...baseOptions,
-        ...callOptions
-    });
+    return (file, pageNumbers, callOptions = {}) => (isPdfFile(file)
+        ? readBulkPdfThumbnails(file, pageNumbers, { ...baseOptions, ...callOptions })
+        : readBulkImageThumbnail(file, { ...baseOptions, ...callOptions }));
+}
+
+/**
+ * Creates the large-view opener bound to an optional PDF.js loader override.
+ *
+ * @param {{ loadPdfJs?: () => Promise<object> }} [options]
+ * @returns {(file: File, callOptions?: { document?: Document, signal?: AbortSignal }) => ReturnType<typeof openBulkDocumentPreview>}
+ */
+export function createBulkDocumentPreviewOpener({ loadPdfJs } = {}) {
+    const cachedLoadPdfJs = wrapCachedPdfJsLoader(loadPdfJs);
+    return (file, callOptions = {}) => openBulkDocumentPreview(file, { ...callOptions, loadPdfJs: cachedLoadPdfJs });
 }

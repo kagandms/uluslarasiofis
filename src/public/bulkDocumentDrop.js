@@ -6,6 +6,8 @@ import {
     resolveRequirementSlotMatch,
     splitPdfBySlotAssignments
 } from './bulkPdfSplit.js';
+import { createBulkDocumentPreviewOpener } from './bulkDocumentText.js';
+import { createBulkDocumentPreviewDialog } from './bulkDocumentPreviewDialog.js';
 import { readBulkDocumentDropMessages } from './i18n/bulk-document-drop-messages.js';
 
 const ACCEPTED_FILE_EXTENSIONS = '.pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp';
@@ -89,13 +91,13 @@ function isTextlessPdf(file, content) {
 
 function abortThumbnailTasks(items) {
     for (const item of items) {
-        if (item?.kind === 'combined-pdf' && item.thumbnailAbortController) {
-            item.thumbnailAbortController.abort();
-            item.thumbnailAbortController = null;
-        }
+        item.thumbnailAbortController?.abort();
+        item.thumbnailAbortController = null;
     }
 }
 
+// Row thumbnails are shown at 72 CSS px; this keeps them sharp on high-density phone screens.
+const ROW_THUMBNAIL_WIDTH_PX = 200;
 // Slots uploaded at the same time on confirm (each slot's upload is independent).
 const BULK_UPLOAD_CONCURRENCY = 3;
 // The biometric photo slot may hold up to two dropped image files together, or pages of one combined PDF.
@@ -110,12 +112,15 @@ const MAX_PHOTO_SLOT_IMAGES = 2;
  * @param {object} [options]
  * @param {Array<{ code: string, label: string, maxByteSize?: number, max_byte_size?: number, acceptedMediaTypes?: string[], accepted_media_types?: string[] }>} [options.requirements] Available document slots for this application.
  * @param {(file: File) => Promise<string|{ text: string, mrzText?: string, pageCount?: number, pageTexts?: string[], truncated?: boolean }>} [options.readFileText] Extracts text from a file.
- * @param {(file: File, pageNumbers: number[], callOptions?: object) => Promise<Map<number, string>>} [options.renderThumbnails] Lazily renders ~120px page thumbnails for combined PDFs.
+ * @param {(file: File, pageNumbers: number[], callOptions?: object) => Promise<Map<number, string>>} [options.renderThumbnails] Lazily renders small page thumbnails (page 1 for single files).
+ * @param {(file: File, options: { document: Document, signal: AbortSignal }) => Promise<object|null>} [options.openPreview] Opens a file for the large on-device view.
  * @param {(code: string, files: File[]) => void|object|Promise<void|object>} [options.onAssign] Callback invoked per assigned code on confirmation; may return `{ uploadedFiles?, skippedFiles?, failedFiles?, errorMessage? }`.
  * @param {string} [options.locale] UI locale (`tr`, `en`, `ru`, `tk`, `ar`).
  * @returns {{ destroy: () => void, addFiles: (files: FileList|File[]) => Promise<void>, getItems: () => Array<object> }}
  */
-export function mountBulkDocumentDrop(element, { requirements = [], readFileText, renderThumbnails, onAssign, locale } = {}) {
+export function mountBulkDocumentDrop(element, {
+    requirements = [], readFileText, renderThumbnails, openPreview = createBulkDocumentPreviewOpener(), onAssign, locale
+} = {}) {
     if (!element || typeof element.append !== 'function') {
         throw new TypeError('element must be a DOM element');
     }
@@ -150,6 +155,8 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
         errorText: '',
         destroyed: false
     };
+    // Thumbnails are produced one after another so many large files never decode at the same time.
+    let thumbnailQueue = Promise.resolve();
 
     const root = doc.createElement('section');
     root.className = 'bulk-drop';
@@ -240,7 +247,49 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
     }
     twoWays.append(twoWaysTitle, twoWaysList);
 
-    root.append(twoWays, dropZone, statusNode, errorNode, groupsContainer, actionsBar);
+    const previewDialog = createBulkDocumentPreviewDialog({
+        document: doc,
+        idPrefix: instanceId,
+        messages,
+        openPreview,
+        readTarget(itemId) {
+            const item = state.items.find((entry) => entry.id === itemId);
+            if (!item) return null;
+            return {
+                file: item.file,
+                pageNumbers: item.kind === 'combined-pdf' ? item.pages.map((page) => page.pageNumber) : null
+            };
+        },
+        fillSelect(select, itemId, pageNumber) {
+            const item = state.items.find((entry) => entry.id === itemId);
+            const page = item.kind === 'combined-pdf'
+                ? item.pages.find((entry) => entry.pageNumber === pageNumber)
+                : null;
+            select.replaceChildren();
+            select.disabled = state.isConfirming;
+            appendRequirementOptions(
+                select,
+                page ? messages.skipPageOption : messages.unmatchedOption,
+                (page || item).assignedCode,
+                item.id
+            );
+        },
+        onTypeChange(itemId, pageNumber, code) {
+            const item = state.items.find((entry) => entry.id === itemId);
+            const target = item?.kind === 'combined-pdf'
+                ? item.pages.find((entry) => entry.pageNumber === pageNumber)
+                : item;
+            if (target) assignType(item, target, code);
+        },
+        onClosed(itemId, pageNumber) {
+            // The list may have been redrawn while the large view was open, so the button is looked up again.
+            const opener = groupsContainer.querySelector(`[data-action="preview-file"][data-file-id="${itemId}"][data-page-number="${pageNumber}"]`)
+                || groupsContainer.querySelector(`[data-action="preview-file"][data-file-id="${itemId}"]`);
+            (opener || pickButton).focus({ preventScroll: Boolean(opener) });
+        }
+    });
+
+    root.append(twoWays, dropZone, statusNode, errorNode, groupsContainer, actionsBar, previewDialog.element);
     element.replaceChildren(root);
 
     function readPhotoHolders(items, excludeId = null) {
@@ -370,13 +419,39 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
             img.loading = 'lazy';
             return img;
         }
-        const placeholder = doc.createElement('div');
+        const placeholder = doc.createElement('span');
         placeholder.className = 'bulk-drop-page-thumb-placeholder';
         placeholder.setAttribute('aria-hidden', 'true');
-        const num = doc.createElement('span');
-        num.textContent = String(page.pageNumber);
-        placeholder.append(num);
+        const text = doc.createElement('span');
+        text.textContent = item.kind === 'combined-pdf'
+            ? String(page.pageNumber)
+            : (isPdfFile(item.file) ? 'PDF' : item.file.name.split('.').pop().toUpperCase());
+        placeholder.append(text);
         return placeholder;
+    }
+
+    // `page` is a combined PDF page, or the file row itself, whose thumbnail shows its first page.
+    function createPreviewButton(item, page) {
+        const pageNumber = page.pageNumber || 1;
+        const button = doc.createElement('button');
+        button.type = 'button';
+        button.className = 'bulk-drop-preview-button';
+        button.dataset.action = 'preview-file';
+        button.dataset.fileId = item.id;
+        button.dataset.pageNumber = String(pageNumber);
+        button.setAttribute('aria-haspopup', 'dialog');
+        button.setAttribute('aria-label', formatTemplate(
+            item.kind === 'combined-pdf' ? messages.previewPageAria : messages.previewFileAria,
+            { file: item.file?.name || '', page: pageNumber }
+        ));
+        const thumb = doc.createElement('span');
+        thumb.className = 'bulk-drop-preview-thumb';
+        thumb.append(createThumbnailElement(item, { thumbnailUrl: page.thumbnailUrl, pageNumber }));
+        const caption = doc.createElement('span');
+        caption.className = 'bulk-drop-preview-caption';
+        caption.textContent = messages.previewAction;
+        button.append(thumb, caption);
+        return button;
     }
 
     function createItemRow(item) {
@@ -419,6 +494,10 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
         const selectWrap = doc.createElement('div');
         selectWrap.className = 'bulk-drop-select-wrap';
         const selectId = `${instanceId}-select-${item.id}`;
+        const requiredNote = doc.createElement('span');
+        requiredNote.className = 'bulk-drop-required-note';
+        requiredNote.id = `${selectId}-required`;
+        requiredNote.textContent = messages.selectRequiredLabel;
         const label = doc.createElement('label');
         label.className = 'bulk-drop-select-label';
         label.htmlFor = selectId;
@@ -432,6 +511,11 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
         select.disabled = state.isConfirming;
         appendRequirementOptions(select, messages.unmatchedOption, item.assignedCode, item.id);
         selectWrap.append(label, select);
+        if (item.assignedCode === '') {
+            select.setAttribute('aria-describedby', requiredNote.id);
+            selectWrap.prepend(requiredNote);
+        }
+        li.append(createPreviewButton(item, item));
 
         if (item.splitSource) {
             const splitBtn = doc.createElement('button');
@@ -559,7 +643,7 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
 
             const thumbWrap = doc.createElement('div');
             thumbWrap.className = 'bulk-drop-page-thumb-wrap';
-            thumbWrap.append(createThumbnailElement(item, page));
+            thumbWrap.append(createPreviewButton(item, page));
 
             const pageBody = doc.createElement('div');
             pageBody.className = 'bulk-drop-page-body';
@@ -625,7 +709,14 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
         items.forEach((item) => {
             list.append(item.kind === 'combined-pdf' ? createCombinedItemRow(item) : createItemRow(item));
         });
-        section.append(heading, list);
+        section.append(heading);
+        if (groupKey === 'unmatched') {
+            const warning = doc.createElement('p');
+            warning.className = 'bulk-drop-group-warning';
+            warning.textContent = messages.unmatchedGroupWarning;
+            section.append(warning);
+        }
+        section.append(list);
         return section;
     }
 
@@ -654,15 +745,16 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
         const matchedItems = singleItems.filter((item) => item.assignedCode !== '');
         const unmatchedItems = singleItems.filter((item) => item.assignedCode === '');
 
+        // Files that still need a decision come first.
         const groupElements = [];
+        if (unmatchedItems.length > 0) {
+            groupElements.push(createGroupSection('unmatched', messages.unmatchedGroupHeading, unmatchedItems));
+        }
         if (combinedItems.length > 0) {
             groupElements.push(createGroupSection('combined', messages.combinedGroupHeading, combinedItems));
         }
         if (matchedItems.length > 0) {
             groupElements.push(createGroupSection('matched', messages.matchedGroupHeading, matchedItems));
-        }
-        if (unmatchedItems.length > 0) {
-            groupElements.push(createGroupSection('unmatched', messages.unmatchedGroupHeading, unmatchedItems));
         }
         groupsContainer.replaceChildren(...groupElements);
 
@@ -681,6 +773,7 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
             const target = groupsContainer.querySelector(preserveFocusSelector);
             target?.focus?.({ preventScroll: true });
         }
+        previewDialog.sync();
     }
 
     function updateSummaryStatus() {
@@ -713,16 +806,19 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
         state.statusSuccess = false;
     }
 
-    function scheduleCombinedThumbnails(item) {
-        if (typeof renderThumbnails !== 'function' || state.destroyed || item.kind !== 'combined-pdf') {
+    function scheduleThumbnails(item) {
+        if (typeof renderThumbnails !== 'function' || state.destroyed || item.thumbnailStatus !== 'idle') {
             return;
         }
-        if (!item.expanded || item.thumbnailStatus !== 'idle') {
-            return;
-        }
-        const missingPageNumbers = item.pages
-            .filter((page) => !page.thumbnailUrl)
-            .map((page) => page.pageNumber);
+        const isCombined = item.kind === 'combined-pdf';
+        if (isCombined && !item.expanded) return;
+        // A single file keeps its first-page thumbnail on the item itself.
+        const readThumbnailTarget = (pageNumber) => (isCombined
+            ? item.pages.find((entry) => entry.pageNumber === pageNumber)
+            : item);
+        const missingPageNumbers = isCombined
+            ? item.pages.filter((page) => !page.thumbnailUrl).map((page) => page.pageNumber)
+            : [1];
         if (missingPageNumbers.length === 0) {
             item.thumbnailStatus = 'done';
             return;
@@ -732,35 +828,32 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
         const abortController = new AbortController();
         item.thumbnailAbortController = abortController;
 
-        Promise.resolve()
-            .then(() => renderThumbnails(item.file, missingPageNumbers, {
-                document: doc,
-                signal: abortController.signal,
-                onThumbnail: (pageNumber, dataUrl) => {
-                    if (state.destroyed || abortController.signal.aborted || !dataUrl) return;
-                    const page = item.pages.find((entry) => entry.pageNumber === pageNumber);
-                    if (!page) return;
-                    page.thumbnailUrl = dataUrl;
-                    const thumbWrap = groupsContainer.querySelector(
-                        `[data-file-id="${item.id}"] [data-page-number="${pageNumber}"] .bulk-drop-page-thumb-wrap`
-                    );
-                    if (thumbWrap) {
-                        thumbWrap.replaceChildren(createThumbnailElement(item, page));
+        thumbnailQueue = thumbnailQueue
+            .then(() => {
+                if (abortController.signal.aborted) return undefined;
+                return renderThumbnails(item.file, missingPageNumbers, {
+                    document: doc,
+                    signal: abortController.signal,
+                    ...(isCombined ? {} : { width: ROW_THUMBNAIL_WIDTH_PX }),
+                    onThumbnail: (pageNumber, dataUrl) => {
+                        if (state.destroyed || abortController.signal.aborted || !dataUrl) return;
+                        const target = readThumbnailTarget(pageNumber);
+                        if (!target) return;
+                        target.thumbnailUrl = dataUrl;
+                        groupsContainer.querySelector(
+                            `[data-action="preview-file"][data-file-id="${item.id}"][data-page-number="${pageNumber}"] .bulk-drop-preview-thumb`
+                        )?.replaceChildren(createThumbnailElement(item, { thumbnailUrl: dataUrl, pageNumber }));
                     }
-                }
-            }))
+                });
+            })
             .catch(() => {
-                // Keep page number placeholders if thumbnail rendering fails.
+                // Keep the placeholders if thumbnail rendering fails.
             })
             .finally(() => {
-                if (item.thumbnailAbortController === abortController) {
-                    item.thumbnailAbortController = null;
-                }
-                if (!abortController.signal.aborted) {
-                    item.thumbnailStatus = 'done';
-                } else if (item.thumbnailStatus === 'loading') {
-                    item.thumbnailStatus = 'idle';
-                }
+                // A split file starts a new task of its own, so an older task must not touch its status.
+                if (item.thumbnailAbortController !== abortController) return;
+                item.thumbnailAbortController = null;
+                item.thumbnailStatus = 'done';
             });
     }
 
@@ -846,6 +939,9 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
                         truncated: isTruncated,
                         pages: grouped.pages
                     } : null,
+                    thumbnailUrl: '',
+                    thumbnailStatus: 'idle',
+                    thumbnailAbortController: null,
                     scannedPdfHint: !grouped.singleSlot && isTextlessPdf(file, content)
                 });
                 continue;
@@ -874,6 +970,9 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
                 suggestedCode,
                 assignedCode: suggestedCode || '',
                 confidence: detection.confidence,
+                thumbnailUrl: '',
+                thumbnailStatus: 'idle',
+                thumbnailAbortController: null,
                 scannedPdfHint: !suggestedCode && isTextlessPdf(file, content)
             });
         }
@@ -885,11 +984,9 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
         updateSummaryStatus();
         render();
 
-        for (const item of analyzed) {
-            if (item.kind === 'combined-pdf') {
-                scheduleCombinedThumbnails(item);
-            }
-        }
+        // One picture per file first; the pages of a combined PDF can take longer.
+        for (const item of analyzed.filter((entry) => entry.kind === 'file')) scheduleThumbnails(item);
+        for (const item of analyzed.filter((entry) => entry.kind === 'combined-pdf')) scheduleThumbnails(item);
     }
 
     async function handleConfirm() {
@@ -1057,7 +1154,8 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
         const nextItems = [];
         for (const item of state.items) {
             if (item.kind === 'file') {
-                if (!uploadedItemIds.has(item.id)) nextItems.push(item);
+                if (uploadedItemIds.has(item.id)) abortThumbnailTasks([item]);
+                else nextItems.push(item);
                 continue;
             }
             const uploadedPages = uploadedPagesByCombinedId.get(item.id);
@@ -1069,11 +1167,19 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
             if (item.pages.length > 0) {
                 nextItems.push(item);
             } else {
-                item.thumbnailAbortController?.abort();
-                item.thumbnailAbortController = null;
+                abortThumbnailTasks([item]);
             }
         }
         state.items = nextItems;
+    }
+
+    // `target` is the file itself, or one page of a combined PDF. The list and the large view both assign through here.
+    function assignType(item, target, nextCode, preserveFocusSelector = null) {
+        const takenByOthers = readSlotsTakenByOthers(item.id);
+        target.assignedCode = nextCode && requirementCodes.has(nextCode) && !takenByOthers.has(nextCode) ? nextCode : '';
+        state.errorText = '';
+        updateSummaryStatus();
+        render({ preserveFocusSelector });
     }
 
     const onPickClick = () => {
@@ -1104,17 +1210,9 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
         if (singleSelect) {
             const item = state.items.find((entry) => entry.kind === 'file' && entry.id === singleSelect.dataset.fileId);
             if (!item) return;
-            const nextCode = singleSelect.value;
-            const takenByOthers = readSlotsTakenByOthers(item.id);
-            item.assignedCode = nextCode && requirementCodes.has(nextCode) && !takenByOthers.has(nextCode) ? nextCode : '';
-            state.errorText = '';
-            updateSummaryStatus();
-            const shouldPreserveFocus = doc.activeElement === singleSelect;
-            render({
-                preserveFocusSelector: shouldPreserveFocus
-                    ? `[data-bulk-select][data-file-id="${item.id}"]`
-                    : null
-            });
+            assignType(item, item, singleSelect.value, doc.activeElement === singleSelect
+                ? `[data-bulk-select][data-file-id="${item.id}"]`
+                : null);
             return;
         }
 
@@ -1124,17 +1222,9 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
             const pageNumber = Number(pageSelect.dataset.pageNumber);
             const page = item?.pages.find((entry) => entry.pageNumber === pageNumber);
             if (!page) return;
-            const nextCode = pageSelect.value;
-            const takenByOthers = readSlotsTakenByOthers(item.id);
-            page.assignedCode = nextCode && requirementCodes.has(nextCode) && !takenByOthers.has(nextCode) ? nextCode : '';
-            state.errorText = '';
-            updateSummaryStatus();
-            const shouldPreserveFocus = doc.activeElement === pageSelect;
-            render({
-                preserveFocusSelector: shouldPreserveFocus
-                    ? `[data-page-select][data-file-id="${item.id}"][data-page-number="${pageNumber}"]`
-                    : null
-            });
+            assignType(item, page, pageSelect.value, doc.activeElement === pageSelect
+                ? `[data-page-select][data-file-id="${item.id}"][data-page-number="${pageNumber}"]`
+                : null);
             return;
         }
 
@@ -1160,12 +1250,15 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
         }
     };
     const onGroupsClick = (event) => {
+        const previewBtn = event.target.closest?.('[data-action="preview-file"]');
+        if (previewBtn) {
+            previewDialog.open(previewBtn.dataset.fileId, Number(previewBtn.dataset.pageNumber));
+            return;
+        }
+
         const removeBtn = event.target.closest?.('[data-action="remove-file"]');
         if (removeBtn) {
-            const targetItem = state.items.find((entry) => entry.id === removeBtn.dataset.fileId);
-            if (targetItem?.kind === 'combined-pdf') {
-                targetItem.thumbnailAbortController?.abort();
-            }
+            abortThumbnailTasks(state.items.filter((entry) => entry.id === removeBtn.dataset.fileId));
             state.items = state.items.filter((entry) => entry.id !== removeBtn.dataset.fileId);
             state.errorText = '';
             updateSummaryStatus();
@@ -1179,6 +1272,7 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
             if (!item?.splitSource) return;
             // Turn the one-file row into the page-by-page view; the slot the student chose carries to every page.
             const chosen = item.assignedCode || '';
+            abortThumbnailTasks([item]);
             Object.assign(item, {
                 kind: 'combined-pdf',
                 totalPageCount: item.splitSource.totalPageCount,
@@ -1196,7 +1290,7 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
             });
             updateSummaryStatus();
             render();
-            scheduleCombinedThumbnails(item);
+            scheduleThumbnails(item);
             return;
         }
 
@@ -1212,7 +1306,7 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
                     : null
             });
             if (item.expanded) {
-                scheduleCombinedThumbnails(item);
+                scheduleThumbnails(item);
             }
         }
     };
@@ -1250,6 +1344,8 @@ export function mountBulkDocumentDrop(element, { requirements = [], readFileText
         destroy() {
             state.destroyed = true;
             abortThumbnailTasks(state.items);
+            state.items = [];
+            previewDialog.destroy();
             pickButton.removeEventListener('click', onPickClick);
             fileInput.removeEventListener('change', onInputChange);
             dropZone.removeEventListener('dragenter', onDragEnterOrOver);

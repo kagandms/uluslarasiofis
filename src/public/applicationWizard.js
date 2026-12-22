@@ -15,7 +15,11 @@ import { createApplicationPdfDownloadControl } from '../ui/applicationPdfDownloa
 import { createApplicationRatingSection } from './applicationRating.js';
 import { mountBulkDocumentDrop } from './bulkDocumentDrop.js';
 import { HOME_TRANSITION_MESSAGES, scheduleStepWaitOverlay, showStepWaitOverlay } from './stepWaitOverlay.js';
-import { createBulkDocumentTextReader, createBulkDocumentThumbnailReader } from './bulkDocumentText.js';
+import {
+    createBulkDocumentPreviewOpener,
+    createBulkDocumentTextReader,
+    createBulkDocumentThumbnailReader
+} from './bulkDocumentText.js';
 
 export { createDocumentPreviewLink };
 
@@ -1779,11 +1783,14 @@ function createDocumentsStep(document, state) {
             || (state.readBulkFileText = createBulkDocumentTextReader({ loadPdfJs: pdfJsOption }));
         const renderThumbnails = state.renderBulkThumbnails
             || (state.renderBulkThumbnails = createBulkDocumentThumbnailReader({ loadPdfJs: pdfJsOption }));
+        const openPreview = state.openBulkPreview
+            || (state.openBulkPreview = createBulkDocumentPreviewOpener({ loadPdfJs: pdfJsOption }));
         state.bulkDropController = mountBulkDocumentDrop(bulkDropMount, {
             requirements: buildBulkDropRequirements(state.requirements, messages),
             locale,
             readFileText,
             renderThumbnails,
+            openPreview,
             onAssign: (code, files) => handleBulkAssign(state.root, state, state.api, code, files, locale, messages)
         });
     }

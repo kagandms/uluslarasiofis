@@ -281,8 +281,11 @@ test('treats multi-page PDF with different or unreadable pages as a combined PDF
     assert.ok(combinedItem);
     assert.equal(combinedItem.querySelector('.bulk-drop-combined-title').textContent, 'Birleşik PDF · 4 sayfa');
 
-    // Thumbnails rendered lazily and bound to <img> elements
-    assert.deepEqual(thumbnailRequests, [{ fileName: 'tum-evraklar.pdf', pageNumbers: [1, 2, 3, 4] }]);
+    // Thumbnails rendered lazily and bound to <img> elements: one for the single file, one per combined page
+    assert.deepEqual(thumbnailRequests, [
+        { fileName: 'makbuz.jpg', pageNumbers: [1] },
+        { fileName: 'tum-evraklar.pdf', pageNumbers: [1, 2, 3, 4] }
+    ]);
     const thumbs = [...combinedItem.querySelectorAll('img.bulk-drop-page-thumb')];
     assert.equal(thumbs.length, 4);
     assert.equal(thumbs[0].getAttribute('src'), 'data:image/jpeg;base64,thumb-1');
