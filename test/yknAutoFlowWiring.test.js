@@ -680,6 +680,37 @@ async function openLastEntryStep(env, passportNo = 'CD98765') {
     return () => env.postedMessages.filter((m) => m?.payload?.action === 'TRANSFER_TO_YOKSIS');
 }
 
+for (const [chain, enabled] of [['kapalı', 'false'], ['açık', 'true']]) {
+    for (const buttonId of ['btn-read-acceptance', 'btn-copy']) {
+        test(`Apply'daki pasaport farklıysa arama döngüye girmez (zincir ${chain}, ${buttonId})`, async () => {
+            const env = createDomEnvironment({ storageEntries: { 'ykn-auto-flow-v1': enabled } });
+            try {
+                const { initYknManager } = await import('../src/managers/yknManager.js');
+                initYknManager();
+                const input = env.document.getElementById('ykn-passport-input');
+                const searches = () => env.postedMessages.filter((m) => m?.payload?.action === 'SEARCH_STUDENT');
+                const answerLastSearch = (passportNo) => env.sendExtensionMessage({
+                    type: 'EVENT', action: 'STUDENT_DOCUMENTS_FOUND', requestId: searches().at(-1).payload.requestId,
+                    data: { fullName: 'AYSE YILMAZ', passportNo, yoksisId: '821-EC2-34', documentsReady: true }
+                });
+                input.value = 'CD98765';
+                env.document.getElementById(buttonId).click();
+                assert.equal(searches().length, 1);
+                answerLastSearch('EF11111');
+                env.document.getElementById(buttonId).click();
+                assert.equal(searches().length, 1, 'aynı numara yeniden aranmaz');
+                assert.match(env.document.getElementById('ykn-status-container').textContent, /pasaport numarası farklı: EF11111/);
+                assert.equal(env.postedMessages.some((m) => m?.payload?.action === 'TRANSFER_TO_YOKSIS'), false);
+
+                input.value = 'GH22222';
+                env.document.getElementById(buttonId).click();
+                assert.equal(searches().length, 2, 'kutuya başka numara yazılırsa yeni öğrenci aranır');
+                assert.equal(searches().at(-1).payload.passportNo, 'GH22222');
+            } finally { env.cleanup(); }
+        });
+    }
+}
+
 test('son giriş tarihi: boş, geçersiz ve ileri tarih YÖKSİS isteği göndermez', async () => {
     const env = createDomEnvironment({ storageEntries: { 'ykn-auto-flow-v1': 'true' } });
     try {
