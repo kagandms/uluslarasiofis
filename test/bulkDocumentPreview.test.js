@@ -4,6 +4,7 @@ import { JSDOM } from 'jsdom';
 import { mountBulkDocumentDrop } from '../src/public/bulkDocumentDrop.js';
 import { createBulkDocumentThumbnailReader, openBulkDocumentPreview } from '../src/public/bulkDocumentText.js';
 import { BULK_DOCUMENT_DROP_MESSAGES } from '../src/public/i18n/bulk-document-drop-messages.js';
+import { waitFor } from './helpers/wait-for.js';
 
 const REQUIREMENTS = Object.freeze([
     { code: 'passport', label: 'Pasaport ve Vize' },
@@ -21,15 +22,6 @@ function createDom(context) {
 }
 
 const makeFile = (window, name, type = 'application/pdf') => new window.File([new Uint8Array(2048)], name, { type });
-
-/** Waits for the expected state itself, so a busy machine only makes the test slower. */
-async function waitFor(description, isReached, timeoutMs = 10_000) {
-    const deadline = Date.now() + timeoutMs;
-    while (!isReached()) {
-        if (Date.now() > deadline) assert.fail(`Timed out after ${timeoutMs} ms waiting for: ${description}`);
-        await new Promise((resolve) => setTimeout(resolve, 2));
-    }
-}
 
 /**
  * For "nothing else happened" checks. All waiting promise callbacks run before the next event loop turn,

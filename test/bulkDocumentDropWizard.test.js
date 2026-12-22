@@ -287,8 +287,8 @@ test('mounts bulk drop only on documents step with localized requirements and de
     dispatchDrop(window, bulkRoot.querySelector('[data-drop-zone]'), [photo]);
     await settle();
     assert.equal(calls.loadCount, 0, 'pdfjs must not load when only an image is dropped');
-    assert.equal(root.querySelectorAll('[data-group="matched"] .bulk-drop-item').length, 1);
-    assert.equal(root.querySelector('[data-bulk-select]').value, 'photographs');
+    assert.equal(root.querySelectorAll('[data-group="unmatched"] .bulk-drop-item').length, 1);
+    assert.equal(root.querySelector('[data-bulk-select]').value, '');
 
     const selectOptionsTr = [...root.querySelectorAll('[data-bulk-select] option')].map((opt) => ({
         value: opt.value,
