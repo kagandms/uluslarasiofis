@@ -32,7 +32,9 @@ export const extensionFiles = [
     'icons/icon-16.png',
     'icons/icon-32.png',
     'icons/icon-48.png',
-    'icons/icon-128.png'
+    'icons/icon-128.png',
+    'icons/print-university.png',
+    'icons/print-migration.png'
 ];
 
 // Manifest içindeki göreli dosya yolunu paket listesiyle karşılaştırmak için normalize eder.

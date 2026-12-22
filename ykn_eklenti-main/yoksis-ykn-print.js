@@ -1,26 +1,41 @@
 /**
- * YÖKSİS "YKN başarıyla alındı" penceresi açıkken yazdırılan kâğıdın üstüne YKN'nin sahibini yazar.
+ * YÖKSİS "YKN başarıyla alındı" penceresi açıkken YÖKSİS sayfası yerine tek sayfalık öğrenci kâğıdı yazdırır.
  * Öğrenci yalnız, YKN sütunundaki numara penceredeki numarayla birebir aynı olan satırdan okunur; tahmin yapılmaz.
  */
 (() => {
     const SHEET_ID = 'ykn-print-sheet';
     const STYLE_ID = 'ykn-print-style';
-    const HIDE_ATTRIBUTE = 'data-ykn-print-hide';
     const DIALOG_SELECTOR = '.z-window-modal, .z-window-highlighted, .z-messagebox-window, [class*="z-window-modal"], [class*="z-window-highlighted"], [class*="z-messagebox-window"]';
-    const MASK_SELECTOR = '.z-modal-mask, .z-shadow';
+    const SUCCESS_TEXT = /ykn.{0,40}basariylaalindi/;
     const ROW_SELECTOR = 'tr.z-listitem, tr.z-row';
-    const SHEET_HEIGHT = '50mm';
+    const LOGOS = [
+        { file: 'icons/print-university.png', alt: 'İstanbul Topkapı Üniversitesi' },
+        { file: 'icons/print-migration.png', alt: 'Göç İdaresi' }
+    ];
+    // Sayfanın kendisi tümüyle gizlenir; yalnız öğrenci kâğıdı kaldığı için çıktı hep tek sayfadır.
     const PRINT_STYLES = `
 #${SHEET_ID}{display:none}
 @media print{
-  html{padding-top:${SHEET_HEIGHT} !important}
-  body{position:relative !important}
-  [${HIDE_ATTRIBUTE}]{display:none !important}
-  #${SHEET_ID}{display:block;position:absolute;top:0;left:0;right:0;box-sizing:border-box;padding:4mm 6mm;border:2px solid #000;
-    background:#fff;color:#000;font-family:Arial,Helvetica,sans-serif;line-height:1.2}
-  #${SHEET_ID} p{margin:0 0 1.5mm;font-size:12pt;overflow-wrap:anywhere}
-  #${SHEET_ID} .ykn-print-name{font-size:20pt;font-weight:700}
-  #${SHEET_ID} .ykn-print-number{font-size:20pt;font-weight:700;letter-spacing:.04em}
+  @page{size:A4 portrait;margin:0}
+  html{height:auto !important;min-height:0 !important;margin:0 !important;padding:0 !important;overflow:visible !important;background:#fff !important}
+  body{display:none !important}
+  #${SHEET_ID}{display:block;box-sizing:border-box;width:100%;padding:18mm 16mm 0;break-inside:avoid;
+    background:#fff;color:#000;font-family:Arial,Helvetica,sans-serif;line-height:1.25}
+  #${SHEET_ID} .ykn-print-header{display:flex;align-items:center;justify-content:space-between;gap:5mm;min-height:26mm;
+    padding-bottom:6mm;border-bottom:.6mm solid #8a1226}
+  #${SHEET_ID} .ykn-print-logo{flex:0 0 24mm;height:26mm}
+  #${SHEET_ID} .ykn-print-logo img{display:block;width:100%;height:100%;object-fit:contain}
+  #${SHEET_ID} .ykn-print-heading{flex:1;text-align:center}
+  #${SHEET_ID} p{margin:0}
+  #${SHEET_ID} .ykn-print-university{font-size:24pt;font-weight:700}
+  #${SHEET_ID} .ykn-print-office{margin-top:2mm;font-size:18pt}
+  #${SHEET_ID} .ykn-print-title{margin:12mm 0 9mm;font-size:21pt;font-weight:700;text-align:center}
+  #${SHEET_ID} table{width:100%;border-collapse:collapse;table-layout:fixed}
+  #${SHEET_ID} th,#${SHEET_ID} td{height:40mm;box-sizing:border-box;padding:3mm 5mm;border:.3mm solid #555;text-align:left;vertical-align:middle}
+  #${SHEET_ID} th{width:48mm;font-size:16pt;font-weight:400}
+  #${SHEET_ID} td{font-size:25pt;font-weight:700;overflow-wrap:anywhere}
+  #${SHEET_ID} .ykn-print-number{font-size:34pt;letter-spacing:.06em}
+  #${SHEET_ID} .ykn-print-warning{margin-top:5mm;font-size:14pt}
 }`;
 
     function listDocuments(rootDocument) {
@@ -56,16 +71,17 @@
 
     // Numarayı gösteren sonuç penceresini bulur; birden çok farklı numara varsa hiçbirine güvenmez.
     function findResult(documents) {
-        const results = [];
+        const numbers = new Set();
         for (const targetDocument of documents) {
             for (const dialog of targetDocument.querySelectorAll(DIALOG_SELECTOR)) {
                 if (!isShown(dialog)) continue;
+                // Mükerrer uyarısı eski YKN'yi içerebilir; numara tek başına başarı sayılmaz.
+                if (!SUCCESS_TEXT.test(normalizeHeader(dialog.textContent))) continue;
                 const ykn = globalThis.YknStudentIdentity.findYkn(dialog.textContent);
-                if (ykn) results.push({ dialog, ykn });
+                if (ykn) numbers.add(ykn);
             }
         }
-        const numbers = new Set(results.map(({ ykn }) => ykn));
-        return numbers.size === 1 ? { ykn: results[0].ykn, dialogs: results.map(({ dialog }) => dialog) } : null;
+        return numbers.size === 1 ? { ykn: [...numbers][0] } : null;
     }
 
     function readStudentRow(row) {
@@ -79,7 +95,6 @@
             return index < 0 ? '' : readCell(cells[index]);
         };
         return {
-            list,
             ykn: readColumn('ykn').replace(/\D/g, ''),
             name: readColumn('adi'),
             surname: readColumn('soyadi'),
@@ -91,69 +106,90 @@
     function findOwner(documents, ykn) {
         const matches = documents
             .flatMap((targetDocument) => [...targetDocument.querySelectorAll(ROW_SELECTOR)])
-            .map((row) => ({ row, student: readStudentRow(row) }))
-            .filter(({ student }) => student?.ykn === ykn);
+            .map(readStudentRow)
+            .filter((student) => student?.ykn === ykn);
         if (matches.length === 0) return null;
-        const people = new Set(matches.map(({ student }) => [student.name, student.surname, student.passport].map(normalizeHeader).join('|')));
-        const { student } = matches[0];
+        const people = new Set(matches.map((student) => [student.name, student.surname, student.passport].map(normalizeHeader).join('|')));
+        const [student] = matches;
         if (people.size !== 1 || !student.name || !student.surname) return null;
-        return { ...student, rows: matches.map(({ row }) => row) };
+        return student;
     }
 
-    function addLine(sheet, className, text) {
-        const line = sheet.ownerDocument.createElement('p');
-        line.className = className;
-        line.textContent = text;
-        sheet.append(line);
+    // Logolar yazdırma başlamadan yüklenir; yüklenemeyen logo kâğıda konmaz ve yazdırmayı durdurmaz.
+    function preloadLogos(rootDocument) {
+        if (!globalThis.chrome?.runtime?.getURL) return [];
+        return LOGOS.map(({ file, alt }) => {
+            const image = rootDocument.createElement('img');
+            image.alt = alt;
+            image.src = globalThis.chrome.runtime.getURL(file);
+            return image;
+        });
     }
 
-    function restore(rootDocument) {
-        for (const targetDocument of listDocuments(rootDocument)) {
-            targetDocument.getElementById(SHEET_ID)?.remove();
-            targetDocument.getElementById(STYLE_ID)?.remove();
-            for (const element of targetDocument.querySelectorAll(`[${HIDE_ATTRIBUTE}]`)) element.removeAttribute(HIDE_ATTRIBUTE);
+    function addElement(parent, tagName, className, text = '') {
+        const element = parent.ownerDocument.createElement(tagName);
+        if (className) element.className = className;
+        element.textContent = text;
+        parent.append(element);
+        return element;
+    }
+
+    function addHeader(sheet, logos) {
+        const header = addElement(sheet, 'div', 'ykn-print-header');
+        const addLogo = (image) => {
+            const box = addElement(header, 'div', 'ykn-print-logo');
+            if (image?.complete && image.naturalWidth > 0) box.append(image);
+        };
+        addLogo(logos[0]);
+        const heading = addElement(header, 'div', 'ykn-print-heading');
+        addElement(heading, 'p', 'ykn-print-university', 'İstanbul Topkapı Üniversitesi');
+        addElement(heading, 'p', 'ykn-print-office', 'Uluslararası Öğrenci Ofisi');
+        addLogo(logos[1]);
+    }
+
+    function addRows(sheet, rows) {
+        const body = addElement(addElement(sheet, 'table', ''), 'tbody', '');
+        for (const [label, value, className] of rows) {
+            const row = addElement(body, 'tr', '');
+            addElement(row, 'th', '', label);
+            addElement(row, 'td', className, value);
         }
     }
 
-    function prepare(rootDocument) {
+    function restore(rootDocument) {
+        rootDocument.getElementById(SHEET_ID)?.remove();
+        rootDocument.getElementById(STYLE_ID)?.remove();
+    }
+
+    function prepare(rootDocument, logos = []) {
         restore(rootDocument);
         const documents = listDocuments(rootDocument);
         const result = findResult(documents);
         if (!result) return { status: 'no-result' };
         const owner = findOwner(documents, result.ykn);
 
-        for (const targetDocument of documents) {
-            const style = targetDocument.createElement('style');
-            style.id = STYLE_ID;
-            // Üst boşluk yalnız kâğıdın ana sayfasına eklenir; iç çerçeveler sadece gizleme kuralını alır.
-            style.textContent = targetDocument === rootDocument
-                ? PRINT_STYLES : `@media print{[${HIDE_ATTRIBUTE}]{display:none !important}}`;
-            targetDocument.documentElement.append(style);
-            for (const mask of targetDocument.querySelectorAll(MASK_SELECTOR)) mask.setAttribute(HIDE_ATTRIBUTE, '');
-        }
-        for (const dialog of result.dialogs) dialog.setAttribute(HIDE_ATTRIBUTE, '');
-
+        const style = rootDocument.createElement('style');
+        style.id = STYLE_ID;
+        style.textContent = PRINT_STYLES;
         const sheet = rootDocument.createElement('div');
         sheet.id = SHEET_ID;
-        if (owner) {
-            addLine(sheet, 'ykn-print-name', `${owner.name} ${owner.surname}`);
-            addLine(sheet, 'ykn-print-number', `YKN: ${result.ykn}`);
-            if (owner.passport) addLine(sheet, 'ykn-print-passport', `Pasaport / Belge No: ${owner.passport}`);
-            for (const row of owner.list.querySelectorAll(ROW_SELECTOR)) {
-                if (!owner.rows.includes(row)) row.setAttribute(HIDE_ATTRIBUTE, '');
-            }
-        } else {
-            addLine(sheet, 'ykn-print-number', `YKN: ${result.ykn}`);
-            addLine(sheet, 'ykn-print-warning', 'Öğrenci doğrulanamadı. Adını elle yazın:');
-            addLine(sheet, 'ykn-print-blank', '______________________________________');
-        }
-        rootDocument.documentElement.append(sheet);
+        addHeader(sheet, logos);
+        addElement(sheet, 'p', 'ykn-print-title', 'Yabancı Kimlik Numarası (YKN)');
+        addRows(sheet, [
+            ['Adı', owner?.name || '', 'ykn-print-name'],
+            ['Soyadı', owner?.surname || '', 'ykn-print-surname'],
+            ['Pasaport No', owner?.passport || '', 'ykn-print-passport'],
+            ['YKN', result.ykn, 'ykn-print-number']
+        ]);
+        if (!owner) addElement(sheet, 'p', 'ykn-print-warning', 'Öğrenci doğrulanamadı. Boş alanları elle doldurun.');
+        rootDocument.documentElement.append(style, sheet);
         return { status: owner ? 'matched' : 'unverified' };
     }
 
     globalThis.YknPrintSheet = Object.freeze({ prepare, restore });
     if (typeof window !== 'undefined' && window.top === window) {
-        window.addEventListener('beforeprint', () => prepare(document));
+        const logos = preloadLogos(document);
+        window.addEventListener('beforeprint', () => prepare(document, logos));
         window.addEventListener('afterprint', () => restore(document));
     }
 })();

@@ -1,14 +1,17 @@
 // content.js
 (() => {
 if (location.hostname === 'apply.topkapi.edu.tr' && window !== window.top) return;
-const CONTENT_SCRIPT_VERSION = '3.2.0';
+const CONTENT_SCRIPT_VERSION = '3.3.0';
 if (window.__YKN_CONTENT_LOADED__ && window.__YKN_CONTENT_VERSION__ === CONTENT_SCRIPT_VERSION) return;
 window.__YKN_CONTENT_LOADED__ = true;
 window.__YKN_CONTENT_VERSION__ = CONTENT_SCRIPT_VERSION;
 const FIXED_YOKSIS_PHONE = '5322431261';
+// Ofis kararı: YÖKSİS'te belge türü her öğrencide Hususi Pasaport seçilir.
+const FIXED_YOKSIS_DOCUMENT_TYPE = 'Hususi Pasaport';
 const YOKSIS_COUNTRY_FIELDS = Object.freeze({
     'Uyruğu': 'nationality', 'Doğum Uyruğu': 'birthNationality',
-    'Doğum Yeri Ülkesi': 'birthCountry', 'Belgeyi Veren Ülke': 'issuerCountry'
+    'Doğum Yeri Ülkesi': 'birthCountry', 'Belgeyi Veren Ülke': 'issuerCountry',
+    'Belge Türü': 'documentType'
 });
 
 function copyTextToClipboardDirect(text) {
@@ -136,6 +139,7 @@ function getExpectedYoksisFieldsForVerification(studentData) {
     add('Doğum Uyruğu', studentData.uyruk);
     add('Doğum Yeri Ülkesi', studentData.dogumUlkesi, studentData.uyruk);
     add('Belgeyi Veren Ülke', studentData.uyruk);
+    add('Belge Türü', FIXED_YOKSIS_DOCUMENT_TYPE);
     add('Cinsiyet', studentData.cinsiyet, studentData.genderSource);
     add('Medeni Hali', studentData.medeniHali, studentData.medeniHal, studentData.maritalSource);
     add('Doğum Yeri Açıklaması', studentData.dogumYeriAciklamasi, studentData.dogumYeri, studentData.birthPlace);
@@ -184,6 +188,8 @@ async function verifyYoksisFields(data, requestId) {
     if (hasValue(data.dogumUlkesi || data.uyruk)) {
         addExpected('Doğum Yeri Ülkesi', data.dogumUlkesi || data.uyruk, ['Doğum Yeri Ülkesi', 'Birth Country', 'Born Country'], 'select');
     }
+
+    addExpected('Belge Türü', FIXED_YOKSIS_DOCUMENT_TYPE, ['Belge Türü'], 'select');
 
     const normalize = (value) => String(value ?? '').toLocaleLowerCase('tr-TR').replace(/ı/g, 'i').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
     const filledFields = [];
@@ -4068,7 +4074,8 @@ if (typeof chrome !== 'undefined' && chrome?.runtime?.onMessage) {
             const countryValue = data.uyruk || getSelectedOptionText(uyrukSelect);
             const countrySelections = [
                 ['Uyruğu', data.uyruk], ['Doğum Uyruğu', countryValue],
-                ['Doğum Yeri Ülkesi', data.dogumUlkesi || countryValue], ['Belgeyi Veren Ülke', countryValue]
+                ['Doğum Yeri Ülkesi', data.dogumUlkesi || countryValue], ['Belgeyi Veren Ülke', countryValue],
+                ['Belge Türü', FIXED_YOKSIS_DOCUMENT_TYPE]
             ];
             for (const [label, value] of countrySelections) {
                 if (!value) continue;

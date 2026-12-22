@@ -36,7 +36,8 @@ function createPage(context, { dialogText = `YKN başarıyla alındı: ${YKN_98}
     return dom.window;
 }
 
-const isHidden = (element) => element.hasAttribute('data-ykn-print-hide');
+const readRows = (document) => Object.fromEntries([...document.querySelectorAll('#ykn-print-sheet tr')]
+    .map((row) => [row.querySelector('th').textContent, row.querySelector('td').textContent]));
 const print = (window) => window.dispatchEvent(new window.Event('beforeprint'));
 
 test('YKN check accepts numbers starting with 98 and 99 and rejects wrong check digits', () => {
@@ -61,29 +62,39 @@ test('YÖKSİS result text with a 98 number is read by the automation', () => {
     assert.doesNotMatch(contentSource, /\^99\\d\{9\}/, 'no check is limited to numbers starting with 99');
 });
 
-test('printout names the owner of the number and keeps only that row', (context) => {
+test('printout is a single sheet with only name, surname, YKN and passport of the owner', (context) => {
     const window = createPage(context);
     const { document } = window;
     print(window);
-    const sheet = document.getElementById('ykn-print-sheet');
-    assert.equal(sheet.querySelector('.ykn-print-name').textContent, 'ÖRNEK BİRİNCİ');
-    assert.equal(sheet.querySelector('.ykn-print-number').textContent, `YKN: ${YKN_98}`);
-    assert.match(sheet.querySelector('.ykn-print-passport').textContent, /X0000001$/);
-    assert.doesNotMatch(sheet.textContent, /DENEME|X0000002/);
-    const [first, second] = document.querySelectorAll('tr.z-listitem');
-    assert.equal(isHidden(first), false);
-    assert.equal(isHidden(second), true);
-    assert.equal(isHidden(document.querySelector('.z-window-highlighted')), true);
+    assert.deepEqual(readRows(document), { 'Adı': 'ÖRNEK', 'Soyadı': 'BİRİNCİ', 'YKN': YKN_98, 'Pasaport No': 'X0000001' });
+    assert.deepEqual(Object.keys(readRows(document)), ['Adı', 'Soyadı', 'Pasaport No', 'YKN'], 'YKN is the last row');
+    assert.doesNotMatch(document.getElementById('ykn-print-sheet').textContent, /DENEME|X0000002/);
+    // YÖKSİS sayfası kâğıda hiç girmez; ikinci sayfanın nedeni oydu.
+    assert.match(document.getElementById('ykn-print-style').textContent, /body\{display:none !important\}/);
+    assert.equal(document.body.contains(document.getElementById('ykn-print-sheet')), false);
     window.dispatchEvent(new window.Event('afterprint'));
     assert.equal(document.getElementById('ykn-print-sheet'), null);
     assert.equal(document.getElementById('ykn-print-style'), null);
-    assert.equal(document.querySelectorAll('[data-ykn-print-hide]').length, 0);
+});
+
+test('only logos that finished loading are placed on the sheet', (context) => {
+    const window = createPage(context);
+    const { document } = window;
+    const createLogo = (width) => {
+        const image = document.createElement('img');
+        Object.defineProperties(image, { complete: { value: true }, naturalWidth: { value: width } });
+        return image;
+    };
+    const loaded = createLogo(484);
+    window.YknPrintSheet.prepare(document, [loaded, createLogo(0)]);
+    assert.deepEqual([...document.querySelectorAll('#ykn-print-sheet img')], [loaded]);
 });
 
 test('the owner is found by number even when it is not the first row', (context) => {
     const window = createPage(context, { dialogText: `YKN başarıyla alındı: ${YKN_99}` });
     print(window);
-    assert.equal(window.document.querySelector('.ykn-print-name').textContent, 'DENEME İKİNCİ');
+    assert.equal(readRows(window.document)['Adı'], 'DENEME');
+    assert.equal(readRows(window.document)['Soyadı'], 'İKİNCİ');
 });
 
 test('printing twice keeps a single header', (context) => {
@@ -102,19 +113,24 @@ for (const [label, options] of [
         const window = createPage(context, options);
         print(window);
         const sheet = window.document.getElementById('ykn-print-sheet');
-        assert.equal(sheet.querySelector('.ykn-print-name'), null);
-        assert.match(sheet.textContent, new RegExp(YKN_98));
+        assert.deepEqual(readRows(window.document), { 'Adı': '', 'Soyadı': '', 'YKN': YKN_98, 'Pasaport No': '' });
         assert.match(sheet.textContent, /Öğrenci doğrulanamadı/);
         assert.doesNotMatch(sheet.textContent, /ÖRNEK|DENEME/);
-        assert.equal([...window.document.querySelectorAll('tr.z-listitem')].some(isHidden), false);
     });
 }
 
-test('pages without a YKN result window print unchanged', (context) => {
-    for (const dialogText of [null, 'Durum: YKN bekliyor']) {
+test('only the success message replaces the YÖKSİS page, even if another message contains a YKN', (context) => {
+    for (const dialogText of [
+        null,
+        'Durum: YKN bekliyor',
+        `Mükerrer kayıt. Öğrencinin mevcut YKN: ${YKN_98}`,
+        `Giriş yasağı bulunmaktadır. YKN: ${YKN_98}`,
+        `YKN alınamadı: ${YKN_98}`,
+        'YKN başarıyla alındı'
+    ]) {
         const window = createPage(context, { dialogText });
         print(window);
         assert.equal(window.document.getElementById('ykn-print-sheet'), null);
-        assert.equal(window.document.querySelectorAll('[data-ykn-print-hide]').length, 0);
+        assert.equal(window.document.getElementById('ykn-print-style'), null);
     }
 });

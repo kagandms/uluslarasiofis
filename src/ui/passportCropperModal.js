@@ -1,4 +1,5 @@
 import { showToast } from './toastManager.js';
+import { applyDateInputMask } from '../utils/date-input-mask.js';
 import { loadCropper } from '../staff/vendorLoader.js';
 import { normalizeProfileGender, normalizeProfileMaritalStatus } from '../utils/ykn-profile-state.js';
 
@@ -645,31 +646,7 @@ export function initPassportCropperModal() {
     function attachDateMask(input, targetId) {
         if (!input) return;
         input.addEventListener('input', () => {
-            let raw = input.value;
-            const endsWithSep = /[./\-\s]$/.test(raw);
-            raw = raw.replace(/[./\-\s]{2,}/g, '.');
-
-            const isoMatch = raw.trim().match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
-            if (isoMatch) {
-                const [, y, m, d] = isoMatch;
-                input.value = d.padStart(2, '0') + '.' + m.padStart(2, '0') + '.' + y;
-            } else {
-                const digits = raw.replace(/\D/g, '').slice(0, 8);
-                let formatted = '';
-                if (digits.length === 0) {
-                    formatted = '';
-                } else if (digits.length <= 2) {
-                    formatted = digits + (digits.length === 2 && endsWithSep ? '.' : '');
-                } else if (digits.length <= 4) {
-                    formatted = digits.slice(0, 2) + '.' + digits.slice(2) + (digits.length === 4 && endsWithSep ? '.' : '');
-                } else {
-                    formatted = digits.slice(0, 2) + '.' + digits.slice(2, 4) + '.' + digits.slice(4);
-                }
-                if (input.value !== formatted) {
-                    input.value = formatted;
-                }
-            }
-
+            applyDateInputMask(input);
             input.style.borderColor = isValidDateString(input.value) ? 'var(--border-color)' : '#f39c12';
 
             const portalEl = document.getElementById(targetId);

@@ -1084,10 +1084,10 @@ test('photo-only MAIN result falls back to student fields and remains partial wh
         { success: true, searchTriggered: true, formReady: true },
         {
             verificationResult: { success: false, filledFields: [], missingFields: ['Adı', 'Soyadı', 'Anne Adı', 'Baba Adı'] },
-            finalVerificationResult: { success: false, filledFields: ['Adı', 'Soyadı', 'Anne Adı'], missingFields: ['Baba Adı'] },
+            finalVerificationResult: { success: false, filledFields: ['Belge Türü', 'Adı', 'Soyadı', 'Anne Adı'], missingFields: ['Baba Adı'] },
             contentResult: {
                 success: true,
-                filledFields: ['Adı', 'Soyadı', 'Anne Adı'],
+                filledFields: ['Belge Türü', 'Adı', 'Soyadı', 'Anne Adı'],
                 missingFields: ['Baba Adı'],
                 photoUploaded: false
             }
@@ -1148,7 +1148,7 @@ test('photo alone never counts as a successful student-field transfer', async ()
     assert.equal(response.success, false);
     assert.equal(response.partial, true);
     assert.equal(response.photoUploaded, true);
-    assert.deepEqual(Array.from(response.missingFields), ['Adı', 'Soyadı']);
+    assert.deepEqual(Array.from(response.missingFields), ['Belge Türü', 'Adı', 'Soyadı']);
 });
 
 test('unsettled ZK verification fails closed without running a competing fallback', async () => {
@@ -1205,7 +1205,7 @@ test('YÖKSİS field verifier detects values removed by a simulated photo postba
 
         assert.equal(response.success, false);
         assert.deepEqual(Array.from(response.filledFields), ['Soyadı', 'Anne Adı']);
-        assert.deepEqual(Array.from(response.missingFields), ['Adı']);
+        assert.deepEqual(Array.from(response.missingFields), ['Adı', 'Belge Türü']);
     } finally {
         harness.close();
     }
@@ -1225,8 +1225,8 @@ test('YÖKSİS field verification waits for an active ZK postback to finish', as
             data: { firstName: 'TEST', croppedPhotoBase64: 'data:image/jpeg;base64,AA==' }
         });
 
-        assert.equal(response.success, true);
         assert.deepEqual(Array.from(response.filledFields), ['Adı']);
+        assert.deepEqual(Array.from(response.missingFields), ['Belge Türü'], 'the form has no document type field');
         assert.ok(Date.now() - startedAt >= 100);
     } finally {
         clearTimeout(finishPostback);
@@ -2397,7 +2397,7 @@ test('extension cropper verifies all fields and reports a partial transfer after
 
 
 test('photo starts only after field verification and is followed by postback verification', async () => {
-    const harness = createBackgroundHarness({ success: true, filledFields: ['Adı'], missingFields: [], photoUploaded: true }, {});
+    const harness = createBackgroundHarness({ success: true, filledFields: ['Belge Türü', 'Adı'], missingFields: [], photoUploaded: true }, {});
     const student = { yoksisReady: true, yoksisTabId: 42, yoksisTabUrl: 'https://yoksis.yok.gov.tr/student',
         firstName: 'SYNTHETIC', croppedPhotoBase64: 'data:image/jpeg;base64,AA==' };
 
@@ -2415,7 +2415,7 @@ for (const [profile, label, field, value] of [
     [{ medeniHali: 'Bekar' }, 'Medeni Hali', 'marital', 'Bekar']
 ]) {
     test(`cropped-photo transfer preserves ${label} and correlates its single selection`, async () => {
-        const harness = createBackgroundHarness({ success: true, filledFields: ['Adı', label],
+        const harness = createBackgroundHarness({ success: true, filledFields: ['Belge Türü', 'Adı', label],
             missingFields: [], photoUploaded: true }, {});
         const student = { yoksisReady: true, yoksisTabId: 42, yoksisTabUrl: 'https://yoksis.yok.gov.tr/student',
             firstName: 'SYNTHETIC', croppedPhotoBase64: 'data:image/jpeg;base64,AA==', ...profile };
@@ -2611,6 +2611,7 @@ test('real MAIN and content transfer keep nested student fields distinct across 
         <tr>${row('Belge Düzenleme Tarihi', 'issue')}${row('Belge Geçerlilik Tarihi', 'expiry')}</tr>
         <tr>${row('Uyruğu', 'nationality', 'select')}${row('Doğum Uyruğu', 'birth-nationality', 'select')}</tr>
         <tr>${row('Doğum Yeri Ülkesi', 'birth-country', 'select')}${row('Belgeyi Veren Ülke', 'issuer-country', 'select')}</tr>
+        <tr><td>Belge Türü</td><td><select id="document-type"><option value=""></option><option value="1">Umuma Mahsus Pasaport</option><option value="2">Hususi Pasaport</option></select></td></tr>
         <tr>${row('Doğum Yeri Açıklaması', 'birth-place')}${row('Belgeyi Veren Makam', 'authority')}</tr>
         <tr><td>Fotoğraf Adı</td><td><button>Fotoğraf Yükle</button><input id="photo" type="file"></td></tr>
         </table></fieldset></td></tr></table></td></tr></table>`;
@@ -2646,9 +2647,9 @@ test('real MAIN and content transfer keep nested student fields distinct across 
         assert.equal(response.partial, false, JSON.stringify(response));
         assert.equal(response.photoUploaded, true);
         assert.equal(photoUploads, 1);
-        assert.deepEqual(countriesBeforePhoto, ['tr', 'tr', 'tr', 'tr']);
-        assert.deepEqual([...countryFramework.serverValues.values()], ['tr', 'tr', 'tr', 'tr']);
-        assert.equal(countryFramework.events.length, 8);
+        assert.deepEqual(countriesBeforePhoto, ['tr', 'tr', 'tr', 'tr', '2']);
+        assert.deepEqual([...countryFramework.serverValues.values()], ['tr', 'tr', 'tr', 'tr', '2']);
+        assert.equal(countryFramework.events.length, 10);
         assert.equal(searchChanges, 0);
         assert.equal(document.getElementById('search').value, 'KEEP-SEARCH');
         for (const [id, expected] of Object.entries({ first: 'SYNTHETIC', last: 'STUDENT', mother: 'MOTHER', father: 'FATHER',

@@ -14,6 +14,8 @@ import {
 import { toLatinBirthPlace } from '../utils/ykn-latin-translit.js';
 import { mergeApplyProfile, applyManualProfileChoices, normalizeProfileGender, normalizeProfileMaritalStatus } from '../utils/ykn-profile-state.js';
 import { parseLastEntryDate } from '../utils/ykn-last-entry-date.js';
+import { applyDateInputMask } from '../utils/date-input-mask.js';
+import { countPassportOcrPages } from '../utils/ykn-passport-ocr-plan.js';
 import { selectBestPassportOrientation } from '../utils/passport-orientation.js';
 import {
     initPassportCropperModal,
@@ -498,30 +500,7 @@ export function initYknManager() {
     function attachDateInputMask(input) {
         if (!input) return;
         input.addEventListener('input', () => {
-            let raw = input.value;
-            const endsWithSep = /[./\-\s]$/.test(raw);
-            raw = raw.replace(/[./\-\s]{2,}/g, '.');
-
-            const isoMatch = raw.trim().match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
-            if (isoMatch) {
-                const [, y, m, d] = isoMatch;
-                input.value = d.padStart(2, '0') + '.' + m.padStart(2, '0') + '.' + y;
-            } else {
-                const digits = raw.replace(/\D/g, '').slice(0, 8);
-                let formatted = '';
-                if (digits.length === 0) {
-                    formatted = '';
-                } else if (digits.length <= 2) {
-                    formatted = digits + (digits.length === 2 && endsWithSep ? '.' : '');
-                } else if (digits.length <= 4) {
-                    formatted = digits.slice(0, 2) + '.' + digits.slice(2) + (digits.length === 4 && endsWithSep ? '.' : '');
-                } else {
-                    formatted = digits.slice(0, 2) + '.' + digits.slice(2, 4) + '.' + digits.slice(4);
-                }
-                if (input.value !== formatted) {
-                    input.value = formatted;
-                }
-            }
+            applyDateInputMask(input);
             syncUserEnteredPassportDates();
         });
     }
@@ -2244,15 +2223,16 @@ export function initYknManager() {
                 });
                 let detectedAuthority = extractPassportIssuingAuthority(fullDigitalText);
 
-                // Gerekirse sayfa sayfa hedefli OCR (4 zorunlu alan dolana kadar)
-                const hasAllFields = Boolean(
-                    currentStudentData.issueDate &&
-                    currentStudentData.expiryDate &&
-                    (detectedBirthPlace || currentStudentData.birthPlace) &&
-                    (detectedAuthority || currentStudentData.issuingAuthority)
-                );
+                // Gerekirse sayfa sayfa hedefli OCR (zorunlu alanlar ve Uyruk Kimlik No için)
+                const readPagesNeeded = () => countPassportOcrPages({
+                    issueDate: currentStudentData.issueDate,
+                    expiryDate: currentStudentData.expiryDate,
+                    birthPlace: detectedBirthPlace || currentStudentData.birthPlace,
+                    issuingAuthority: detectedAuthority || currentStudentData.issuingAuthority,
+                    uyrukKimlikNo: currentStudentData.uyrukKimlikNo
+                }, PASSPORT_MAX_OCR_PAGES);
 
-                if (!hasAllFields && renderedPages.length > 0) {
+                if (readPagesNeeded() > 0 && renderedPages.length > 0) {
                     try {
                         // En yüksek olasılıklı biyometrik sayfayı ilk önce tara, sonra diğer sayfaları
                         const pageIndicesToScan = [
@@ -2260,12 +2240,8 @@ export function initYknManager() {
                             ...renderedPages.map((_, i) => i).filter(i => i !== bestPageIndex)
                         ].slice(0, PASSPORT_MAX_OCR_PAGES);
 
-                        for (const pIdx of pageIndicesToScan) {
-                            if (currentStudentData.issueDate && currentStudentData.expiryDate &&
-                                (detectedBirthPlace || currentStudentData.birthPlace) &&
-                                (detectedAuthority || currentStudentData.issuingAuthority)) {
-                                break;
-                            }
+                        for (const [scannedPages, pIdx] of pageIndicesToScan.entries()) {
+                            if (scannedPages >= readPagesNeeded()) break;
 
                             const pageItem = renderedPages[pIdx];
                             let pageCanvas = pageItem.canvas;
