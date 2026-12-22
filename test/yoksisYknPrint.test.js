@@ -119,8 +119,15 @@ for (const [label, options] of [
     });
 }
 
-test('pages without a YKN result window print unchanged', (context) => {
-    for (const dialogText of [null, 'Durum: YKN bekliyor']) {
+test('only the success message replaces the YÖKSİS page, even if another message contains a YKN', (context) => {
+    for (const dialogText of [
+        null,
+        'Durum: YKN bekliyor',
+        `Mükerrer kayıt. Öğrencinin mevcut YKN: ${YKN_98}`,
+        `Giriş yasağı bulunmaktadır. YKN: ${YKN_98}`,
+        `YKN alınamadı: ${YKN_98}`,
+        'YKN başarıyla alındı'
+    ]) {
         const window = createPage(context, { dialogText });
         print(window);
         assert.equal(window.document.getElementById('ykn-print-sheet'), null);

@@ -6,6 +6,7 @@
     const SHEET_ID = 'ykn-print-sheet';
     const STYLE_ID = 'ykn-print-style';
     const DIALOG_SELECTOR = '.z-window-modal, .z-window-highlighted, .z-messagebox-window, [class*="z-window-modal"], [class*="z-window-highlighted"], [class*="z-messagebox-window"]';
+    const SUCCESS_TEXT = /ykn.{0,40}basariylaalindi/;
     const ROW_SELECTOR = 'tr.z-listitem, tr.z-row';
     const LOGOS = [
         { file: 'icons/print-university.png', alt: 'İstanbul Topkapı Üniversitesi' },
@@ -74,6 +75,8 @@
         for (const targetDocument of documents) {
             for (const dialog of targetDocument.querySelectorAll(DIALOG_SELECTOR)) {
                 if (!isShown(dialog)) continue;
+                // Mükerrer uyarısı eski YKN'yi içerebilir; numara tek başına başarı sayılmaz.
+                if (!SUCCESS_TEXT.test(normalizeHeader(dialog.textContent))) continue;
                 const ykn = globalThis.YknStudentIdentity.findYkn(dialog.textContent);
                 if (ykn) numbers.add(ykn);
             }
