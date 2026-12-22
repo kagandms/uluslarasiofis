@@ -423,9 +423,8 @@ export function openMissingDocumentDialog(document, options) {
 
     const body = createEl(document, 'div', 'missing-doc-body');
     const footer = createEl(document, 'div', 'missing-doc-footer');
-    const footerLeft = createEl(document, 'div', 'missing-doc-footer-left');
-    const footerRight = createEl(document, 'div', 'missing-doc-footer-right');
-    footer.append(footerLeft, footerRight);
+    const footerActions = createEl(document, 'div', 'missing-doc-footer-actions');
+    footer.append(footerActions);
 
     card.append(header, body, footer);
     dialog.append(card);
@@ -632,8 +631,7 @@ export function openMissingDocumentDialog(document, options) {
 
     function render() {
         body.replaceChildren();
-        footerLeft.replaceChildren();
-        footerRight.replaceChildren();
+        footerActions.replaceChildren();
         topCloseBtn.disabled = isBusy();
 
         const record = state.data?.record;
@@ -649,7 +647,7 @@ export function openMissingDocumentDialog(document, options) {
 
         if (state.loading) {
             body.append(createEl(document, 'p', '', 'Eksik evrak bilgileri yükleniyor…'));
-            footerRight.append(closeBtn);
+            footerActions.append(closeBtn);
             return;
         }
 
@@ -661,13 +659,13 @@ export function openMissingDocumentDialog(document, options) {
             retryBtn.type = 'button';
             retryBtn.dataset.action = 'retry-missing-documents-load';
             retryBtn.addEventListener('click', () => { void loadData(); });
-            footerRight.append(closeBtn, retryBtn);
+            footerActions.append(closeBtn, retryBtn);
             return;
         }
 
         const data = state.data;
         if (!data) {
-            footerRight.append(closeBtn);
+            footerActions.append(closeBtn);
             return;
         }
 
@@ -993,8 +991,10 @@ export function openMissingDocumentDialog(document, options) {
         body.append(renderHistorySection());
 
         // Footer buttons
+        let receiveBtn = null;
         if (data.openCase && !state.confirmingReceive) {
-            const receiveBtn = createEl(document, 'button', 'btn btn-secondary', 'Evrak teslim alındı');
+            // Sits right beside "Gönder"; the separate class keeps the two visibly apart against mis-clicks.
+            receiveBtn = createEl(document, 'button', 'btn btn-secondary missing-doc-receive-btn', 'Evrak teslim alındı');
             receiveBtn.type = 'button';
             receiveBtn.dataset.action = 'receive-missing-documents';
             receiveBtn.disabled = isBusy();
@@ -1004,7 +1004,6 @@ export function openMissingDocumentDialog(document, options) {
                 render();
                 dialog.querySelector('[data-action="cancel-receive-missing-documents"]')?.focus();
             });
-            footerLeft.append(receiveBtn);
         }
 
         const sendDisabled = isBusy() || data.phoneStatus?.ok === false;
@@ -1019,7 +1018,7 @@ export function openMissingDocumentDialog(document, options) {
         sendBtn.disabled = sendDisabled;
         sendBtn.addEventListener('click', () => { void handleSend(); });
 
-        footerRight.append(closeBtn, sendBtn);
+        footerActions.append(closeBtn, ...(receiveBtn ? [receiveBtn] : []), sendBtn);
     }
 
     async function loadData() {

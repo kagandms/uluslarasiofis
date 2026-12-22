@@ -273,6 +273,7 @@ function createQueueItemDto(application, nowMs = Date.now()) {
         pre_review_updated_at: application.pre_review_updated_at ?? null,
         missingDocumentOpen,
         missingDocumentReminder,
+        studentDocumentUploadedAt: application.student_document_uploaded_at ?? null,
         migration_office: application.status === 'sent_to_migration'
             && application.migration_office_state === 'missing_documents'
             ? {

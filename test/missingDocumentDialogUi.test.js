@@ -440,7 +440,10 @@ test('receive flow asks confirmation, posts to /receive, closes open case, and t
 
     const dialog = document.querySelector('dialog.missing-doc-dialog');
     assert.ok(dialog.querySelector('[data-missing-doc-state="open"]'));
-    dialog.querySelector('[data-action="receive-missing-documents"]').click();
+    const receiveButton = dialog.querySelector('[data-action="receive-missing-documents"]');
+    assert.equal(receiveButton.nextElementSibling.dataset.action, 'send-missing-documents', 'sits right beside "Gönder"');
+    assert.ok(receiveButton.classList.contains('missing-doc-receive-btn'), 'stays visually apart from "Gönder"');
+    receiveButton.click();
     assert.ok(dialog.querySelector('[data-missing-doc-receive-confirm]'));
     assert.equal(requests.length, 1);
 

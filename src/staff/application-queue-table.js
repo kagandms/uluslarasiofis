@@ -239,12 +239,13 @@ export function createStatusWithMigrationBadge(document, statusLabel, migrationO
 }
 
 /**
- * Renders the student's name with an optional missing-document reminder or open-case badge,
+ * Renders the student's name with an optional missing-document reminder or open-case badge, a
+ * "Yeni belge yüklendi" badge while a requested document the student uploaded waits for review,
  * plus a "Benzer eşleşme" badge for fuzzy (non-exact) search matches.
- * Returns the plain string when no reminder, open-case flag, or similar-match flag is present.
+ * Returns the plain string when none of these apply.
  * @param {Document} document Owner document.
  * @param {string} studentName Student full name.
- * @param {{ missingDocumentReminder?: { dueMark?: number, daysSince?: number, lastMessageAt?: string }|null, missingDocumentOpen?: boolean }|null|undefined} item Queue row.
+ * @param {{ missingDocumentReminder?: { dueMark?: number, daysSince?: number, lastMessageAt?: string }|null, missingDocumentOpen?: boolean, studentDocumentUploadedAt?: string|null }|null|undefined} item Queue row.
  * @returns {string|HTMLSpanElement}
  */
 export function createStudentNameWithMissingDocBadge(document, studentName, item) {
@@ -252,7 +253,8 @@ export function createStudentNameWithMissingDocBadge(document, studentName, item
     const reminder = item?.missingDocumentReminder;
     const isOpen = item?.missingDocumentOpen === true;
     const isSimilar = item?.search_match_type === 'similar';
-    if (!reminder && !isOpen && !isSimilar) {
+    const uploadedAt = item?.studentDocumentUploadedAt || null;
+    if (!reminder && !isOpen && !isSimilar && !uploadedAt) {
         return displayName;
     }
 
@@ -286,6 +288,16 @@ export function createStudentNameWithMissingDocBadge(document, studentName, item
         badge.textContent = 'Eksik evrak';
         badge.title = 'Eksik evrak açık';
         badge.setAttribute('aria-label', 'Eksik evrak açık');
+    }
+    if (uploadedAt) {
+        const uploadBadge = document.createElement('span');
+        const description = `Öğrenci yükledi: ${formatIstanbulDateTime(uploadedAt)}. Belge incelenmeyi bekliyor.`;
+        uploadBadge.className = 'staff-missing-doc-badge staff-missing-doc-badge--uploaded';
+        uploadBadge.dataset.studentUploadBadge = 'true';
+        uploadBadge.textContent = 'Yeni belge yüklendi';
+        uploadBadge.title = description;
+        uploadBadge.setAttribute('aria-label', `Yeni belge yüklendi. ${description}`);
+        wrap.append(uploadBadge);
     }
     if (reminder || isOpen) wrap.append(badge);
     if (isSimilar) {

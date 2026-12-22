@@ -169,9 +169,14 @@ function addLanguageButtons(document, elements) {
     });
 }
 
-function hasAcknowledged(window) {
+/**
+ * Tells whether the current notice version was already acknowledged in this browser.
+ * @param {Window} browserWindow Browser window whose localStorage is used.
+ * @returns {boolean}
+ */
+export function hasAcknowledgedPrivacyNotice(browserWindow) {
     try {
-        return window.localStorage.getItem(STORAGE_KEY) === NOTICE_VERSION;
+        return browserWindow.localStorage.getItem(STORAGE_KEY) === NOTICE_VERSION;
     } catch {
         return false;
     }
@@ -227,5 +232,5 @@ export function initializePrivacyNoticeModal() {
     });
     openButton.addEventListener('click', () => elements.dialog.showModal());
 
-    if (!hasAcknowledged(browserWindow)) elements.dialog.showModal();
+    if (!hasAcknowledgedPrivacyNotice(browserWindow)) elements.dialog.showModal();
 }

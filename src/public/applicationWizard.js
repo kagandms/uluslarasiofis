@@ -2,7 +2,7 @@ import { ACCOMMODATION_TYPES, DOCUMENT_ANSWER_FIELDS, DOCUMENT_ANSWER_OPTIONS, l
 import { PUBLIC_MESSAGES, SESSION3_MESSAGES, SUPPORTED_LOCALES } from './i18n/messages.js';
 import { createDraftAutosave } from './draftAutosave.js';
 import { showReferenceNumberNotice, createSubmissionSuccessCard } from './referenceNumberNotice.js';
-import { acknowledgePrivacyNotice } from './privacyNoticeModal.js';
+import { acknowledgePrivacyNotice, hasAcknowledgedPrivacyNotice } from './privacyNoticeModal.js';
 import { createPhoneField } from './phoneField.js';
 import { createNationalityField } from './nationalityField.js';
 import { PILOT_UX_MESSAGES } from './i18n/pilotUxMessages.js';
@@ -1468,6 +1468,25 @@ function createSubmittedScreen(root, state, messages) {
     return section;
 }
 
+function scrollToStart(target) {
+    if (typeof target.scrollIntoView !== 'function') return false;
+    const view = target.ownerDocument.defaultView;
+    const isMotionReduced = view?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches === true;
+    // The step slides in while the page scrolls: without this correction its temporary offset would hide the first field.
+    let layoutTop = 0;
+    for (let element = target; element; element = element.offsetParent) layoutTop += element.offsetTop || 0;
+    const slideOffset = target.getBoundingClientRect().top + (view?.scrollY || 0) - layoutTop;
+    target.style.scrollMarginTop = `${Math.round(slideOffset) + 12}px`;
+    target.scrollIntoView({ block: 'start', behavior: isMotionReduced ? 'auto' : 'smooth' });
+    return true;
+}
+
+/** The first opening skips past the page header only when the applicant has already acknowledged the privacy notice. */
+function canScrollToFieldsOnOpen(root, state) {
+    if (state.step > 1 || state.errorKey) return false;
+    return Boolean(state.application) || hasAcknowledgedPrivacyNotice(root.ownerDocument.defaultView);
+}
+
 function renderWizard(root, state) {
     destroyBulkDocumentDrop(state);
     const document = root.ownerDocument;
@@ -1480,6 +1499,7 @@ function renderWizard(root, state) {
     const capturedActiveControl = shouldPreserveFocus ? captureActiveControl(root) : null;
     const panel = document.createElement('div');
     const stage = document.createElement('section');
+    stage.className = 'application-step-fields';
     panel.className = 'application-wizard';
     if (state.redirectingToTracking) {
         const destination = document.createElement('section');
@@ -1568,13 +1588,16 @@ function renderWizard(root, state) {
         state._focusSubmissionConfirmation = false;
     } else if (state._focusStepHeading) {
         heading.focus({ preventScroll: true });
-        // Bring the step itself to the top of the screen instead of the page top (long header on phones).
-        if (typeof panel.scrollIntoView === 'function') panel.scrollIntoView({ block: 'start', behavior: 'smooth' });
-        else { document.documentElement.scrollTop = 0; document.body.scrollTop = 0; }
+        // The two form steps start at their fields; later steps start at the step itself. Focus stays on the
+        // heading, so no phone keyboard opens and Tab still leads into the fields.
+        if (!scrollToStart(state.step <= 1 ? stage : panel)) { document.documentElement.scrollTop = 0; document.body.scrollTop = 0; }
         state._focusStepHeading = false;
+    } else if (state._isFirstRender && canScrollToFieldsOnOpen(root, state)) {
+        scrollToStart(stage);
     } else if (capturedActiveControl) {
         restoreActiveControl(root, capturedActiveControl);
     }
+    state._isFirstRender = false;
 }
 
 function updateDocumentCard(root, state, code) {
@@ -2533,6 +2556,7 @@ export async function initializeApplicationWizard(root, api, options = {}) {
         uploads: {},
         deleting: {},
         _animateNextRender: true,
+        _isFirstRender: true,
         navigateHome: (path) => root.ownerDocument.defaultView.location.assign(path),
         navigateToTracking: typeof api.navigateToTracking === 'function'
             ? api.navigateToTracking
