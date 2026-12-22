@@ -2071,6 +2071,7 @@ async function waitForYoksisFormReady(tabId, requestId, options = {}) {
                 requireFreshResult: options.requireFreshResult === true,
                 expectedStudent: options.expectedStudent || null,
                 requireBoundSearch: options.requireBoundSearch === true,
+                documentQuerySubmitted: options.documentQuerySubmitted === true,
                 expectedKabulId: options.expectedKabulId || ''
             }, { frameId: 0 }),
             11_000,
@@ -2080,6 +2081,7 @@ async function waitForYoksisFormReady(tabId, requestId, options = {}) {
             options.lastErrorMessage = readiness.message;
         }
         options.manualOverrideAvailable = readiness?.manualOverrideAvailable === true;
+        options.documentQueryRequired = readiness?.documentQueryRequired === true;
         return Boolean(readiness?.formReady);
     } catch (error) {
         console.warn('[YKN] YÖKSİS form hazır olma kontrolü başarısız:', { errorName: error?.name || 'Error' });
@@ -2095,7 +2097,60 @@ function isUnchangedEmptyYoksisForm(state, fingerprint, domRevision) {
         && state.domRevision === domRevision;
 }
 
-async function runVerifiedMainWorldSearch(tabId, kabulId, requestId, expectedStudent, baseline) {
+const YOKSIS_DOCUMENT_QUERY_MESSAGES = Object.freeze({
+    document_query_notice_not_closed: 'YÖKSİS bilgi penceresi kapatılamadı. Pencereyi YÖKSİS’te kapatıp tekrar deneyin.',
+    document_query_date_missing: 'YÖKSİS ekranında “Ülkeye Giriş Tarihi” alanı bulunamadı.',
+    document_query_button_missing: 'YÖKSİS ekranında “Belge Sorgula” düğmesi bulunamadı.',
+    document_query_date_rejected: 'YÖKSİS girilen son giriş tarihini kabul etmedi. Tarihi kontrol edip tekrar deneyin.',
+    document_query_no_response: 'YÖKSİS belge sorgusuna zamanında yanıt vermedi. Biraz sonra tekrar deneyin.'
+});
+
+function createDocumentQueryError(message) {
+    // Pencere metni başlığı ve düğmeyi de içerir; personele yalnızca YÖKSİS'in cümlesi gösterilir.
+    const text = String(message || 'Belge sorgusu tamamlanamadı.').replace(/\s+/g, ' ')
+        .replace(/^(YÖKSİS: )(?:Bilgi|Uyarı|Hata) /, '$1').replace(/ ?(?:Tamam|OK|Kapat)$/i, '').trim();
+    const error = new Error(text.startsWith('YÖKSİS') ? text : `YÖKSİS: ${text}`);
+    error.code = 'YOKSIS_DOCUMENT_QUERY_FAILED';
+    return error;
+}
+
+/**
+ * Continues an acceptance search that YÖKSİS answered with its "enter the entry date" notice.
+ * The acceptance search is never resent from here; a missing student stops with YÖKSİS's own message.
+ */
+async function completeYoksisDocumentQuery({ tabId, kabulId, requestId, expectedStudent, lastEntryDate }) {
+    if (!lastEntryDate) {
+        throw createDocumentQueryError('YÖKSİS ülkeye son giriş tarihini istiyor. Yetkili ekranında tarihi girip tekrar deneyin.');
+    }
+    const startedAt = startYknTiming();
+    const query = await withTimeout(
+        runYoksisZkCommand(tabId, { action: 'submitDocumentQuery', entryDate: lastEntryDate, requestId }),
+        70_000,
+        'YÖKSİS belge sorgusu zamanında tamamlanmadı.'
+    ).catch(() => ({ success: false, error: 'document_query_no_response' }));
+    if (query?.success !== true) {
+        finishYknTiming('yoksis-document-query', startedAt, 'failed', 'document_query_not_sent', requestId);
+        throw createDocumentQueryError(YOKSIS_DOCUMENT_QUERY_MESSAGES[query?.error]
+            || 'YÖKSİS belge sorgusu gönderilemedi. YÖKSİS ekranını kontrol edip tekrar deneyin.');
+    }
+    const waitOptions = { expectedKabulId: kabulId, requireFreshResult: true, documentQuerySubmitted: true, expectedStudent };
+    if (!await waitForYoksisFormReady(tabId, requestId, waitOptions)) {
+        finishYknTiming('yoksis-document-query', startedAt, 'failed', 'student_not_loaded', requestId);
+        throw createDocumentQueryError(waitOptions.lastErrorMessage);
+    }
+    finishYknTiming('yoksis-document-query', startedAt, 'ok', undefined, requestId);
+    return {
+        success: true,
+        transferred: true,
+        searchTriggered: true,
+        formReady: true,
+        yoksisSearchRequestId: requestId,
+        ...(await getVerifiedYoksisTarget(tabId)),
+        message: 'Belge sorgusu tamamlandı ve öğrenci formu doğrulandı.'
+    };
+}
+
+async function runVerifiedMainWorldSearch(tabId, kabulId, requestId, expectedStudent, baseline, lastEntryDate = '') {
     const results = await executeYoksisSearchInMainWorld(tabId, kabulId);
     const searchDispatched = Boolean(results?.some((result) => result.result?.searchTriggered === true));
     if (!searchDispatched) return null;
@@ -2108,6 +2163,9 @@ async function runVerifiedMainWorldSearch(tabId, kabulId, requestId, expectedStu
         expectedKabulId: kabulId
     };
     const formReady = await waitForYoksisFormReady(tabId, requestId, readinessOptions);
+    if (!formReady && readinessOptions.documentQueryRequired) {
+        return await completeYoksisDocumentQuery({ tabId, kabulId, requestId, expectedStudent, lastEntryDate });
+    }
     const manualOverrideAvailable = readinessOptions.manualOverrideAvailable === true;
     if (!formReady && !manualOverrideAvailable) {
         throw new Error('YÖKSİS arama komutu gönderildi ancak yeni öğrenci formu doğrulanmadı. Önceki form korunarak işlem durduruldu.');
@@ -2202,6 +2260,15 @@ async function transferToYoksisOperation(request, totalStartedAt) {
         birthDate: request.data?.birthDate || request.data?.dogumTarihi || ''
     };
 
+    const lastEntryDate = typeof request.lastEntryDate === 'string' ? request.lastEntryDate : '';
+    const finishDocumentQuery = async () => {
+        const result = await completeYoksisDocumentQuery({
+            tabId: yoksisTab.id, kabulId, requestId: request.requestId, expectedStudent, lastEntryDate
+        });
+        finishYknTiming('yoksis-transfer-total', totalStartedAt, 'ok', undefined, request.requestId);
+        return result;
+    };
+
     const performSearch = async () => {
         await saveTemporaryStudentData(request.data);
 
@@ -2242,6 +2309,10 @@ async function transferToYoksisOperation(request, totalStartedAt) {
             // hemen önce güncel form durumunu al. Bu baseline, eski öğrenci
             // formunun fallback sonunda "hazır" sayılmasını engeller.
             const stateBeforeMainSearch = await getYoksisFormState(yoksisTab.id, request.requestId);
+            if (stateBeforeMainSearch?.documentQueryRequired) {
+                // Pencerenin hangi aramaya ait olduğu bilinmiyor; ne arama yinelenir ne de tarih yazılır.
+                throw createDocumentQueryError(YOKSIS_DOCUMENT_QUERY_MESSAGES.document_query_notice_not_closed);
+            }
             if (!stateBeforeMainSearch || stateBeforeMainSearch.hasPopulatedStudentForm !== false) {
                 throw new Error('YÖKSİS formunun mevcut durumu doğrulanamadı; önceki öğrenci formuna yazmamak için arama başlatılmadı. Sayfayı yenileyip tekrar deneyin.');
             }
@@ -2251,7 +2322,8 @@ async function transferToYoksisOperation(request, totalStartedAt) {
                 kabulId,
                 request.requestId,
                 expectedStudent,
-                stateBeforeMainSearch
+                stateBeforeMainSearch,
+                lastEntryDate
             );
             mainTriggered = mainSearch !== null;
             if (mainSearch) {
@@ -2267,6 +2339,8 @@ async function transferToYoksisOperation(request, totalStartedAt) {
             throw new Error('YÖKSİS kabul mektubu araması başlatılamadı. Öğrenci başvuru/kayıt ekranını açık tutup tekrar deneyin.');
         }
         finishYknTiming('acceptance-id-input-and-search', searchStartedAt, 'ok', undefined, request.requestId);
+
+        if (response?.documentQueryRequired === true) return await finishDocumentQuery();
 
         if (response?.searchTriggered === true && response.formReady !== true) {
             if (response.message && response.message.startsWith('YÖKSİS:')) {
@@ -2296,6 +2370,7 @@ async function transferToYoksisOperation(request, totalStartedAt) {
                         message: 'Kabul mektup kodu YÖKSİS’e aktarıldı ve gecikmeli öğrenci formu doğrulandı.'
                     };
                 }
+                if (waitOptions.documentQueryRequired) return await finishDocumentQuery();
                 finishYknTiming('fresh-student-form-validation', formValidationStartedAt, 'failed', 'fresh_form_not_confirmed', request.requestId);
                 const currentFormState = await getYoksisFormState(yoksisTab.id, request.requestId);
                 if (isUnchangedEmptyYoksisForm(
@@ -2309,7 +2384,8 @@ async function transferToYoksisOperation(request, totalStartedAt) {
                         kabulId,
                         request.requestId,
                         expectedStudent,
-                        currentFormState
+                        currentFormState,
+                        lastEntryDate
                     );
                     if (fallbackSearch) {
                         finishYknTiming('acceptance-id-input-and-search', fallbackStartedAt, 'fallback', 'content_click_not_applied', request.requestId);
@@ -2369,7 +2445,13 @@ async function transferToYoksisOperation(request, totalStartedAt) {
                 console.warn('YÖKSİS window focus failed.', { errorName: error?.name || 'Error' });
             });
         }
-        const response = await performSearch();
+        const response = await performSearch().catch(async (error) => {
+            // Belge sorgusu durduysa düzeltilecek tarih portalda; YÖKSİS mesajı orada gösterilir.
+            if (error.code === 'YOKSIS_DOCUMENT_QUERY_FAILED' && request.portalSenderTab) {
+                await returnToPortalTab(request.portalSenderTab, sideWindowPlan);
+            }
+            throw error;
+        });
         if (response.success && (response.formReady || response.manualOverrideAvailable)) {
             await saveTemporaryStudentData({ ...request.data, yoksisId: kabulId,
                 yoksisReady: response.formReady === true,
@@ -2765,7 +2847,8 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         else if (request.action === 'TRANSFER_TO_YOKSIS') {
             transferToYoksis({ ...request, portalSenderTab: sender?.tab ?? null })
                 .then((response) => sendResponse({ ...response, requestId: request.requestId }))
-                .catch((error) => sendResponse({ success: false, requestId: request.requestId, error: error.message }));
+                .catch((error) => sendResponse({ success: false, requestId: request.requestId, error: error.message,
+                    ...(error.code ? { code: error.code } : {}) }));
             return true;
         }
         else if (request.action === 'COPY_APPLY_DATA' || request.action === 'copyData') {

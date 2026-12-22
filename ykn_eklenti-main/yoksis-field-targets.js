@@ -1,5 +1,5 @@
 (() => {
-    const VERSION = '3.0.1';
+    const VERSION = '3.1.0';
     if (globalThis.YknFieldTargets?.version === VERSION) return;
     const LABEL_SELECTOR = 'label, td, th, span, div, dt, b, strong, legend';
     const TEXT_TYPES = new Set(['hidden', 'button', 'submit', 'reset', 'file', 'checkbox', 'radio']);
@@ -114,7 +114,8 @@
     function collectMatches(options) {
         const labels = new Set((options?.labels || []).map(normalize).filter(Boolean));
         const candidates = new Map();
-        for (const scope of readScopes(options.root, options.kind)) {
+        const scopes = options.wholeDocument === true ? [options.root] : readScopes(options.root, options.kind);
+        for (const scope of scopes) {
             const matches = readLabelMatches(scope, labels, options.kind);
             const entries = matches.size ? matches : readMetadataMatches(scope, labels, options.kind);
             for (const [control, matchedLabel] of entries) {
@@ -126,7 +127,8 @@
 
     /**
      * Resolves one student field; existing-text also inspects disabled record controls.
-     * @param {{root: Document, labels: readonly string[], kind: string}} options Exact aliases and control kind.
+     * wholeDocument also searches outside the student section (e.g. the document query box).
+     * @param {{root: Document, labels: readonly string[], kind: string, wholeDocument?: boolean}} options Exact aliases and control kind.
      * @returns {HTMLElement|null} Unique matching control, or null for unavailable/ambiguous fields.
      */
     function find(options) {

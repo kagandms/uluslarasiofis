@@ -1,7 +1,7 @@
 // content.js
 (() => {
 if (location.hostname === 'apply.topkapi.edu.tr' && window !== window.top) return;
-const CONTENT_SCRIPT_VERSION = '3.0.1';
+const CONTENT_SCRIPT_VERSION = '3.1.0';
 if (window.__YKN_CONTENT_LOADED__ && window.__YKN_CONTENT_VERSION__ === CONTENT_SCRIPT_VERSION) return;
 window.__YKN_CONTENT_LOADED__ = true;
 window.__YKN_CONTENT_VERSION__ = CONTENT_SCRIPT_VERSION;
@@ -1491,13 +1491,10 @@ function buildIdentityMatchOptions(expectedStudent) {
 
     if (!expPassport && !expName && !expSurname && !expBirthDate) return null;
 
-    const currentDocNo = (findBelgeNoInMainPanel()?.value || '').trim().toUpperCase();
-    const currentNameInput = findTargetElementByFuzzyLabels(['Adı', 'Öğrenci Adı', 'Ad'], 'input');
-    const currentSurnameInput = findTargetElementByFuzzyLabels(['Soyadı', 'Öğrenci Soyadı', 'Soyad'], 'input');
-    const currentBirthDateInput = findTargetElementByFuzzyLabels(BIRTH_DATE_LABELS, 'input');
-    const currentName = (currentNameInput?.value || '').trim().toUpperCase();
-    const currentSurname = (currentSurnameInput?.value || '').trim().toUpperCase();
-    const currentBirthDate = currentBirthDateInput?.value || '';
+    const currentDocNo = (findBelgeNoInMainPanel() || findBelgeNoInMainPanel('existing-text'))?.value?.trim().toUpperCase() || '';
+    const currentName = readYoksisRecordValue(['Adı', 'Öğrenci Adı', 'Ad']).toUpperCase();
+    const currentSurname = readYoksisRecordValue(['Soyadı', 'Öğrenci Soyadı', 'Soyad']).toUpperCase();
+    const currentBirthDate = readYoksisRecordValue(BIRTH_DATE_LABELS);
 
     return {
         expectedPassport: expPassport,
@@ -1577,6 +1574,42 @@ function checkSemanticStudentMatch(expectedStudent) {
     return window.YknStudentIdentity.matches(matchOptions);
 }
 
+// YÖKSİS, kabul mektubu aramasından sonra formu doldurmak yerine belge bilgisini
+// "Belge Sorgula" bölümüne taşıyıp giriş tarihi isteyebilir. Bu bir hata değildir;
+// arama yeniden gönderilmeden tarih adımına geçilmelidir.
+function hasYoksisDocumentQueryNotice() {
+    return getAllDocs(document).some((doc) => Array.from(doc.querySelectorAll(
+        '[role="dialog"], [role="alertdialog"], [class*="z-window"], [class*="z-messagebox"]'
+    )).some((dialog) => {
+        const rawText = dialog.textContent || '';
+        if (rawText.length > 2_000) return false;
+        const text = normalizeYoksisText(rawText);
+        return text.includes('belgesorgulabolumuneaktarildi')
+            && text.includes('giristarihi') && isYoksisControlUsable(dialog);
+    }));
+}
+
+function readVisibleYoksisModalText() {
+    for (const doc of getAllDocs(document)) {
+        const modals = Array.from(doc.querySelectorAll('.z-window-modal, .z-window-highlighted, [class*="z-messagebox"], [role="dialog"], [role="alertdialog"]'))
+            .filter(isYoksisControlUsable);
+        const text = String(modals[0]?.innerText || modals[0]?.textContent || '').replace(/\s+/g, ' ').trim();
+        if (text) return text.slice(0, 300);
+    }
+    return '';
+}
+
+// Belge sorgusu kimlik alanlarını kilitli de doldurabilir; bu yüzden pasif alanlar da okunur.
+function hasFilledYoksisIdentity() {
+    return [['Adı', 'Öğrenci Adı', 'Ad'], ['Soyadı', 'Öğrenci Soyadı', 'Soyad']]
+        .every((labels) => Boolean(readYoksisRecordValue(labels)));
+}
+
+function readYoksisRecordValue(labels) {
+    const control = findTargetElementByFuzzyLabels(labels, 'input') || findTargetElementByFuzzyLabels(labels, 'existing-text');
+    return String(control?.value || '').trim();
+}
+
 function waitForYoksisForm(timeoutMs = 6000, options = {}) {
     const deadline = Date.now() + timeoutMs;
     const afterFingerprint = options.afterFingerprint || '';
@@ -1614,6 +1647,14 @@ function waitForYoksisForm(timeoutMs = 6000, options = {}) {
                 return;
             }
 
+            if (!options.documentQuerySubmitted && hasYoksisDocumentQueryNotice()) {
+                cleanup();
+                const error = new Error('YÖKSİS ülkeye son giriş tarihini istiyor.');
+                error.documentQueryRequired = true;
+                reject(error);
+                return;
+            }
+
             const formSignals = [
                 findTargetElementByFuzzyLabels(['Anne Adı', 'Ana Adı', 'Anne İsmi', 'Ana İsmi', 'Mother Name', "Mother's Name"], 'input'),
                 findTargetElementByFuzzyLabels(['Baba Adı', 'Baba İsmi', 'Father Name', "Father's Name"], 'input'),
@@ -1640,11 +1681,16 @@ function waitForYoksisForm(timeoutMs = 6000, options = {}) {
 
             // 2. Semantik kimlik çapraz doğrulaması
             const semanticMatch = checkSemanticStudentMatch(expectedStudent);
+            const isExpectedStudent = options.documentQuerySubmitted ? semanticMatch === true : semanticMatch !== false;
 
             stableChecks = fingerprint && fingerprint === previousFingerprint ? stableChecks + 1 : 0;
             previousFingerprint = fingerprint;
 
-            const hasBasicControls = formSignals >= 2 || (formSignals >= 1 && hasPhotoControl);
+            // Belge sorgusundan sonra boş form yeterli değildir: YÖKSİS'in ad ve soyadı
+            // gerçekten doldurmuş olması gerekir.
+            const hasBasicControls = options.documentQuerySubmitted
+                ? hasFilledYoksisIdentity()
+                : formSignals >= 2 || (formSignals >= 1 && hasPhotoControl);
             lastReadinessSignals = {
                 formSignals,
                 hasEditableStudentFields: hasEditableYoksisStudentFields(),
@@ -1659,7 +1705,7 @@ function waitForYoksisForm(timeoutMs = 6000, options = {}) {
             // Form temel alanlara ve yeni sonuç kanıtına sahipse:
             // - En az iki öğrenci alanı veya bir alan + fotoğraf kontrolü görünür olmalı
             // - İki ardışık sabit kontrol (~160ms) ve boşta ZK durumu aranmalı
-            if (hasBasicControls && hasFreshSearchResult && semanticMatch !== false
+            if (hasBasicControls && hasFreshSearchResult && isExpectedStudent
                 && stableChecks >= 2 && !isZkProcessing()) {
                 cleanup();
                 resolve();
@@ -1668,8 +1714,16 @@ function waitForYoksisForm(timeoutMs = 6000, options = {}) {
 
             if (Date.now() >= deadline) {
                 cleanup();
-                const error = new Error('YÖKSİS öğrenci bilgi formu açılmadı.');
-                error.manualOverrideAvailable = lastReadinessSignals?.manualOverrideAvailable === true;
+                const modalText = options.documentQuerySubmitted ? readVisibleYoksisModalText() : '';
+                const error = new Error(!options.documentQuerySubmitted
+                    ? 'YÖKSİS öğrenci bilgi formu açılmadı.'
+                    : modalText
+                        ? `YÖKSİS: ${modalText}`
+                        : !isExpectedStudent && hasBasicControls
+                            ? 'YÖKSİS: Belge sorgusu bu öğrenciyle eşleşmeyen bir kayıt getirdi. YÖKSİS ekranını kontrol edin.'
+                            : 'YÖKSİS: Belge Sorgula sonrasında öğrenci bilgileri gelmedi. Son giriş tarihini ve belge düzenleyen ülkeyi kontrol edip tekrar deneyin.');
+                error.manualOverrideAvailable = !options.documentQuerySubmitted
+                    && lastReadinessSignals?.manualOverrideAvailable === true;
                 const signals = {
                     ...lastReadinessSignals,
                     accessibleDocumentCount: getAllDocs(document).length,
@@ -1710,8 +1764,20 @@ function waitForYoksisForm(timeoutMs = 6000, options = {}) {
 }
 
 // YÖKSİS: "Belge No" alanını bul (Hata Düzeltildi - Kesin TD Araması)
-function findBelgeNoInMainPanel() {
-    return findTargetElementByFuzzyLabels(['Belge No'], 'input');
+function findBelgeNoInMainPanel(kind = 'input') {
+    const control = findTargetElementByFuzzyLabels(['Belge No'], kind);
+    return control && !isInYoksisDocumentQuerySection(control) ? control : null;
+}
+
+// Soldaki "Belge Sorgula" bölümünün de "Belge No" alanı vardır; o alanın dolması
+// öğrenci formunun geldiği anlamına gelmez.
+function isInYoksisDocumentQuerySection(control) {
+    for (let scope = control.parentElement; scope && scope !== control.ownerDocument.body; scope = scope.parentElement) {
+        const text = normalizeYoksisText(scope.textContent);
+        if (text.includes('soyadi') || text.includes('anneadi')) return false;
+        if (text.includes('ulkeyegiristarihi')) return true;
+    }
+    return false;
 }
 
 function findTargetElementByFuzzyLabel(labelText, tagName) {
@@ -1720,7 +1786,7 @@ function findTargetElementByFuzzyLabel(labelText, tagName) {
 
 function findTargetElementByFuzzyLabels(labelTexts, tagName) {
     const candidates = getAllDocs(document).map(root => globalThis.YknFieldTargets.find({
-        root, labels: labelTexts, kind: tagName === 'select' ? 'select' : 'text'
+        root, labels: labelTexts, kind: ['select', 'existing-text'].includes(tagName) ? tagName : 'text'
     })).filter(Boolean);
     const unique = [...new Set(candidates)];
     return unique.length === 1 ? unique[0] : null;
@@ -3783,6 +3849,7 @@ if (typeof chrome !== 'undefined' && chrome?.runtime?.onMessage) {
                 let formReady = false;
                 let formErrorMessage = '';
                 let manualOverrideAvailable = false;
+                let documentQueryRequired = false;
                 const formWaitStartedAt = performance.now();
                 if (request.waitForForm !== false) try {
                     await waitForYoksisForm(YOKSIS_SEARCH_INITIAL_FORM_WAIT_MS, {
@@ -3797,10 +3864,12 @@ if (typeof chrome !== 'undefined' && chrome?.runtime?.onMessage) {
                     formReady = false;
                     formErrorMessage = formWaitErr?.message || '';
                     manualOverrideAvailable = formWaitErr?.manualOverrideAvailable === true;
+                    documentQueryRequired = formWaitErr?.documentQueryRequired === true;
                 }
                 return {
                     formReady,
                     searchTriggered,
+                    documentQueryRequired,
                     manualOverrideAvailable,
                     formFingerprintBeforeSearch,
                     domRevisionBeforeSearch: stateBeforeSearch.domRevision,
@@ -3811,13 +3880,14 @@ if (typeof chrome !== 'undefined' && chrome?.runtime?.onMessage) {
                     formWaitDurationMs: Math.round(performance.now() - formWaitStartedAt)
                 };
             })
-            .then(({ formReady, searchTriggered, manualOverrideAvailable, formFingerprintBeforeSearch, domRevisionBeforeSearch, message,
+            .then(({ formReady, searchTriggered, documentQueryRequired, manualOverrideAvailable, formFingerprintBeforeSearch, domRevisionBeforeSearch, message,
                 inputReadyDurationMs, inputWriteDurationMs, searchClickDurationMs, formWaitDurationMs }) => sendResponse({
                 // Belirsiz form, yalnızca staff açıkça onaylayıp güncel formu tekrar
                 // doğrularsa manuel aktarım için devam edebilir.
                 success: formReady || manualOverrideAvailable,
                 formReady,
                 searchTriggered,
+                documentQueryRequired: documentQueryRequired === true,
                 manualOverrideAvailable,
                 formFingerprintBeforeSearch,
                 domRevisionBeforeSearch,
@@ -3852,6 +3922,7 @@ if (typeof chrome !== 'undefined' && chrome?.runtime?.onMessage) {
                 ? request.afterDomRevision
                 : null,
             requireFreshResult: request.requireFreshResult === true,
+            documentQuerySubmitted: request.documentQuerySubmitted === true,
             expectedStudent: request.expectedStudent || null
         })
             .then(() => {
@@ -3865,6 +3936,7 @@ if (typeof chrome !== 'undefined' && chrome?.runtime?.onMessage) {
                 formReady: false,
                 requestId: request.requestId,
                 message: error.message,
+                documentQueryRequired: error?.documentQueryRequired === true,
                 manualOverrideAvailable: error?.manualOverrideAvailable === true
                     && pendingYoksisSearch?.requestId === request.requestId
                     && (!request.expectedKabulId
@@ -3899,6 +3971,7 @@ if (typeof chrome !== 'undefined' && chrome?.runtime?.onMessage) {
         sendResponse({
             success: true,
             requestId: request.requestId,
+            documentQueryRequired: hasYoksisDocumentQueryNotice(),
             ...getYoksisFormState()
         });
         return true;

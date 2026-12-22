@@ -37,6 +37,15 @@
         return typeof value === 'string' && value.trim().length > 0 && value.length <= 128;
     }
 
+    function isPastOrTodayIsoDate(value) {
+        const match = typeof value === 'string' ? value.match(/^(\d{4})-(\d{2})-(\d{2})$/) : null;
+        if (!match) return false;
+        const [year, month, day] = match.slice(1).map(Number);
+        const date = new Date(year, month - 1, day);
+        return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day
+            && date.getTime() <= Date.now();
+    }
+
     function isScanId(value) {
         return typeof value === 'string' && value.trim().length > 0 && value.length <= 128;
     }
@@ -206,6 +215,8 @@
                 && request.pdfBase64.length <= 12_582_912;
         }
 
+        if (request.action === 'TRANSFER_TO_YOKSIS' && request.lastEntryDate !== undefined
+            && !isPastOrTodayIsoDate(request.lastEntryDate)) return false;
         if (request.action === 'FILL_YOKSIS_FORM' || request.action === 'TRANSFER_TO_YOKSIS') {
             return Boolean(request.data) && typeof request.data === 'object' && !Array.isArray(request.data);
         }

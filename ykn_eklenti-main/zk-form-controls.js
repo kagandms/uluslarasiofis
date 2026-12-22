@@ -1,5 +1,5 @@
 (() => {
-    if (window.YknZkForm?.version === '3.0.1') return;
+    if (window.YknZkForm?.version === '3.1.0') return;
     const confirmedSelections = new WeakMap();
     const attemptedSelections = new Set();
     const COUNTRY_ALIAS_GROUPS = [
@@ -463,6 +463,153 @@
                 await waitForActiveProcessing();
             }
         }
+        return { success: true };
+    }
+
+    const DOCUMENT_QUERY_DIALOG_SELECTOR = '[role="dialog"], [role="alertdialog"], [class*="z-window"], [class*="z-messagebox"]';
+    const DOCUMENT_QUERY_BUTTON_SELECTOR = 'button, a, input[type="button"], input[type="submit"], [role="button"], .z-button, .z-toolbarbutton, [class*="z-button"]';
+    const DOCUMENT_QUERY_RESPONSE_TIMEOUT_MS = 30_000;
+
+    /** Finds YÖKSİS's own "moved to the Belge Sorgula section" notice; the innermost matching window wins. */
+    function findDocumentQueryNotice() {
+        for (const targetDocument of collectDocuments()) {
+            const notices = Array.from(targetDocument.querySelectorAll(DOCUMENT_QUERY_DIALOG_SELECTOR)).filter((dialog) => {
+                const rawText = dialog.textContent || '';
+                if (rawText.length > 2_000) return false;
+                const text = normalizeCompact(rawText);
+                return text.includes('belgesorgulabolumuneaktarildi')
+                    && text.includes('giristarihi') && isElementVisible(dialog);
+            });
+            const notice = notices.find((dialog) => !notices.some((other) => other !== dialog && dialog.contains(other)));
+            if (notice) return { notice, targetWindow: targetDocument.defaultView };
+        }
+        return null;
+    }
+
+    function clickZkButton(button, targetWindow) {
+        const widget = findZkWidget(button, targetWindow);
+        if (typeof widget?.fire !== 'function') throw new Error('document_query_button_unavailable');
+        widget.fire('onClick', null, { toServer: true });
+    }
+
+    async function closeDocumentQueryNotice() {
+        const found = findDocumentQueryNotice();
+        if (!found) return;
+        // The message box may keep its buttons beside the text; never look outside the notice's own window.
+        let button = null;
+        for (let scope = found.notice; scope && !button; scope = scope.parentElement?.closest(DOCUMENT_QUERY_DIALOG_SELECTOR)) {
+            if (scope.textContent.length > 2_000) break;
+            const candidate = Array.from(scope.querySelectorAll(DOCUMENT_QUERY_BUTTON_SELECTOR)).find((element) => isVisible(element)
+                && ['tamam', 'ok', 'kapat'].includes(normalizeCompact(element.textContent || element.value)));
+            button = candidate ? resolveButtonRoot(candidate) : null;
+        }
+        if (!button) throw new Error('document_query_notice_not_closed');
+        clickZkButton(button, found.targetWindow);
+        const deadline = Date.now() + 8_000;
+        while (findDocumentQueryNotice()) {
+            if (Date.now() >= deadline) throw new Error('document_query_notice_not_closed');
+            await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        await waitForIdle();
+    }
+
+    function findDocumentQueryButton(dateInput) {
+        for (let scope = dateInput.parentElement; scope; scope = scope.parentElement) {
+            const buttons = new Set(Array.from(scope.querySelectorAll(DOCUMENT_QUERY_BUTTON_SELECTOR))
+                .filter((element) => isVisible(element) && !element.closest('.z-caption, .z-tab, .z-menu, .z-menuitem, .z-menupopup, nav, legend')
+                    && normalizeCompact(element.textContent || element.value) === 'belgesorgula')
+                .map(resolveButtonRoot));
+            if (buttons.size === 1) return [...buttons][0];
+            if (buttons.size > 1) return null;
+        }
+        return null;
+    }
+
+    /** Covers a label placed above its date box: accepts only the single date box beside the label and the query button. */
+    function findStackedDateInput(targetDocument) {
+        const labels = Array.from(targetDocument.querySelectorAll('label, span, td, div'))
+            .filter((node) => node.childElementCount === 0 && normalizeCompact(node.textContent) === 'ulkeyegiristarihi' && isElementVisible(node));
+        if (labels.length !== 1) return null;
+        for (let scope = labels[0].parentElement; scope; scope = scope.parentElement) {
+            const inputs = Array.from(scope.querySelectorAll('.z-datebox input')).filter(isVisible);
+            if (inputs.length > 1) return null;
+            if (inputs.length === 1) return findDocumentQueryButton(inputs[0]) ? inputs[0] : null;
+        }
+        return null;
+    }
+
+    function findDocumentQueryControls() {
+        const targets = collectDocuments().map((targetDocument) => {
+            const dateInput = window.YknFieldTargets?.find?.({
+                root: targetDocument, labels: ['Ülkeye Giriş Tarihi'], kind: 'text', wholeDocument: true
+            }) || findStackedDateInput(targetDocument);
+            return dateInput ? { dateInput, queryButton: findDocumentQueryButton(dateInput), targetWindow: targetDocument.defaultView } : null;
+        }).filter(Boolean);
+        return targets.length === 1 ? targets[0] : null;
+    }
+
+    function hasDateError(dateInput) {
+        const scope = dateInput.closest('td, .z-cell') || dateInput.closest('.z-datebox') || dateInput.parentElement;
+        return dateInput.getAttribute('aria-invalid') === 'true' || /invalid/.test(dateInput.className)
+            || Boolean(scope?.querySelector('.z-errorbox, [aria-invalid="true"]'));
+    }
+
+    async function writeDocumentQueryDate(target, isoDate) {
+        const widget = findZkWidget(target.dateInput, target.targetWindow);
+        if (typeof widget?.fire !== 'function') throw new Error('document_query_date_unavailable');
+        const [year, month, day] = isoDate.split('-');
+        const format = String(widget.getFormat?.() || '');
+        const dayFirstSeparator = format.match(/^d{1,2}([./-])M{1,2}\1y{4}$/)?.[1];
+        const separator = dayFirstSeparator || '.';
+        const text = [day, month, year].join(separator);
+        const observer = observeResponse(target.targetWindow);
+        try {
+            Object.getOwnPropertyDescriptor(target.targetWindow.HTMLInputElement.prototype, 'value').set.call(target.dateInput, text);
+            // Unlike the student form writer, the widget's own parser stays intact: staff may still correct this date by hand.
+            const parsed = widget.coerceFromString_?.(text);
+            if (parsed?.error) throw new Error('document_query_date_rejected');
+            // The official date must be read back as the same day; an unverifiable format stops instead of guessing.
+            const isDate = typeof parsed?.getFullYear === 'function';
+            const isSameDay = isDate && parsed.getFullYear() === Number(year)
+                && parsed.getMonth() + 1 === Number(month) && parsed.getDate() === Number(day);
+            if (isDate ? !isSameDay : Boolean(format && !dayFirstSeparator)) throw new Error('document_query_date_rejected');
+            if (parsed) widget._value = parsed;
+            widget.fire('onChange', { value: text, rawValue: text, start: text.length }, { toServer: true });
+            flushDeferredSelections(target.targetWindow);
+            await waitForResponse(observer, 8_000, 'document_query_date_no_response');
+            await waitForIdle();
+        } finally { observer.dispose(); }
+        return text;
+    }
+
+    /**
+     * Closes the YÖKSİS notice, enters the last entry date and presses "Belge Sorgula" exactly once per request.
+     * It never fills the date from another source and never touches "Kaydet".
+     */
+    async function submitDocumentQuery(options) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(options.entryDate || '') || typeof options.requestId !== 'string' || !options.requestId) {
+            throw new Error('document_query_bad_input');
+        }
+        const attemptKey = `documentQuery:${options.requestId}`;
+        if (attemptedSelections.has(attemptKey)) throw new Error('document_query_already_sent');
+        await waitForIdle();
+        await closeDocumentQueryNotice();
+        const target = findDocumentQueryControls();
+        if (!target) throw new Error('document_query_date_missing');
+        if (!target.queryButton) throw new Error('document_query_button_missing');
+        const text = await writeDocumentQueryDate(target, options.entryDate);
+        // ZK may replace the nodes after onChange; click only the current button next to the retained date.
+        const current = findDocumentQueryControls();
+        if (!current?.queryButton) throw new Error('document_query_button_missing');
+        if (current.dateInput.value !== text || hasDateError(current.dateInput)) throw new Error('document_query_date_rejected');
+        const observer = observeResponse(current.targetWindow);
+        attemptedSelections.add(attemptKey);
+        if (attemptedSelections.size > 100) attemptedSelections.delete(attemptedSelections.values().next().value);
+        try {
+            clickZkButton(current.queryButton, current.targetWindow);
+            await waitForResponse(observer, DOCUMENT_QUERY_RESPONSE_TIMEOUT_MS, 'document_query_no_response');
+            await waitForIdle();
+        } finally { observer.dispose(); }
         return { success: true };
     }
 
@@ -935,6 +1082,7 @@
             if (options.action === 'queryGocnetRecords') return await queryGocnetRecords(options);
             if (options.action === 'queryGocnetForm') return await queryGocnetForm(options);
             if (options.action === 'setGocnetPhone') return await setGocnetPhone(options);
+            if (options.action === 'submitDocumentQuery') return await submitDocumentQuery(options);
             if (options.action === 'waitForIdle') return await settleAndSyncSearch(options);
             if (options.action === 'verifyRadio') {
                 await waitForIdle();
@@ -948,10 +1096,10 @@
             return { success: false, verified: false };
         } catch (error) {
             console.warn('[YKN] ZK operation could not be verified.', { action: options.action, errorName: error?.name || 'Error' });
-            return { success: false, verified: false, error: ['queryGocnetRecords', 'queryGocnetForm'].includes(options.action) && typeof error?.message === 'string'
+            return { success: false, verified: false, error: ['queryGocnetRecords', 'queryGocnetForm', 'submitDocumentQuery'].includes(options.action) && typeof error?.message === 'string'
                 ? error.message.slice(0, 200) : 'YÖKSİS seçimi veya sunucu güncellemesi doğrulanamadı.' };
         }
     }
 
-    window.YknZkForm = Object.freeze({ version: '3.0.1', execute });
+    window.YknZkForm = Object.freeze({ version: '3.1.0', execute });
 })();

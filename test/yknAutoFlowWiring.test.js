@@ -11,6 +11,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { JSDOM } from 'jsdom';
+import { LAST_ENTRY_PANEL_HTML, continueWithLastEntryDate } from './helpers/ykn-last-entry-date.js';
 
 const testDirectory = dirname(fileURLToPath(import.meta.url));
 const projectRoot = resolve(testDirectory, '..');
@@ -63,7 +64,8 @@ const PORTAL_FIXTURE_HTML = `<!doctype html>
             <input type="radio" name="ykn-medeni-hal" id="ykn-medeni-bekar" value="Bekar" />
             <input type="radio" name="ykn-medeni-hal" id="ykn-medeni-evli" value="Evli" />
         </div>
-        <div id="ykn-pro-actions" style="display:none">
+        ${LAST_ENTRY_PANEL_HTML}
+            <div id="ykn-pro-actions" style="display:none">
             <button type="button" id="btn-read-acceptance">1. Kabul Mektubu</button>
             <button type="button" id="btn-copy">2. Bilgileri Al</button>
         </div>
@@ -526,9 +528,16 @@ test('2B.5: Anahtar AÇIK iken arama → kabul mektubu → YÖKSİS hazır → k
         });
 
         assert.equal(acceptanceClicks, 1, '1. adım tam olarak bir kez tıklanmalı');
+        assert.equal(env.document.getElementById('ykn-last-entry-panel').hidden, false);
+        assert.equal(env.document.getElementById('ykn-last-entry-date').value, '', 'varsayılan tarih önerilmez');
+        assert.ok(!env.postedMessages.some((m) => m?.payload?.action === 'TRANSFER_TO_YOKSIS'), 'tarih girilmeden YÖKSİS\'e geçilmez');
+        continueWithLastEntryDate(env.document, '05.11.2025');
 
         const transferMsg = env.postedMessages.find((m) => m?.payload?.action === 'TRANSFER_TO_YOKSIS');
         assert.ok(transferMsg, 'TRANSFER_TO_YOKSIS gönderilmeli');
+        assert.equal(transferMsg.payload.lastEntryDate, '2025-11-05');
+        assert.equal('lastEntryDate' in transferMsg.payload.data, false, 'tarih geçici öğrenci verisiyle saklanmaz');
+        assert.equal(env.document.getElementById('ykn-last-entry-panel').hidden, true);
 
         env.sendExtensionMessage({
             type: 'RESPONSE',
@@ -617,6 +626,7 @@ test('2B.5: Yeni pasaport yazıldığında veya öğrenci bulunamadığında akt
                 documentsReady: true
             }
         });
+        continueWithLastEntryDate(env.document);
         const transferMsg = env.postedMessages.find((m) => m?.payload?.action === 'TRANSFER_TO_YOKSIS');
         assert.ok(transferMsg);
 
@@ -654,6 +664,185 @@ test('2B.5: Yeni pasaport yazıldığında veya öğrenci bulunamadığında akt
     } finally {
         env.cleanup();
     }
+});
+
+async function openLastEntryStep(env, passportNo = 'CD98765') {
+    const { initYknManager } = await import('../src/managers/yknManager.js');
+    initYknManager();
+    env.document.getElementById('ykn-passport-input').value = passportNo;
+    env.document.getElementById('btn-ykn-search').click();
+    env.sendExtensionMessage({
+        type: 'EVENT',
+        action: 'STUDENT_DOCUMENTS_FOUND',
+        requestId: env.postedMessages.find((m) => m?.payload?.action === 'SEARCH_STUDENT').payload.requestId,
+        data: { fullName: 'AYSE YILMAZ', passportNo, yoksisId: '821-EC2-34', documentsReady: true }
+    });
+    return () => env.postedMessages.filter((m) => m?.payload?.action === 'TRANSFER_TO_YOKSIS');
+}
+
+test('son giriş tarihi: boş, geçersiz ve ileri tarih YÖKSİS isteği göndermez', async () => {
+    const env = createDomEnvironment({ storageEntries: { 'ykn-auto-flow-v1': 'true' } });
+    try {
+        const readTransfers = await openLastEntryStep(env);
+        const nextYear = new Date().getFullYear() + 1;
+
+        for (const text of ['', '31.02.2025', '5.1.25', `01.01.${nextYear}`]) {
+            continueWithLastEntryDate(env.document, text);
+            assert.equal(readTransfers().length, 0, text);
+            assert.notEqual(env.document.getElementById('ykn-last-entry-error').textContent, '', text);
+            assert.equal(env.document.getElementById('ykn-last-entry-panel').hidden, false);
+        }
+    } finally { env.cleanup(); }
+});
+
+test('son giriş tarihi: pasaport kutusu başka öğrenciye çevrildiyse eski öğrenciyle devam edilmez', async () => {
+    const env = createDomEnvironment({ storageEntries: { 'ykn-auto-flow-v1': 'true' } });
+    try {
+        const readTransfers = await openLastEntryStep(env);
+        env.document.getElementById('ykn-passport-input').value = 'YY99887';
+        continueWithLastEntryDate(env.document);
+        assert.equal(readTransfers().length, 0);
+        assert.match(env.document.getElementById('ykn-last-entry-error').textContent, /yeniden arayın/);
+
+        env.document.getElementById('btn-ykn-search').click();
+        assert.equal(env.document.getElementById('ykn-last-entry-panel').hidden, true, 'yeni aramada adım kapanır');
+        assert.equal(env.document.getElementById('ykn-last-entry-date').value, '', 'tarih sonraki öğrenciye taşınmaz');
+    } finally { env.cleanup(); }
+});
+
+test('YÖKSİS kaydı bulamazsa mesaj ekranda gösterilir, düzeltilen tarihle zincir kaldığı yerden sürer', async () => {
+    const env = createDomEnvironment({ storageEntries: { 'ykn-auto-flow-v1': 'true' } });
+    try {
+        const statusEvents = [];
+        let copyClicks = 0;
+        env.window.addEventListener('ykn:auto-flow-status', (e) => statusEvents.push(e.detail));
+        env.document.getElementById('btn-copy').addEventListener('click', () => { copyClicks += 1; });
+        const readTransfers = await openLastEntryStep(env);
+        continueWithLastEntryDate(env.document, '05.11.2025');
+        env.sendExtensionMessage({
+            type: 'RESPONSE', action: 'TRANSFER_TO_YOKSIS', requestId: readTransfers()[0].payload.requestId,
+            response: { success: false, code: 'YOKSIS_DOCUMENT_QUERY_FAILED', error: 'YÖKSİS: Giriş kaydı bulunamadı.' }
+        });
+
+        assert.equal(statusEvents.at(-1).state, 'STOPPED');
+        assert.equal(copyClicks, 0);
+        assert.equal(env.document.getElementById('ykn-last-entry-panel').hidden, false);
+        assert.equal(env.document.getElementById('ykn-last-entry-error').textContent, 'YÖKSİS: Giriş kaydı bulunamadı.');
+
+        continueWithLastEntryDate(env.document, '06.11.2025');
+        assert.equal(readTransfers().length, 2);
+        assert.equal(readTransfers()[1].payload.lastEntryDate, '2025-11-06');
+        assert.notEqual(readTransfers()[1].payload.requestId, readTransfers()[0].payload.requestId);
+        env.sendExtensionMessage({
+            type: 'RESPONSE', action: 'TRANSFER_TO_YOKSIS', requestId: readTransfers()[1].payload.requestId,
+            response: { success: true, formReady: true }
+        });
+        assert.equal(copyClicks, 1, 'zincir 2. adımla sürmeli');
+    } finally { env.cleanup(); }
+});
+
+const DOCUMENT_QUERY_FAILURE = { success: false, code: 'YOKSIS_DOCUMENT_QUERY_FAILED', error: 'YÖKSİS: Eşleşmeyen kayıt.' };
+const readFills = (env) => env.postedMessages.filter((m) => m?.payload?.action === 'FILL_YOKSIS_FORM');
+
+async function confirmCroppedPhoto(env) {
+    env.window.dispatchEvent(new env.CustomEvent('ykn:photo-cropped', {
+        detail: { dataUrl: 'data:image/png;base64,AA==', autoTransfer: true }
+    }));
+    await new Promise((resolveTurn) => setImmediate(resolveTurn));
+}
+
+/** Yanıtı hem yöneticinin dinleyicisine hem bekleyen isteğe ulaştırır. */
+async function answerTransfer(env, requestId, response) {
+    env.window.dispatchEvent(new env.window.MessageEvent('message', {
+        source: env.window,
+        data: { source: 'EXTENSION', type: 'RESPONSE', action: 'TRANSFER_TO_YOKSIS', requestId, response }
+    }));
+    await new Promise((resolveTurn) => setImmediate(resolveTurn));
+}
+
+test('belge sorgusu başarısızsa kırpma onayı formu doldurmaz; düzeltilen tarih başarılı olunca doldurur', async () => {
+    const env = createDomEnvironment({ storageEntries: { 'ykn-auto-flow-v1': 'false' } });
+    try {
+        const readTransfers = await openLastEntryStep(env);
+        env.document.getElementById('btn-ykn-transfer-yoksis').click();
+        continueWithLastEntryDate(env.document, '05.11.2025');
+        // Sekme bağlanmış olsa bile başarısız sorgu doldurmayı durdurmalı.
+        await answerTransfer(env, readTransfers()[0].payload.requestId, { ...DOCUMENT_QUERY_FAILURE,
+            yoksisTabId: 7, yoksisTabUrl: 'https://yoksis.yok.gov.tr/menu/menu.zul' });
+
+        await confirmCroppedPhoto(env);
+        assert.equal(readFills(env).length, 0);
+        assert.equal(env.document.getElementById('ykn-last-entry-panel').hidden, false);
+
+        continueWithLastEntryDate(env.document, '06.11.2025');
+        assert.equal(readTransfers().length, 2);
+        assert.equal(readTransfers()[1].payload.lastEntryDate, '2025-11-06');
+        await answerTransfer(env, readTransfers()[1].payload.requestId, DOCUMENT_QUERY_FAILURE);
+        assert.equal(readFills(env).length, 0, 'ikinci başarısızlık da durdurmalı');
+        assert.equal(env.document.getElementById('ykn-last-entry-error').textContent, DOCUMENT_QUERY_FAILURE.error);
+
+        continueWithLastEntryDate(env.document, '07.11.2025');
+        await answerTransfer(env, readTransfers()[2].payload.requestId, { success: true, formReady: true });
+        assert.equal(readFills(env).length, 1);
+    } finally { env.cleanup(); }
+});
+
+test('belge sorgusu başarısızken elle aktarım yalnızca personel öğrenciyi onaylarsa başlar', async () => {
+    const env = createDomEnvironment({ storageEntries: { 'ykn-auto-flow-v1': 'false' } });
+    try {
+        const readTransfers = await openLastEntryStep(env);
+        env.document.getElementById('btn-ykn-transfer-yoksis').click();
+        continueWithLastEntryDate(env.document, '05.11.2025');
+        await answerTransfer(env, readTransfers()[0].payload.requestId, DOCUMENT_QUERY_FAILURE);
+        await confirmCroppedPhoto(env);
+
+        const answers = [false, true];
+        env.window.confirm = () => answers.shift();
+        const button = env.document.getElementById('btn-ykn-paste-yoksis');
+        button.disabled = false;
+        button.click();
+        assert.equal(readFills(env).length, 0);
+        button.click();
+        assert.equal(readFills(env).length, 1);
+        assert.equal(answers.length, 0);
+    } finally { env.cleanup(); }
+});
+
+for (const [name, response] of [
+    ['başarılı', { success: true, formReady: true, yoksisTabId: 7, yoksisTabUrl: 'https://yoksis.yok.gov.tr/menu/menu.zul' }],
+    ['başarısız', DOCUMENT_QUERY_FAILURE]
+]) {
+    test(`hazırlık sürerken başka öğrenci aranırsa eski öğrencinin ${name} yanıtı yeni öğrenciye uygulanmaz`, async () => {
+        const env = createDomEnvironment({ storageEntries: { 'ykn-auto-flow-v1': 'false' } });
+        try {
+            const readTransfers = await openLastEntryStep(env, 'AA11111');
+            await confirmCroppedPhoto(env);
+            continueWithLastEntryDate(env.document, '05.11.2025');
+            assert.equal(readTransfers().length, 1);
+
+            env.document.getElementById('ykn-passport-input').value = 'BB22222';
+            env.document.getElementById('btn-ykn-search').click();
+            env.sendExtensionMessage({
+                type: 'EVENT', action: 'STUDENT_DOCUMENTS_FOUND',
+                requestId: env.postedMessages.filter((m) => m?.payload?.action === 'SEARCH_STUDENT').at(-1).payload.requestId,
+                data: { fullName: 'FATMA DEMIR', passportNo: 'BB22222', yoksisId: '555-AA1-22', documentsReady: true }
+            });
+            await answerTransfer(env, readTransfers()[0].payload.requestId, response);
+
+            assert.equal(readFills(env).length, 0);
+            assert.equal(env.document.getElementById('ykn-last-entry-panel').hidden, true);
+            assert.equal(env.document.getElementById('ykn-last-entry-error').textContent, '');
+        } finally { env.cleanup(); }
+    });
+}
+
+test('yetkili ekranı son giriş tarihi adımını varsayılan değer olmadan içerir', async () => {
+    const html = await readFile(resolve(projectRoot, 'yetkili/index.html'), 'utf8');
+    const { document } = new JSDOM(html).window;
+    assert.equal(document.getElementById('ykn-last-entry-panel').hidden, true);
+    assert.equal(document.getElementById('ykn-last-entry-date').value, '');
+    assert.equal(document.getElementById('btn-ykn-last-entry-continue').textContent.trim(), 'Devam et');
+    assert.ok(document.getElementById('ykn-last-entry-error'));
 });
 
 // ============================================================================

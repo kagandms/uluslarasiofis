@@ -13,6 +13,7 @@ import {
 } from '../utils/ykn-document-parser.js';
 import { toLatinBirthPlace } from '../utils/ykn-latin-translit.js';
 import { mergeApplyProfile, applyManualProfileChoices, normalizeProfileGender, normalizeProfileMaritalStatus } from '../utils/ykn-profile-state.js';
+import { parseLastEntryDate } from '../utils/ykn-last-entry-date.js';
 import { selectBestPassportOrientation } from '../utils/passport-orientation.js';
 import {
     initPassportCropperModal,
@@ -48,6 +49,9 @@ const PASSPORT_ORIENTATION_SCORE_THRESHOLD = 45;
 const PASSPORT_ORIENTATION_OCR_TIMEOUT_MS = 15_000;
 const DOCUMENT_CACHE_MAX_ENTRIES = 8;
 const YKN_AUTO_FLOW_STORAGE_KEY = 'ykn-auto-flow-v1';
+// Arama, belge sorgusu ve form doğrulaması aynı istekte tamamlanır; YÖKSİS yavaşken yarıda kesilmemeli.
+const YOKSIS_TRANSFER_TIMEOUT_MS = 90_000;
+const DOCUMENT_QUERY_FAILED_CODE = 'YOKSIS_DOCUMENT_QUERY_FAILED';
 const YKN_AUTO_RUN_PASSPORT_PATTERN = /^[A-Z0-9]{5,20}$/;
 const AUTO_SOURCE_SWITCH_TIMEOUT_MS = 15_000;
 const documentBytesCache = new Map();
@@ -327,6 +331,10 @@ export function initYknManager() {
     const inputFatherName = document.getElementById('ykn-father-name');
     const inputBirthDate = document.getElementById('ykn-birth-date');
     const btnSyncYoksisFields = document.getElementById('btn-sync-yoksis-fields');
+    const lastEntryPanel = document.getElementById('ykn-last-entry-panel');
+    const inputLastEntryDate = document.getElementById('ykn-last-entry-date');
+    const lastEntryError = document.getElementById('ykn-last-entry-error');
+    const btnLastEntryContinue = document.getElementById('btn-ykn-last-entry-continue');
 
     try {
         initPassportCropperModal();
@@ -582,28 +590,56 @@ export function initYknManager() {
         });
     }
 
-    async function startManualYoksisFillAfterCrop() {
+    async function startManualYoksisFillAfterCrop({ isDateResubmitted = false } = {}) {
+        const retryWithDate = () => void startManualYoksisFillAfterCrop({ isDateResubmitted: true });
+        let queryError = 'YÖKSİS belge sorgusu tamamlanmadı. Tarihi kontrol edip yeniden deneyin.';
+        if (hasDocumentQueryFailed && !isDateResubmitted) {
+            addStatus('YÖKSİS’e aktarım durduruldu: belge sorgusu tamamlanmadı.', 'warning');
+            requestLastEntryDate(retryWithDate, queryError);
+            return;
+        }
         const hasBoundTarget = Number.isInteger(currentStudentData?.yoksisTabId)
             && typeof currentStudentData?.yoksisTabUrl === 'string'
             && Boolean(currentStudentData.yoksisTabUrl);
-        if (currentStudentData?.yoksisReady !== true && !hasBoundTarget && !activeTransferRequestId && currentStudentData?.yoksisId) {
+        const needsPreparation = isDateResubmitted
+            || (currentStudentData?.yoksisReady !== true && !hasBoundTarget && !activeTransferRequestId);
+        if (needsPreparation && currentStudentData?.yoksisId) {
+            if (!lastEntryDate) {
+                requestLastEntryDate(() => void startManualYoksisFillAfterCrop());
+                return;
+            }
             addStatus('YÖKSİS formu hazırlanıyor: kabul kodu aratılıyor...', 'info');
             showToast('YÖKSİS formu hazırlanıyor...', 'info');
+            const prepRequestId = createRequestId('auto-yoksis-prep');
+            activeTransferRequestId = prepRequestId;
             try {
-                const prepRequestId = createRequestId('auto-yoksis-prep');
-                activeTransferRequestId = prepRequestId;
                 const preparation = await postExtensionRequest('TRANSFER_TO_YOKSIS', {
                     data: getYoksisTransportData(currentStudentData),
                     kabulId: currentStudentData.yoksisId,
+                    lastEntryDate,
                     waitForForm: true,
                     requestId: prepRequestId
-                }, 35000);
+                }, YOKSIS_TRANSFER_TIMEOUT_MS);
+                // Bu arada başka öğrenci arandıysa veya yeni aktarım başladıysa eski yanıt yeni öğrenciye uygulanmaz.
+                if (activeTransferRequestId !== prepRequestId) return;
+                if (preparation?.code === DOCUMENT_QUERY_FAILED_CODE) {
+                    hasDocumentQueryFailed = true;
+                    queryError = preparation.error || queryError;
+                } else if (preparation?.success) {
+                    hasDocumentQueryFailed = false;
+                }
                 if (preparation?.success && bindYoksisTarget(preparation)) {
                     currentStudentData.yoksisReady = preparation.formReady === true;
                     currentStudentData.yoksisManualOverrideAvailable = preparation.formReady !== true;
                 }
             } catch (prepErr) {
+                if (activeTransferRequestId !== prepRequestId) return;
                 console.warn('[YKN] YÖKSİS kabul kodu otomatik arama uyarısı:', prepErr);
+            }
+            if (hasDocumentQueryFailed) {
+                activeTransferRequestId = null;
+                requestLastEntryDate(retryWithDate, queryError);
+                return;
             }
         }
 
@@ -861,6 +897,9 @@ export function initYknManager() {
     let isSilentAutoRun = false;
     let pendingAutoSourceSwitch = null;
     const triedCropSourceUrls = new Set();
+    let lastEntryDate = '';
+    let continueAfterLastEntryDate = null;
+    let hasDocumentQueryFailed = false;
 
     function setYknSilentMode(active) {
         isSilentAutoRun = Boolean(active);
@@ -1115,6 +1154,79 @@ export function initYknManager() {
         });
     }
 
+    /**
+     * YÖKSİS'e geçmeden önce Türkiye'ye son giriş tarihini ister. Tarih önerilmez; yalnızca
+     * aynı öğrenci için personelin az önce yazdığı değer düzeltilebilsin diye kutuda kalır.
+     */
+    function requestLastEntryDate(onContinue, errorMessage = '') {
+        continueAfterLastEntryDate = onContinue;
+        const prompt = 'Türkiye’ye son giriş tarihini girip “Devam et” düğmesine basın.';
+        if (lastEntryPanel) lastEntryPanel.hidden = false;
+        if (lastEntryError) lastEntryError.textContent = errorMessage;
+        if (btnReadAcceptance) {
+            btnReadAcceptance.disabled = false;
+            btnReadAcceptance.classList.remove('is-loading');
+        }
+        addStatus(prompt, 'info');
+        if (autoFlow.isActive()) {
+            window.dispatchEvent(new CustomEvent('ykn:auto-flow-status', {
+                detail: { state: 'RUNNING', message: prompt, level: 'info' }
+            }));
+        }
+        // Sessiz zincirde ekran gizli olabilir; tarih yalnızca burada girilebildiği için görünür yapılır.
+        if (isSilentAutoRun) revealYknWorkspaceView();
+        inputLastEntryDate?.focus();
+    }
+
+    function resetLastEntryDate() {
+        lastEntryDate = '';
+        continueAfterLastEntryDate = null;
+        hasDocumentQueryFailed = false;
+        if (inputLastEntryDate) inputLastEntryDate.value = '';
+        if (lastEntryError) lastEntryError.textContent = '';
+        if (lastEntryPanel) lastEntryPanel.hidden = true;
+    }
+
+    function submitLastEntryDate() {
+        if (!continueAfterLastEntryDate) return;
+        const { iso, error } = parseLastEntryDate(inputLastEntryDate?.value);
+        const enteredPassport = (inputPassport?.value || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+        const currentPassport = readProfileText(currentStudentData?.passportNo || currentStudentData?.pasaportNo || '')
+            .replace(/[^A-Z0-9]/gi, '').toUpperCase();
+        const isOtherStudent = !currentStudentData || Boolean(enteredPassport && currentPassport && enteredPassport !== currentPassport);
+        const problem = isOtherStudent ? 'Pasaport numarası değişti. Önce öğrenciyi yeniden arayın.' : error;
+        if (lastEntryError) lastEntryError.textContent = problem;
+        if (problem) {
+            inputLastEntryDate?.focus();
+            return;
+        }
+        lastEntryDate = iso;
+        const onContinue = continueAfterLastEntryDate;
+        continueAfterLastEntryDate = null;
+        if (lastEntryPanel) lastEntryPanel.hidden = true;
+        onContinue();
+    }
+
+    function sendYoksisTransfer() {
+        if (btnReadAcceptance) {
+            btnReadAcceptance.disabled = true;
+            btnReadAcceptance.classList.add('is-loading');
+        }
+        activeSearchRequestId = createRequestId();
+        activeTransferRequestId = activeSearchRequestId;
+        syncUserEnteredPassportDates();
+        addStatus(`Kabul kodu YÖKSİS sekmesinde aranıyor: ${currentStudentData.yoksisId}`, 'info');
+        postAppMessage({
+            source: 'WEB_APP',
+            payload: {
+                action: 'TRANSFER_TO_YOKSIS',
+                data: getYoksisTransportData(currentStudentData),
+                lastEntryDate,
+                requestId: activeSearchRequestId
+            }
+        });
+    }
+
     const ONE_CLICK_STAGE = Object.freeze({
         ACCEPTANCE_READING: 'ACCEPTANCE_READING',
         YOKSIS_SEARCHING: 'YOKSIS_SEARCHING',
@@ -1337,6 +1449,7 @@ export function initYknManager() {
         activeCropSourcePages = [];
         activeTransferRequestId = null;
         cancelButtonActions();
+        resetLastEntryDate();
         oneClickWorkflow = null;
         if (pasteTimeoutTimer) {
             clearTimeout(pasteTimeoutTimer);
@@ -1517,6 +1630,11 @@ export function initYknManager() {
 
     function confirmManualYoksisTransfer() {
         return window.confirm('YÖKSİS formu otomatik doğrulanamadı. YÖKSİS sekmesindeki öğrencinin bu başvuruya ait olduğunu kontrol edip bilgileri aktarmak istiyor musunuz?');
+    }
+
+    /** Belge sorgusu başarısızken YÖKSİS'te başka bir kayıt açık olabilir; personel öğrenciyi kontrol etmeden doldurulmaz. */
+    function canFillYoksisForm() {
+        return !hasDocumentQueryFailed || confirmManualYoksisTransfer();
     }
 
     function postOneClickMessage(action, data = {}) {
@@ -1701,12 +1819,16 @@ export function initYknManager() {
             failOneClick('ACCEPTANCE_CODE_INVALID', 'Geçerli kabul mektubu kodu bulunamadı.');
             return;
         }
-        setOneClickStage(ONE_CLICK_STAGE.YOKSIS_SEARCHING, 'Kabul kodu hazır. YÖKSİS’te öğrenci aranıyor...');
-        // YÖKSİS sekmesi gerekirse Tek Tık tarafından açılır; ZK arama ekranı
-        // ilk yüklemede geç geldiği için arka planın doğrulama süresinden önce
-        // portalın akışı zaman aşımına uğramamalıdır.
-        armOneClickTimeout(ONE_CLICK_STAGE.YOKSIS_SEARCHING, 45_000);
-        postOneClickMessage('TRANSFER_TO_YOKSIS', { data: currentStudentData });
+        clearOneClickTimeout();
+        requestLastEntryDate(() => {
+            if (!isOneClickActive()) return;
+            setOneClickStage(ONE_CLICK_STAGE.YOKSIS_SEARCHING, 'Kabul kodu hazır. YÖKSİS’te öğrenci aranıyor...');
+            // YÖKSİS sekmesi gerekirse Tek Tık tarafından açılır; ZK arama ekranı
+            // ilk yüklemede geç geldiği için arka planın doğrulama süresinden önce
+            // portalın akışı zaman aşımına uğramamalıdır.
+            armOneClickTimeout(ONE_CLICK_STAGE.YOKSIS_SEARCHING, YOKSIS_TRANSFER_TIMEOUT_MS);
+            postOneClickMessage('TRANSFER_TO_YOKSIS', { data: currentStudentData, lastEntryDate });
+        });
     }
 
     function requestOneClickAcceptanceCode() {
@@ -2423,18 +2545,7 @@ export function initYknManager() {
                         btnReadAcceptance.disabled = false;
                         btnReadAcceptance.classList.remove('is-loading');
                     }
-                    activeSearchRequestId = createRequestId();
-                    activeTransferRequestId = activeSearchRequestId;
-                    syncUserEnteredPassportDates();
-                    addStatus(`Kabul kodu YÖKSİS sekmesinde aranıyor: ${yoksisId}`, 'info');
-                    postAppMessage({
-                        source: 'WEB_APP',
-                        payload: {
-                            action: 'TRANSFER_TO_YOKSIS',
-                            data: getYoksisTransportData(currentStudentData),
-                            requestId: activeSearchRequestId
-                        }
-                    });
+                    requestLastEntryDate(sendYoksisTransfer);
                 }
                 if (isOneClickActive(ONE_CLICK_STAGE.ACCEPTANCE_READING)) {
                     startOneClickYoksisSearch();
@@ -2621,24 +2732,9 @@ export function initYknManager() {
             // Eğer kabul kodu zaten mevcutsa doğrudan panoya kopyala ve YÖKSİS'te ara
             if (currentStudentData.yoksisId && isValidYoksisId(currentStudentData.yoksisId)) {
                 copyTextToClipboard(currentStudentData.yoksisId);
-                showToast('Kabul kodu kopyalandı; YÖKSİS araması başlatılıyor.', 'info');
-                addStatus(`Kabul kodu panoya kopyalandı ve YÖKSİS sekmesinde aranıyor: ${currentStudentData.yoksisId}`, 'info');
-
-                btnReadAcceptance.disabled = true;
-                btnReadAcceptance.classList.add('is-loading');
-
-                activeSearchRequestId = createRequestId();
-                activeTransferRequestId = activeSearchRequestId;
-                syncUserEnteredPassportDates();
-
-                postAppMessage({
-                    source: 'WEB_APP',
-                    payload: {
-                        action: 'TRANSFER_TO_YOKSIS',
-                        data: getYoksisTransportData(currentStudentData),
-                        requestId: activeSearchRequestId
-                    }
-                });
+                showToast('Kabul kodu kopyalandı.', 'info');
+                addStatus(`Kabul kodu panoya kopyalandı: ${currentStudentData.yoksisId}`, 'info');
+                requestLastEntryDate(sendYoksisTransfer);
                 return;
             }
 
@@ -2867,6 +2963,15 @@ export function initYknManager() {
         });
     }
 
+    if (inputLastEntryDate) {
+        attachDateInputMask(inputLastEntryDate);
+        inputLastEntryDate.addEventListener('keydown', (event) => {
+            if (event.key !== 'Enter') return;
+            event.preventDefault();
+            submitLastEntryDate();
+        });
+    }
+    btnLastEntryContinue?.addEventListener('click', submitLastEntryDate);
     if (inputIssueDate) {
         attachDateInputMask(inputIssueDate);
     }
@@ -2895,6 +3000,7 @@ export function initYknManager() {
                 showToast('Lütfen önce bir öğrenci arayın.', 'warning');
                 return;
             }
+            if (!canFillYoksisForm()) return;
             syncUserEnteredPassportDates();
             const manualOverrideConfirmed = isManualYoksisOverrideAvailable();
             btnSyncYoksisFields.disabled = true;
@@ -3124,12 +3230,8 @@ export function initYknManager() {
     window.addEventListener('ykn:auto-run', autoRunHandler);
 
     if (btnTransferYoksis) {
-        btnTransferYoksis.addEventListener('click', () => {
-            if (!currentStudentData || !isValidYoksisId(currentStudentData.yoksisId)) {
-                showToast('Önce 1. Adımdan Kabul Kodunu kopyalamalısınız.', 'warning');
-                return;
-            }
-            if (!beginButtonAction('transfer-yoksis', btnTransferYoksis, 45_000, () => {
+        const startTransferStep = () => {
+            if (!beginButtonAction('transfer-yoksis', btnTransferYoksis, YOKSIS_TRANSFER_TIMEOUT_MS, () => {
                 currentStudentData = {
                     ...currentStudentData,
                     yoksisReady: false,
@@ -3143,23 +3245,17 @@ export function initYknManager() {
                 showToast('YÖKSİS’te form açıldıysa bilgileri aktarabilirsiniz.', 'warning');
             })) return;
 
+            showToast('Kabul kodu YÖKSİS\'e aktarılıyor, lütfen bekleyin...', 'info');
             // Manuel her deneme kendi istek kimliğini alır. Böylece önceki
             // yanıt, yeni tıklamanın sonucu gibi işlenemez.
-            activeSearchRequestId = createRequestId();
-            activeTransferRequestId = activeSearchRequestId;
-            syncUserEnteredPassportDates();
-
-            showToast('Kabul kodu YÖKSİS\'e aktarılıyor, lütfen bekleyin...', 'info');
-            addStatus('Kabul kodu YÖKSİS sekmesinde aranıyor...', 'info');
-
-            postAppMessage({
-                source: 'WEB_APP',
-                payload: {
-                    action: 'TRANSFER_TO_YOKSIS',
-                    data: getYoksisTransportData(currentStudentData),
-                    requestId: activeSearchRequestId
-                }
-            });
+            sendYoksisTransfer();
+        };
+        btnTransferYoksis.addEventListener('click', () => {
+            if (!currentStudentData || !isValidYoksisId(currentStudentData.yoksisId)) {
+                showToast('Önce 1. Adımdan Kabul Kodunu kopyalamalısınız.', 'warning');
+                return;
+            }
+            requestLastEntryDate(startTransferStep);
         });
     }
 
@@ -3175,6 +3271,7 @@ export function initYknManager() {
                 addStatus('YÖKSİS’e aktarım bekletildi: pasaport fotoğrafı henüz onaylanmadı.', 'warning');
                 return;
             }
+            if (!canFillYoksisForm()) return;
             if (!beginButtonAction('paste-yoksis', btnPasteYoksis, 30_000, () => {
                 setWorkflowStepStatus(4, 'error');
                 addStatus('YÖKSİS formu doldurma yanıt vermedi. Tekrar deneyebilirsiniz.', 'error');
@@ -3269,7 +3366,8 @@ export function initYknManager() {
                 && isOneClickActive(ONE_CLICK_STAGE.YOKSIS_SEARCHING)) {
                 clearOneClickTimeout();
                 const errorMessage = String(response?.error || response?.message || '');
-                const isExplicitYoksisRejection = errorMessage.startsWith('YÖKSİS:');
+                hasDocumentQueryFailed = response?.code === DOCUMENT_QUERY_FAILED_CODE;
+                const isExplicitYoksisRejection = hasDocumentQueryFailed || errorMessage.startsWith('YÖKSİS:');
                 bindYoksisTarget(response);
                 if (response?.success) {
                     currentStudentData = {
@@ -3385,6 +3483,21 @@ export function initYknManager() {
                 }
 
                 bindYoksisTarget(response);
+                if (response?.success) hasDocumentQueryFailed = false;
+                if (response?.code === DOCUMENT_QUERY_FAILED_CODE) {
+                    hasDocumentQueryFailed = true;
+                    const shouldResumeAutoFlow = autoFlow.isActive();
+                    const queryError = response.error || 'YÖKSİS belge sorgusu tamamlanamadı.';
+                    setWorkflowStepStatus(2, 'error');
+                    addStatus(queryError, 'error');
+                    showToast(queryError, 'error');
+                    if (shouldResumeAutoFlow) autoFlow.cancel(queryError);
+                    requestLastEntryDate(() => {
+                        if (shouldResumeAutoFlow) autoFlow.retryYoksis();
+                        sendYoksisTransfer();
+                    }, queryError);
+                    return;
+                }
                 if (response?.success && response.formReady !== false) {
                     currentStudentData = {
                         ...currentStudentData,
@@ -3571,18 +3684,7 @@ export function initYknManager() {
                                 btnReadAcceptance.disabled = false;
                                 btnReadAcceptance.classList.remove('is-loading');
                             }
-                            activeSearchRequestId = createRequestId();
-                            activeTransferRequestId = activeSearchRequestId;
-                            syncUserEnteredPassportDates();
-                            addStatus(`Kabul kodu YÖKSİS sekmesinde aranıyor: ${validCode}`, 'info');
-                            postAppMessage({
-                                source: 'WEB_APP',
-                                payload: {
-                                    action: 'TRANSFER_TO_YOKSIS',
-                                    data: getYoksisTransportData(currentStudentData),
-                                    requestId: activeSearchRequestId
-                                }
-                            });
+                            requestLastEntryDate(sendYoksisTransfer);
                         }
                         if (isOneClickActive(ONE_CLICK_STAGE.ACCEPTANCE_READING)) {
                             startOneClickYoksisSearch();
