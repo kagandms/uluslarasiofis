@@ -68,7 +68,7 @@ const SUBMISSION_NOTICE_MESSAGES = Object.freeze({
         thanksBody: 'Görüşleriniz bize ulaştı; sistemimizi geliştirmek için mutlaka dikkate alınacaktır.',
         editRating: 'Değerlendirmeyi düzenle',
         numberLabel: 'Başvuru numaranız', studentNumber: 'Öğrenci no', copy: 'Kopyala', copied: 'Kopyalandı',
-        rate: 'Değerlendirme bırak', close: 'Ana sayfaya dön'
+        rate: 'Değerlendirme bırak', close: 'Ana sayfaya dön', done: 'Tamam'
     },
     en: {
         badge: 'Application complete',
@@ -82,7 +82,7 @@ const SUBMISSION_NOTICE_MESSAGES = Object.freeze({
         thanksBody: 'We received your feedback and will carefully consider it to improve our system.',
         editRating: 'Edit feedback',
         numberLabel: 'Your application number', studentNumber: 'Student no', copy: 'Copy', copied: 'Copied',
-        rate: 'Leave a rating', close: 'Back to home'
+        rate: 'Leave a rating', close: 'Back to home', done: 'Done'
     },
     ru: {
         badge: 'Заявка завершена',
@@ -96,7 +96,7 @@ const SUBMISSION_NOTICE_MESSAGES = Object.freeze({
         thanksBody: 'Мы получили ваш отзыв и обязательно учтём его для улучшения системы.',
         editRating: 'Изменить отзыв',
         numberLabel: 'Номер вашей заявки', studentNumber: 'Номер студента', copy: 'Копировать', copied: 'Скопировано',
-        rate: 'Оставить отзыв', close: 'На главную'
+        rate: 'Оставить отзыв', close: 'На главную', done: 'Готово'
     },
     tk: {
         badge: 'Arza tamamlandy',
@@ -110,7 +110,7 @@ const SUBMISSION_NOTICE_MESSAGES = Object.freeze({
         thanksBody: 'Pikiriňiz bize gowuşdy; ulgamymyzy kämilleşdirmek üçin hökman göz öňünde tutular.',
         editRating: 'Pikiri üýtget',
         numberLabel: 'Arza belgiňiz', studentNumber: 'Talyp belgisi', copy: 'Göçür', copied: 'Göçürildi',
-        rate: 'Baha ber', close: 'Baş sahypa dolan'
+        rate: 'Baha ber', close: 'Baş sahypa dolan', done: 'Bolýar'
     },
     ar: {
         badge: 'اكتمل الطلب',
@@ -124,7 +124,7 @@ const SUBMISSION_NOTICE_MESSAGES = Object.freeze({
         thanksBody: 'وصلنا تقييمك وسنأخذه بعين الاعتبار لتطوير نظامنا.',
         editRating: 'تعديل التقييم',
         numberLabel: 'رقم طلبك', studentNumber: 'رقم الطالب', copy: 'نسخ', copied: 'تم النسخ',
-        rate: 'اترك تقييماً', close: 'العودة للرئيسية'
+        rate: 'اترك تقييماً', close: 'العودة للرئيسية', done: 'حسناً'
     }
 });
 
@@ -197,12 +197,27 @@ const STYLES = `
 .is-inline .submission-notice-footer{justify-content:space-between;align-items:center}
 .is-inline .submission-notice-footer .application-button{text-transform:none}
 .is-inline .submission-notice-track-link{text-decoration:none}
+.reference-notice-card.submission-notice-card.is-popup{max-height:calc(100vh - 1rem);max-height:calc(100dvh - 1rem)}
+.is-popup .application-rating.is-compact .rating-status:empty{display:none}
+.is-popup .application-rating.is-compact .rating-stars-control{--rating-star-size:2.3rem;justify-self:center}
+.is-popup .application-rating.is-compact .rating-value,.is-popup .application-rating.is-compact .rating-counter,
+.is-popup .application-rating.is-compact .rating-feedback span{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.is-popup .application-rating.is-compact{position:relative}
+.is-popup .application-rating.is-compact .rating-submit{justify-self:stretch}
+.is-popup .application-rating.is-compact textarea{min-height:2.3rem;height:2.6rem;padding-block:.45rem}
+.is-popup .application-rating.is-compact h4{text-align:center}
 @media (prefers-reduced-motion: reduce){
   .reference-notice-overlay,.reference-notice-card,.submission-notice-badge,.submission-notice-thanks{animation:none !important}
 }
 @media (max-width:520px){
   .submission-notice-hero{padding:1rem}.submission-notice-body{padding:1rem}
   .submission-notice-code-row{flex-wrap:wrap}.submission-notice-footer{padding:.65rem 1rem}.submission-notice-footer .application-button{width:100%}
+  .reference-notice-overlay.is-popup-overlay{padding:.5rem .75rem}
+  .is-popup .submission-notice-badge{display:none}
+  .is-popup .submission-notice-hero{gap:.7rem;padding:.65rem .85rem}.is-popup .submission-notice-title{font-size:1.12rem}
+  .is-popup .submission-notice-hero-text{gap:.25rem}.is-popup .submission-notice-lead{font-size:.84rem;line-height:1.3}
+  .is-popup .submission-notice-body{padding:.65rem .85rem}.is-popup .submission-notice-footer{padding:.55rem .85rem}
+  .is-popup .submission-notice-code-row{flex-wrap:nowrap;padding:.45rem .7rem}.is-popup .submission-notice-code{font-size:1.08rem;letter-spacing:.03em}
 }
 `;
 
@@ -330,6 +345,7 @@ export function showReferenceNumberNotice(document, { referenceNumber, email = '
  * @param {string} [options.studentNumberLabel] Öğrenci numarası etiketi; boşsa dile göre varsayılan kullanılır.
  * @param {string} [options.locale] Arayüz dili.
  * @param {boolean} [options.inline] Doğruysa kart sayfa içinde, pencere olmadan çizilir.
+ * @param {boolean} [options.compact] Doğruysa kart telefonda kaydırmadan sığacak kısa pencere düzeninde çizilir; ayrıntılar arkadaki sayfada kalır.
  * @param {HTMLElement|null} [options.pdfControl] Gömülü PDF indirme denetimi.
  * @param {HTMLElement|null} [options.ratingSection] Gömülü değerlendirme bölümü.
  * @param {HTMLElement|null} [options.notificationCallout] Değerlendirmenin altında sessiz bir not olarak gösterilen öğe.
@@ -340,7 +356,7 @@ export function showReferenceNumberNotice(document, { referenceNumber, email = '
  * @returns {{card: HTMLElement, showRatingThankYou: () => void, closeButton: HTMLElement, rateButton: HTMLElement|null}} Kart ve tutamaçlar.
  */
 export function createSubmissionSuccessCard(document, {
-    referenceNumber = '', studentNumber = '', studentNumberLabel = '', locale = 'tr', inline = false, pdfControl = null,
+    referenceNumber = '', studentNumber = '', studentNumberLabel = '', locale = 'tr', inline = false, compact = false, pdfControl = null,
     ratingSection = null, notificationCallout = null, trackingHref = '/basvurum/', trackingLabel = '',
     onGoToRating, onGoHome
 } = {}) {
@@ -348,7 +364,7 @@ export function createSubmissionSuccessCard(document, {
     ensureStyles(document);
     ensureTopiStyles(document);
     const card = document.createElement('div');
-    card.className = `reference-notice-card submission-notice-card${inline ? ' is-inline' : ''}`;
+    card.className = `reference-notice-card submission-notice-card${inline ? ' is-inline' : ''}${compact ? ' is-popup' : ''}`;
     if (inline) {
         card.dataset.submissionNotice = 'true';
         card.dir = locale === 'ar' ? 'rtl' : 'ltr';
@@ -369,7 +385,7 @@ export function createSubmissionSuccessCard(document, {
     badge.append(document.createTextNode(texts.badge));
     const title = document.createElement('h2');
     title.className = 'submission-notice-title';
-    title.id = 'submission-notice-title';
+    title.id = compact ? 'submission-notice-popup-title' : 'submission-notice-title';
     title.textContent = texts.title;
     card.setAttribute('aria-labelledby', title.id);
     const lead = document.createElement('p');
@@ -440,7 +456,7 @@ export function createSubmissionSuccessCard(document, {
     closeButton.type = 'button';
     closeButton.className = 'application-button application-button-primary';
     closeButton.dataset.submissionNoticeClose = 'true';
-    closeButton.textContent = texts.close;
+    closeButton.textContent = compact ? texts.done : texts.close;
     // Gömülü değerlendirme yoksa, işlev verilmişse yedek bir "değerlendirme bırak" düğmesi gösterilir.
     let rateButton = null;
     if (!ratingSection && onGoToRating) {
@@ -461,7 +477,8 @@ export function createSubmissionSuccessCard(document, {
         pdfSlot.append(pdfControl);
         body.append(pdfSlot);
     }
-    body.append(nextList);
+    // Kısa pencerede sonraki adımlar gösterilmez; aynı metin arkadaki sayfada durur.
+    if (!compact) body.append(nextList);
     let ratingSlot = null;
     let thanksCard = null;
     if (ratingSection) {
@@ -517,17 +534,34 @@ export function createSubmissionSuccessCard(document, {
 }
 
 /**
+ * Pencere açıkken arkadaki sayfayı kaydırmaya, dokunmaya ve klavye odağına kapatır.
+ * @param {Document} document Sayfa belgesi.
+ * @returns {() => void} Sayfayı eski hâline döndüren işlev.
+ */
+function holdPageBehind(document) {
+    const heldElements = [...document.body.children].filter((element) => !element.hasAttribute('inert'));
+    heldElements.forEach((element) => element.setAttribute('inert', ''));
+    const pageStyle = document.documentElement.style;
+    const previousOverflow = pageStyle.overflow;
+    pageStyle.overflow = 'hidden';
+    return () => {
+        heldElements.forEach((element) => element.removeAttribute('inert'));
+        pageStyle.overflow = previousOverflow;
+    };
+}
+
+/**
  * Başvuru gönderildiğinde Topi'nin tebrik ve değerlendirme daveti penceresini açar.
  * @param {Document} document Sayfa belgesi.
- * @param {{referenceNumber: string, email?: string, locale?: string, pdfControl?: HTMLElement|null, ratingSection?: HTMLElement|null, onGoToRating?: () => void, onGoHome?: () => void, onClose?: () => void}} options Numara, e-posta, dil, PDF indirme denetimi, gömülü değerlendirme bölümü ve işlevler.
+ * @param {{referenceNumber: string, email?: string, locale?: string, compact?: boolean, pdfControl?: HTMLElement|null, ratingSection?: HTMLElement|null, onGoToRating?: () => void, onGoHome?: () => void, onClose?: () => void}} options Numara, e-posta, dil, PDF indirme denetimi, gömülü değerlendirme bölümü ve işlevler.
  * @returns {{close: () => void, showRatingThankYou: () => void}|null} Pencereyi kapatma ve teşekkür kartını gösterme tutamacı; numara yoksa `null`.
  */
 export function showSubmissionSuccessNotice(document, {
-    referenceNumber, email = '', locale = 'tr', pdfControl = null, ratingSection = null, onGoToRating, onGoHome, onClose
+    referenceNumber, email = '', locale = 'tr', compact = false, pdfControl = null, ratingSection = null, onGoToRating, onGoHome, onClose
 } = {}) {
     if (!document?.body || !referenceNumber) return null;
     const overlay = document.createElement('div');
-    overlay.className = 'reference-notice-overlay';
+    overlay.className = `reference-notice-overlay${compact ? ' is-popup-overlay' : ''}`;
     overlay.dataset.submissionNotice = 'true';
     overlay.dir = locale === 'ar' ? 'rtl' : 'ltr';
     let closed = false;
@@ -535,10 +569,11 @@ export function showSubmissionSuccessNotice(document, {
         if (closed) return;
         closed = true;
         overlay.remove();
+        releasePage();
         callback?.();
     }
     const { card, showRatingThankYou, closeButton, rateButton } = createSubmissionSuccessCard(document, {
-        referenceNumber, locale, pdfControl, ratingSection,
+        referenceNumber, locale, compact, pdfControl, ratingSection,
         onGoToRating: onGoToRating ? () => close(onGoToRating) : undefined,
         // Düğme ana sayfaya döndürür; Escape yalnız kapatır, böylece arkadaki onay ekranına bakılabilir.
         onGoHome: () => {
@@ -548,6 +583,7 @@ export function showSubmissionSuccessNotice(document, {
         }
     });
     overlay.append(card);
+    const releasePage = holdPageBehind(document);
     document.body.append(overlay);
     (rateButton || closeButton).focus();
     overlay.addEventListener('keydown', (event) => {

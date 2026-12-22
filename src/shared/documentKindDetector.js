@@ -147,7 +147,8 @@ const PASSPORT_MRZ_LINE2_PATTERN = /[A-Z0-9<]{9}\d[A-Z<]{3}\d{6}\d[MFX<]\d{6}\d[
 const VISA_MRZ_LINE1_PATTERN = /(?:^|[\s\n])V[A-Z<][A-Z<]{3}[A-Z<]{2,}<<[A-Z<]{2,}/;
 const ID_MRZ_LINE1_PATTERN = /(?:^|[\s\n])I<TUR[A-Z0-9<]{10,}/;
 const UETS_ADDRESS_PATTERN = /\b15\d{3}-\d{5}-\d{5}\b/;
-const YKN_99_PATTERN = /\b99\d{9}\b/;
+// Yeni verilen YKN'ler 98 ile de başlıyor.
+const YKN_PATTERN = /\b9[89]\d{9}\b/;
 const GCGM_PATTERN = /\bgcgm\d{2}-/i;
 const HEALTH_CIRCULAR_DATE_PATTERN = /\b0?6\s*\/\s*0?6\s*\/\s*2014\b/;
 
@@ -343,7 +344,7 @@ function scoreResidenceCard(ctx) {
         score += 0.22;
         signals.push('fields:residence_card');
     }
-    if (hasRegex(ctx, YKN_99_PATTERN) && hasPhrase(ctx, 'ikamet izni')) {
+    if (hasRegex(ctx, YKN_PATTERN) && hasPhrase(ctx, 'ikamet izni')) {
         score += 0.15;
         signals.push('pattern:ykn_99');
     }
@@ -641,7 +642,7 @@ function scoreResidenceCertificates(ctx) {
         baseScore += 0.08;
         commonSignals.push('source:e_devlet');
     }
-    if (hasRegex(ctx, YKN_99_PATTERN)) {
+    if (hasRegex(ctx, YKN_PATTERN)) {
         commonSignals.push('id:ykn_99');
     }
 

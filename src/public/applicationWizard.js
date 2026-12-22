@@ -1,7 +1,7 @@
 import { ACCOMMODATION_TYPES, DOCUMENT_ANSWER_FIELDS, DOCUMENT_ANSWER_OPTIONS, listRequiredDocumentAnswers, listMissingDocumentAnswers } from '../shared/document-conditions.js';
 import { PUBLIC_MESSAGES, SESSION3_MESSAGES, SUPPORTED_LOCALES } from './i18n/messages.js';
 import { createDraftAutosave } from './draftAutosave.js';
-import { showReferenceNumberNotice, createSubmissionSuccessCard } from './referenceNumberNotice.js';
+import { showReferenceNumberNotice, createSubmissionSuccessCard, showSubmissionSuccessNotice } from './referenceNumberNotice.js';
 import { acknowledgePrivacyNotice, hasAcknowledgedPrivacyNotice } from './privacyNoticeModal.js';
 import { createPhoneField } from './phoneField.js';
 import { createNationalityField } from './nationalityField.js';
@@ -1472,6 +1472,43 @@ function createSubmittedScreen(root, state, messages) {
     return section;
 }
 
+/**
+ * Opens the short Topi window over the completion page right after a successful submit.
+ * The page behind keeps every detail, so closing the window loses nothing.
+ * @param {HTMLElement} root Wizard root.
+ * @param {object} state Wizard state.
+ */
+function openSubmittedPopup(root, state) {
+    const document = root.ownerDocument;
+    const locale = readActiveLocale(document);
+    const messages = readMessages(document);
+    let popup = null;
+    let isRated = false;
+    const ratingSection = typeof state.api?.saveCurrentApplicationRating === 'function'
+        ? createApplicationRatingSection(document, state.api, {
+            compact: true,
+            revealFeedbackOnSelect: true,
+            locale,
+            onSaved: () => {
+                isRated = true;
+                popup?.showRatingThankYou();
+            }
+        })
+        : null;
+    popup = showSubmissionSuccessNotice(document, {
+        referenceNumber: state.application.reference_number,
+        locale,
+        compact: true,
+        pdfControl: createApplicationPdfDownloadControl(document, state.application, messages, 'submission-notice-pdf-control'),
+        ratingSection,
+        onClose: () => {
+            // The page behind was drawn before the rating was given; redraw it so it loads the saved one.
+            if (isRated) renderWizard(root, state);
+            root.querySelector('.application-submission-confirmation')?.focus({ preventScroll: true });
+        }
+    });
+}
+
 function scrollToStart(target) {
     if (typeof target.scrollIntoView !== 'function') return false;
     const view = target.ownerDocument.defaultView;
@@ -2428,8 +2465,11 @@ async function submitApplication(root, state, api) {
     } finally {
         state.isSubmitting = false;
         renderWizard(root, state);
-        // The full-page completion card rendered above is the single success screen; no popup is opened.
-        if (submitted) root.ownerDocument.defaultView?.scrollTo?.({ top: 0, behavior: 'smooth' });
+        // The completion page rendered above stays behind the short window opened here.
+        if (submitted) {
+            root.ownerDocument.defaultView?.scrollTo?.({ top: 0, behavior: 'smooth' });
+            openSubmittedPopup(root, state);
+        }
     }
 }
 
