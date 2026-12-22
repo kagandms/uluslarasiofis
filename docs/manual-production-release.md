@@ -320,6 +320,19 @@ The code-only baseline advanced to `68b7fa270ab76f417a6f228e2fc8c87dcf4f94f6` (t
 Validation status: the baseline records the reviewed source boundary only; it does not prove live artifact equality
 or rollback safety.
 
+## Document re-upload mail configuration evidence
+
+Dated 22 December 2026. The owner asked, in the session conversation, for the Cloudflare mail setup to be completed.
+The following were added to the live `goc` Worker in the Cloudflare dashboard (Production only): the `EMAIL` "Send email"
+binding and the variables `MAIL_SENDER_ADDRESS`, `MAIL_REPLY_TO` and `RESUBMISSION_MAIL_ENABLED` = `true`. The dashboard
+showed all four afterwards. `wrangler.jsonc` declares the same values under `env.production`; migrations, secrets and cron
+triggers did not change.
+
+The code-only baseline advanced to `38c2bed30a26f42fea1607f1283cd239670704ef` (the reviewed source that contains this
+configuration). Validation status: the baseline records the reviewed source boundary only; it does not prove live artifact
+equality or rollback safety. Real mail delivery has not been tested yet, and no preflight has run for the candidate that
+carries this baseline.
+
 ## Workers AI binding (chatbot)
 
 Dated 2026-11-23. The Workers AI binding (`AI`) is **not** created or updated by the release
