@@ -10,6 +10,7 @@ import {
     renderStudentDocumentRequirements
 } from '../src/public/applicationWizard.js';
 import { PUBLIC_MESSAGES, SESSION3_MESSAGES, SUPPORTED_LOCALES } from '../src/public/i18n/messages.js';
+import { acknowledgePrivacyNotice } from '../src/public/privacyNoticeModal.js';
 import { readIstanbulDate } from '../src/shared/age.js';
 
 const TEST_PRIVACY_NOTICE = Object.freeze({
@@ -2622,5 +2623,49 @@ test('document cards place status, filename, upload control, and secondary previ
     assert.equal(secondaryChildren.length, 2);
     assert.equal(secondaryChildren[0].dataset.action, 'document-preview');
     assert.equal(secondaryChildren[1].dataset.action, 'document-delete');
+    document.defaultView.close();
+});
+
+function recordScrollTargets(document) {
+    const targets = [];
+    document.defaultView.HTMLElement.prototype.scrollIntoView = function scrollIntoView(options) {
+        targets.push({ className: this.className, block: options.block });
+    };
+    return targets;
+}
+
+test('opening a new application scrolls to its fields only after the privacy notice was acknowledged', async () => {
+    for (const acknowledged of [true, false]) {
+        const document = new JSDOM('<!doctype html><html lang="tr"><body><section></section></body></html>', { url: 'https://portal.example.test/basvuru/?new=1' }).window.document;
+        const root = document.querySelector('section');
+        const targets = recordScrollTargets(document);
+        if (acknowledged) acknowledgePrivacyNotice(document.defaultView);
+        await initializeApplicationWizard(root, {
+            async readCurrentApplication() { throw Object.assign(new Error('No current session.'), { code: 'APPLICATION_SESSION_REQUIRED' }); }
+        }, { startNewApplication: true });
+        assert.deepEqual(targets, acknowledged ? [{ className: 'application-step-fields', block: 'start' }] : []);
+        assert.ok(root.querySelector('.application-privacy-notice'), 'the notice stays on the page');
+        assert.equal(document.activeElement, document.body, 'no field is focused, so no phone keyboard opens');
+        document.dispatchEvent(new document.defaultView.Event('public:locale-changed'));
+        assert.equal(targets.length, acknowledged ? 1 : 0, 'later re-renders never move the page');
+        document.defaultView.close();
+    }
+});
+
+test('the second step scrolls to its fields with focus on its heading, while an error keeps the focus on the error', async () => {
+    const { document, root, state, api } = await createFingerprintWizard('registered', 'FP-A/42');
+    root.querySelector('[data-action="previous"]').click();
+    const targets = recordScrollTargets(document);
+    await submitWizard(root);
+    assert.equal(state.step, 1);
+    assert.deepEqual(targets, [{ className: 'application-step-fields', block: 'start' }]);
+    assert.equal(document.activeElement.tagName, 'H2');
+
+    api.readCurrentStudentDocumentRequirements = async () => { throw Object.assign(new Error('Load failed.'), { code: 'SERVER_ERROR' }); };
+    targets.length = 0;
+    await submitWizard(root);
+    assert.equal(state.step, 1);
+    assert.equal(document.activeElement.getAttribute('role'), 'alert');
+    assert.deepEqual(targets, []);
     document.defaultView.close();
 });

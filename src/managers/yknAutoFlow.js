@@ -56,7 +56,7 @@ function faceErrorMessage(errorCode) {
  * @param {() => string} deps.getGender - Kırpıcıdaki seçili cinsiyet değerini döndürür.
  * @param {() => void} deps.submit - Kırpıcıdaki YÖKSİS'e aktarım düğmesini tetikler.
  * @param {(message: string, level: string) => void} deps.report - Durum mesajını kullanıcıya bildirir.
- * @returns {{ start: (passportNo: string, options?: { force?: boolean }) => boolean, onSearchDone: (student?: object | null) => void, onYoksisReady: () => void, onCropperReady: (ctx?: object) => Promise<void>, cancel: (reason?: string) => void, isActive: () => boolean }} Durum makinesi API'si.
+ * @returns {{ start: (passportNo: string, options?: { force?: boolean }) => boolean, onSearchDone: (student?: object | null) => void, onYoksisReady: () => void, retryYoksis: () => boolean, onCropperReady: (ctx?: object) => Promise<void>, cancel: (reason?: string) => void, isActive: () => boolean }} Durum makinesi API'si.
  */
 export function createYknAutoFlow(deps) {
     let state = 'IDLE';
@@ -179,6 +179,18 @@ export function createYknAutoFlow(deps) {
         } catch {
             cancel('Bilgi alma ve kırpıcı açma adımı başlatılamadı. Lütfen düğmeye elle tıklayın.');
         }
+    }
+
+    /**
+     * YÖKSİS belge sorgusu durduktan sonra düzeltilen tarihle zinciri aynı öğrenci için sürdürür.
+     * @returns {boolean} Zincir yeniden YÖKSİS yanıtını beklemeye başladıysa `true`.
+     */
+    function retryYoksis() {
+        if (state !== 'STOPPED' || (!forced && !safeEnabled())) return false;
+        runId += 1;
+        state = 'ACCEPTANCE';
+        safeReport('Son giriş tarihi güncellendi; YÖKSİS araması yeniden deneniyor.', 'info');
+        return true;
     }
 
     async function onCropperReady(ctx = {}) {
@@ -373,6 +385,7 @@ export function createYknAutoFlow(deps) {
         start,
         onSearchDone,
         onYoksisReady,
+        retryYoksis,
         onCropperReady,
         cancel,
         isActive

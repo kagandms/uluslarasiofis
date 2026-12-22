@@ -308,6 +308,8 @@ a { color: inherit; }
 .tracking-lookup-form input, .physical-tracking-form input { width: 100%; min-height: 2.8rem; padding: 0.6rem 0.75rem; border: 1px solid #cbd0d8; border-radius: 0.55rem; background: #fff; color: inherit; font: inherit; }
 .tracking-lookup-form input:focus-visible, .physical-tracking-form input:focus-visible { outline: 2px solid #8b0000; outline-offset: 2px; }
 .tracking-feedback { padding: 0.75rem 1rem; border-radius: 0.55rem; font-weight: 600; overflow-wrap: anywhere; word-break: break-word; line-height: 1.5; }
+.tracking-documents-section.tracking-requested-documents { border: 2px solid #ffb84d; background: #fff8e6; }
+.tracking-requested-documents h2 { color: #8c5800; }
 .tracking-feedback[data-feedback-type="warning"] { background: #fff8e6; color: #8c5800; border: 1px solid #ffd580; }
 .tracking-feedback[data-feedback-type="error"] { background: #fdf2f2; color: #9b1c1c; border: 1px solid #f8b4b4; }
 .tracking-details { display: grid; grid-template-columns: minmax(9rem, 0.4fr) minmax(0, 1fr); gap: 0.5rem 1rem; margin: 0; }

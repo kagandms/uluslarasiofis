@@ -9,6 +9,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { JSDOM } from 'jsdom';
+import { LAST_ENTRY_PANEL_HTML, continueWithLastEntryDate } from './helpers/ykn-last-entry-date.js';
 
 const testDirectory = dirname(fileURLToPath(import.meta.url));
 const projectRoot = resolve(testDirectory, '..');
@@ -48,6 +49,7 @@ const PORTAL_FIXTURE_HTML = `<!doctype html>
             </div>
             <button type="button" id="btn-ykn-one-click" style="display:none">Tek Tık</button>
             <button type="button" id="btn-ykn-crop-photo" style="display:none">Kırp</button>
+            ${LAST_ENTRY_PANEL_HTML}
             <div id="ykn-pro-actions" style="display:none">
                 <button type="button" id="btn-read-acceptance">1. Kabul Mektubu</button>
                 <button type="button" id="btn-copy">2. Bilgileri Al</button>
@@ -327,7 +329,7 @@ test('contract: index.css visually hides #passport-cropper-modal while keeping l
     assert.ok(authIdx !== -1 && yknInitIdx > authIdx, 'initYknManager must run on DOMContentLoaded after staffAuthReady');
 });
 
-test('(b) silent run sets silent flag, keeps view-ykn hidden, hides cropper visually, and clears flag on DONE without navigating', async () => {
+test('(b) silent run stays hidden until the last entry date is needed, hides cropper visually, and clears flag on DONE', async () => {
     const env = createSilentTestEnvironment({
         storageEntries: { 'ykn-auto-flow-v1': 'false' },
         detectedFaces: [{ boundingBox: { x: 120, y: 90, width: 140, height: 180 } }]
@@ -364,6 +366,11 @@ test('(b) silent run sets silent flag, keeps view-ykn hidden, hides cropper visu
             }
         });
 
+        // The date can only be entered on the YKN screen, so the silent run reveals it once.
+        assert.equal(env.getYknNavClicks(), 1);
+        assert.equal(env.document.getElementById('view-ykn').hidden, false);
+        assert.ok(env.statusEvents.some((ev) => ev.state === 'RUNNING' && /son giriş tarihini/.test(ev.message)));
+        continueWithLastEntryDate(env.document);
         const transferMsg = env.postedMessages.find((m) => m?.payload?.action === 'TRANSFER_TO_YOKSIS');
         assert.ok(transferMsg);
         env.sendExtensionMessage({
@@ -386,11 +393,11 @@ test('(b) silent run sets silent flag, keeps view-ykn hidden, hides cropper visu
             docSilent: 'true'
         });
 
-        // Flag cleared on DONE, no YKN navigation, FILL_YOKSIS_FORM dispatched
+        // Flag cleared on DONE, no further YKN navigation, FILL_YOKSIS_FORM dispatched
         assert.equal(env.document.documentElement.dataset.yknSilent, undefined);
         assert.equal(env.document.documentElement.hasAttribute('data-ykn-silent'), false);
-        assert.equal(env.getYknNavClicks(), 0);
-        assert.equal(env.document.getElementById('view-ykn').hidden, true);
+        assert.equal(env.getYknNavClicks(), 1);
+        assert.equal(env.document.getElementById('view-ykn').hidden, false);
         assert.ok(env.postedMessages.some((m) => m?.payload?.action === 'FILL_YOKSIS_FORM'));
 
         const modal = env.document.getElementById('passport-cropper-modal');
@@ -460,6 +467,7 @@ test('(b) silent run clears flag and clicks YKN nav button on STOPPED (search fa
                 }
             });
 
+            continueWithLastEntryDate(env.document);
             const transferMsg = env.postedMessages.find((m) => m?.payload?.action === 'TRANSFER_TO_YOKSIS');
             env.sendExtensionMessage({
                 type: 'RESPONSE',
@@ -474,7 +482,7 @@ test('(b) silent run clears flag and clicks YKN nav button on STOPPED (search fa
             assert.match(terminalStatus.message, /elle kırpın/);
 
             assert.equal(env.document.documentElement.dataset.yknSilent, undefined);
-            assert.equal(env.getYknNavClicks(), 1);
+            assert.equal(env.getYknNavClicks(), 2); // once for the date, once on STOPPED
             assert.equal(env.document.getElementById('view-ykn').hidden, false);
 
             // Cropper remains open so staff can crop manually, and is no longer hidden

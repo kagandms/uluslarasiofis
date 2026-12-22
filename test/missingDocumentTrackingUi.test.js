@@ -81,6 +81,7 @@ for (const locale of ['tr', 'en', 'ru', 'tk', 'ar']) {
 
             const block = root.querySelector('[data-missing-documents-block="true"]');
             assert.ok(block);
+            assert.equal(block, root.firstElementChild, 'missing documents are asked for before the application details');
             assert.equal(block.dir, locale === 'ar' ? 'rtl' : 'ltr');
             assert.equal(block.querySelector('.tracking-missing-documents-title')?.textContent, MISSING_DOCUMENT_MESSAGES[locale].missingDocumentsTitle);
             assert.equal(block.querySelector('.tracking-missing-documents-body')?.textContent, MISSING_DOCUMENT_MESSAGES[locale].missingDocumentsBody);

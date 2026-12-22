@@ -117,6 +117,17 @@ test('extension audit events require the originating scan and identity-bound bou
     assert.equal(security.isValidYoksisAuditEvent({ ...validRecord, data: { ...validRecord.data, result: { ...validRecord.data.result, identity: { ...validRecord.data.result.identity, applicationNumber: '2026-00-0000002' } } } }), false);
 });
 
+test('YÖKSİS transfer accepts only a real, past or present ISO last entry date', () => {
+    const security = evaluateScript(portalSecuritySource, 'YKN_PORTAL_SECURITY');
+    const request = { source: 'IKAMET_PORTAL', action: 'TRANSFER_TO_YOKSIS', requestId: 'transfer-1', data: { yoksisId: 'AB-123-CD' } };
+
+    assert.equal(security.isValidPortalMessage(request), true, 'date stays optional for the unchanged YÖKSİS flow');
+    assert.equal(security.isValidPortalMessage({ ...request, lastEntryDate: '2025-11-05' }), true);
+    for (const lastEntryDate of ['', '05.11.2025', '2025-02-31', `${new Date().getFullYear() + 1}-01-01`, 20251105, null]) {
+        assert.equal(security.isValidPortalMessage({ ...request, lastEntryDate }), false, String(lastEntryDate));
+    }
+});
+
 test('extension accepts Apply events only from the Apply applications origin', () => {
     const security = evaluateScript(portalSecuritySource, 'YKN_PORTAL_SECURITY');
 

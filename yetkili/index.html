@@ -490,6 +490,17 @@
                                     </div>
                                 </div>
 
+                                <!-- YÖKSİS'e geçmeden önce istenen son giriş tarihi -->
+                                <div id="ykn-last-entry-panel" hidden style="border: 1px solid var(--accent); border-radius: 10px; padding: 14px; margin-top: 10px;">
+                                    <label for="ykn-last-entry-date" style="display: block; font-size: 0.9rem; font-weight: 600; margin-bottom: 4px; color: var(--text-primary);">Türkiye’ye son giriş tarihi</label>
+                                    <p style="margin: 0 0 8px; font-size: 0.78rem; color: var(--text-secondary);">Pasaporttaki en son giriş damgasına bakıp yazın.</p>
+                                    <div style="display: flex; gap: 10px;">
+                                        <input type="text" id="ykn-last-entry-date" class="glass-input" placeholder="GG.AA.YYYY" inputmode="numeric" autocomplete="off" aria-describedby="ykn-last-entry-error" style="flex: 1; min-width: 0; padding: 0.7rem;">
+                                        <button type="button" id="btn-ykn-last-entry-continue" class="btn btn-primary">Devam et</button>
+                                    </div>
+                                    <p id="ykn-last-entry-error" role="alert" style="margin: 6px 0 0; font-size: 0.82rem; font-weight: 600; color: var(--danger);"></p>
+                                </div>
+
                                 <!-- Eklentiyle Birebir 2 Tuşlu Modern İşlem Alanı -->
                                 <div class="ykn-pro-actions" id="ykn-pro-actions" style="display: none; gap: 10px; margin-top: 12px;">
                                     <button type="button" id="btn-read-acceptance" class="btn btn-primary" style="width: 100%; padding: 12px 16px; font-size: 0.95rem; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 10px; border-radius: 8px;">

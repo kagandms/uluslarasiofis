@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { JSDOM } from 'jsdom';
+import { LAST_ENTRY_PANEL_HTML, continueWithLastEntryDate } from './helpers/ykn-last-entry-date.js';
 
 const PORTAL_FIXTURE_HTML = `<!doctype html>
 <html>
@@ -37,7 +38,8 @@ const PORTAL_FIXTURE_HTML = `<!doctype html>
             <input type="radio" name="ykn-medeni-hal" id="ykn-medeni-bekar" value="Bekar" />
             <input type="radio" name="ykn-medeni-hal" id="ykn-medeni-evli" value="Evli" />
         </div>
-        <div id="ykn-pro-actions" style="display:none">
+        ${LAST_ENTRY_PANEL_HTML}
+            <div id="ykn-pro-actions" style="display:none">
             <button type="button" id="btn-read-acceptance">1. Kabul Mektubu</button>
             <button type="button" id="btn-copy">2. Bilgileri Al</button>
         </div>
@@ -338,6 +340,7 @@ test('yknManager rotates 90-degree passport page, reloads cropper upright, crops
             }
         });
 
+        continueWithLastEntryDate(window.document);
         const transferMsg = postedMessages.find((m) => m?.payload?.action === 'TRANSFER_TO_YOKSIS');
         assert.ok(transferMsg, 'TRANSFER_TO_YOKSIS gönderilmeli');
 

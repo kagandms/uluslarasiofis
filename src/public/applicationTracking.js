@@ -355,7 +355,7 @@ function readApplicationStatusLabel(messages, status) {
     return messages[`applicationStatus_${status}`] || messages.trackingStatusUnknown;
 }
 
-function createApplicationSummary(document, application, messages, locale, missingDocUploadContext = null) {
+function createApplicationSummary(document, application, messages, locale) {
     const section = document.createElement('section');
     const details = document.createElement('dl');
     section.className = 'tracking-summary';
@@ -378,22 +378,25 @@ function createApplicationSummary(document, application, messages, locale, missi
         if (value) appendDetail(document, details, messages[label], value);
     });
     section.append(details);
-    if (hasMissingDocumentsPayload(application.missingDocuments)) {
-        section.append(createMissingDocumentsBlock(document, application.missingDocuments, locale, missingDocUploadContext));
-    } else if (application.status === 'sent_to_migration' && application.migration_missing_documents === true) {
-        const noticeText = formatMigrationMissingNotice(
-            messages.trackingMigrationMissingDocuments,
-            messages.trackingMigrationMissingDocumentsWithDeadline,
-            application.migration_missing_deadline
-        );
-        if (noticeText) {
-            const notice = createTextElement(document, 'p', 'tracking-feedback tracking-migration-missing-notice', noticeText);
-            notice.dataset.feedbackType = 'warning';
-            notice.setAttribute('role', 'status');
-            section.append(notice);
-        }
-    }
     return section;
+}
+
+/** Returns the missing-documents block, or the shorter Göç notice, that must be seen before the application details. */
+function createMissingDocumentsAttention(document, application, messages, locale, missingDocUploadContext) {
+    if (hasMissingDocumentsPayload(application.missingDocuments)) {
+        return createMissingDocumentsBlock(document, application.missingDocuments, locale, missingDocUploadContext);
+    }
+    if (application.status !== 'sent_to_migration' || application.migration_missing_documents !== true) return null;
+    const noticeText = formatMigrationMissingNotice(
+        messages.trackingMigrationMissingDocuments,
+        messages.trackingMigrationMissingDocumentsWithDeadline,
+        application.migration_missing_deadline
+    );
+    if (!noticeText) return null;
+    const notice = createTextElement(document, 'p', 'tracking-feedback tracking-migration-missing-notice', noticeText);
+    notice.dataset.feedbackType = 'warning';
+    notice.setAttribute('role', 'status');
+    return notice;
 }
 
 function createDocumentList(document, documents, messages, allowFilename, replacementDocuments, onReplacementComplete, onSessionFailure, replacementCompleted, showOwnerAccessLink) {
@@ -524,15 +527,35 @@ function renderTracking(root, state, locale, submitLookup) {
     const lowerReplacementDocuments = (state.replacementDocuments || []).filter(
         (entry) => entry?.mode !== 'missing_document_case' && !missingDocUploadableCodes.has(entry?.code)
     );
-    const summary = createApplicationSummary(document, state.payload.application, messages, locale, missingDocUploadContext);
+    // Re-requested documents are asked for above everything else; those already uploadable inside the
+    // missing-documents block stay only there, so no document can be uploaded from two places.
+    const requestedDocuments = (state.payload.documents || []).filter((item) => !missingDocEligibilityByCode.has(item.code)
+        && (item.status === 'resubmission_required' || lowerReplacementDocuments.some((entry) => entry.code === item.code)));
+    const remainingDocuments = (state.payload.documents || []).filter((item) => !requestedDocuments.includes(item));
+    const summary = createApplicationSummary(document, state.payload.application, messages, locale);
     const applicationPdf = state.kind === 'ready' && state.payload.application.status !== 'draft'
         && typeof state.readPdfApplication === 'function'
         ? createApplicationPdfDownloadControl(document, state.payload.application, messages, '', {
             resolveApplication: state.readPdfApplication
         }) : null;
-    const documentList = createDocumentList(document, state.payload.documents, messages, state.kind === 'ready',
+    const createList = (documents) => createDocumentList(document, documents, messages, state.kind === 'ready',
         lowerReplacementDocuments, state.onReplacementComplete, state.onSessionFailure, state.replacementCompleted,
         state.kind === 'publicReady');
+    const content = [];
+    if (requestedDocuments.length > 0) {
+        const requestedSection = createList(requestedDocuments);
+        requestedSection.classList.add('tracking-requested-documents');
+        requestedSection.dataset.requestedDocuments = 'true';
+        requestedSection.querySelector('h2').textContent = messages.applicationStatus_resubmission_required;
+        content.push(requestedSection);
+    }
+    const missingDocumentsAttention = createMissingDocumentsAttention(
+        document, state.payload.application, messages, locale, missingDocUploadContext
+    );
+    if (missingDocumentsAttention) content.push(missingDocumentsAttention);
+    content.push(summary);
+    if (applicationPdf) content.push(applicationPdf);
+    if (remainingDocuments.length > 0 || requestedDocuments.length === 0) content.push(createList(remainingDocuments));
     if (state.replacementSuccess) {
         const successNotice = document.createElement('div');
         successNotice.className = 'tracking-success-banner';
@@ -540,10 +563,9 @@ function renderTracking(root, state, locale, submitLookup) {
         successNotice.setAttribute('aria-live', 'polite');
         const successText = createTextElement(document, 'p', 'tracking-message tracking-message-success', messages.resubmissionUploadComplete);
         successNotice.append(successText);
-        root.replaceChildren(successNotice, summary, ...(applicationPdf ? [applicationPdf] : []), documentList);
-    } else {
-        root.replaceChildren(summary, ...(applicationPdf ? [applicationPdf] : []), documentList);
+        content.unshift(successNotice);
     }
+    root.replaceChildren(...content);
 }
 
 /**
@@ -617,8 +639,9 @@ function renderPhysicalResult(root, payload, locale) {
     const messages = PHYSICAL_RECEIPT_MESSAGES[locale] || PHYSICAL_RECEIPT_MESSAGES.tr;
     const panel = document.createElement('section');
     panel.className = 'tracking-state physical-tracking-panel';
+    const heading = createTextElement(document, 'h2', '', messages.heading);
     panel.append(
-        createTextElement(document, 'h2', '', messages.heading),
+        heading,
         createTextElement(document, 'p', '', payload.tracking_reference),
         createTextElement(document, 'p', '', messages[payload.office_status] || messages.error),
         createTextElement(document, 'p', '', payload.application_date)
@@ -628,7 +651,7 @@ function renderPhysicalResult(root, payload, locale) {
             createTextElement(document, 'p', '', payload.rejection_reason));
     }
     if (hasMissingDocumentsPayload(payload.missingDocuments)) {
-        panel.append(createMissingDocumentsBlock(document, payload.missingDocuments, locale));
+        heading.after(createMissingDocumentsBlock(document, payload.missingDocuments, locale));
     } else if (payload.office_status === 'sent_to_migration' && payload.migration_missing_documents === true) {
         const noticeText = formatMigrationMissingNotice(
             messages.migrationMissingDocuments,
@@ -639,7 +662,7 @@ function renderPhysicalResult(root, payload, locale) {
             const notice = createTextElement(document, 'p', 'tracking-feedback tracking-migration-missing-notice', noticeText);
             notice.dataset.feedbackType = 'warning';
             notice.setAttribute('role', 'status');
-            panel.append(notice);
+            heading.after(notice);
         }
     }
     root.replaceChildren(panel);

@@ -374,6 +374,10 @@ function createBackgroundHarness(mainResult, searchResult, options = {}) {
                     callback({ ready: true, pageKind: 'yoksis', url: targetTab.url });
                     return;
                 }
+                if (options.liveTarget && ['searchWithId', 'GET_YOKSIS_FORM_STATE', 'WAIT_YOKSIS_FORM'].includes(message.action)) {
+                    void optionsForTarget.send(message).then(callback);
+                    return;
+                }
                 if (message.action === 'searchWithId') {
                     callback(searchResult);
                     return;
@@ -2690,5 +2694,168 @@ test('manual YÖKSİS fill succeeds without prior completion notification or bou
         assert.equal(target.dom.window.document.getElementById('student-surname').value, 'STUDENT');
     } finally {
         target.close();
+    }
+});
+
+// Ekran düzeni 22.12.2026 tarihli YÖKSİS ekranından alındı; "Belge Sorgula" sonrasındaki yanıtlar varsayımdır.
+const DOCUMENT_QUERY_NOTICE = 'Kabul mektubundaki belge numarası ve uyruk \'Belge Sorgula\' bölümüne aktarıldı. Belge düzenleyen ülkeyi kontrol edip ülkeye giriş tarihini girdikten sonra \'Belge Sorgula\' butonuna basınız. Öğrencinin kimlik ve belge bilgileri yalnızca belge sorgulamasıyla doldurulur.';
+
+function createDocumentQueryTarget(options = {}) {
+    const field = (label, id) => `<td>${label}</td><td><input id="${id}" disabled></td>`;
+    const dateRow = options.stackedDate
+        ? '<tr><td><span>Ülkeye Giriş Tarihi</span></td></tr><tr><td><span class="z-datebox"><input id="entry"></span></td></tr>'
+        : options.missingDate ? '' : '<tr><td><span>Ülkeye Giriş Tarihi</span></td><td><span class="z-datebox"><input id="entry"></span></td></tr>';
+    const target = createContentHarness(`<div class="z-window-embedded"><table><tr><td>
+        <table><tr><td>Kabul Mektup Id</td><td><input id="code" title="Kabul Mektup Id"></td></tr>
+            <tr><td><button id="search" type="button">Kabul Mektup Id İle Ara</button></td></tr></table>
+        <fieldset><legend>Belge Sorgula (Pasaport ile Giriş Bilgisi Sorgulama)</legend><table>
+            <tr><td>Belge No</td><td><input id="query-number"></td></tr>
+            <tr><td>Belge Düzenleyen Ülke</td><td><input id="query-country"></td></tr>${dateRow}
+            <tr><td><button id="query" type="button">Belge Sorgula</button></td></tr></table></fieldset></td>
+        <td><fieldset><legend>Öğrenci Bilgileri</legend><table>
+            <tr>${field('Adı', 'first')}${field('Soyadı', 'last')}</tr><tr>${field('Anne Adı', 'mother')}${field('Belge No', 'passport')}</tr>
+        </table><button id="save" type="button">Kaydet</button></fieldset></td></tr></table></div>`, 'https://yoksis.yok.gov.tr/menu/menu.zul');
+    const { window } = target.dom;
+    const { document } = window;
+    const listeners = new Set();
+    const clicks = { search: 0, query: 0, save: 0, notice: 0 };
+    const serverDates = [];
+    const openDialog = (text) => {
+        document.body.insertAdjacentHTML('beforeend', `<div class="z-messagebox-window z-window-highlighted" role="dialog"><div class="z-window-header">Bilgi</div>
+            <div class="z-window-content"><div class="z-messagebox"><span class="z-label">${text}</span></div><button class="ok" type="button">Tamam</button></div></div>`);
+    };
+    const fillStudent = (student) => {
+        for (const [id, value] of Object.entries(student)) document.getElementById(id).value = value;
+        if (!options.lockedAfterQuery) for (const id of Object.keys(student)) document.getElementById(id).disabled = false;
+    };
+    const handlers = {
+        search() {
+            clicks.search += 1;
+            document.getElementById('query-number').value = 'SYNTHETIC-PASSPORT';
+            document.getElementById('query-country').value = 'SYNTHETIC-COUNTRY';
+            setTimeout(() => openDialog(DOCUMENT_QUERY_NOTICE), options.noticeDelayMs || 0);
+        },
+        query() { clicks.query += 1; options.onQuery({ openDialog, fillStudent }); },
+        save() { clicks.save += 1; }
+    };
+    const respond = (work) => window.setTimeout(() => {
+        work();
+        for (const listener of [...listeners]) listener.onResponse();
+    }, 5);
+    const dispatch = (id) => respond(handlers[id]);
+    const closeDialog = (button) => respond(() => { clicks.notice += 1; button.closest('[role="dialog"]')?.remove(); });
+    window.zk = { Desktop: { all: {} }, Widget: { $: (element) => {
+        if (element?.id === 'entry') return {
+            getFormat: () => options.dateFormat || 'dd.MM.yyyy',
+            coerceFromString_: (text) => options.parseDate ? options.parseDate(text) : ({ parsedFrom: text }),
+            fire(name, data) {
+                respond(() => {
+                    serverDates.push({ name, ...data });
+                    if (options.rejectDate) element.closest('.z-datebox').insertAdjacentHTML('beforeend', '<span class="z-errorbox">x</span>');
+                });
+            }
+        };
+        if (handlers[element?.id]) return { fire: () => dispatch(element.id) };
+        if (element?.classList?.contains('ok')) return { fire: () => closeDialog(element) };
+        return null;
+    } } };
+    window.zAu = { processing: () => false, getAuRequests: () => [], sendNow() {} };
+    window.zWatch = { listen: ({ onResponse }) => listeners.add(onResponse), unlisten: ({ onResponse }) => listeners.delete(onResponse) };
+    // Content script yalıtılmış dünyada çalışır; ZK'ye değil DOM tıklamasına dayanan yolu da aynı işleyiciye bağla.
+    for (const id of Object.keys(handlers)) document.getElementById(id).addEventListener('click', () => dispatch(id));
+    return { ...target, document, clicks, serverDates, background: createBackgroundHarness({}, {}, { targetHarness: target, liveTarget: true }) };
+}
+
+const DOCUMENT_QUERY_REQUEST = {
+    source: 'IKAMET_PORTAL', action: 'TRANSFER_TO_YOKSIS', requestId: 'document-query', lastEntryDate: '2025-11-05',
+    data: { yoksisId: '821-EC2-34', firstName: 'SYNTHETIC', lastName: 'STUDENT', passportNo: 'SYNTHETIC-PASSPORT' }
+};
+const SYNTHETIC_RECORD = { first: 'SYNTHETIC', last: 'STUDENT', mother: 'MOTHER', passport: 'SYNTHETIC-PASSPORT' };
+
+for (const [name, options] of [
+    ['alanlar açılır', {}],
+    ['kimlik alanları kilitli dolar', { lockedAfterQuery: true }],
+    ['bilgi penceresi geç gelir', { noticeDelayMs: 1_900 }],
+    ['tarih etiketi kutunun üstündedir', { stackedDate: true }],
+    ['tarih kutusu eğik çizgi kullanır', { dateFormat: 'dd/MM/yyyy' }]
+]) {
+    test(`belge sorgusu: pencere kapatılır, tarih yazılır, sorgu bir kez gönderilir (${name})`, async () => {
+        const page = createDocumentQueryTarget({ ...options, onQuery: ({ fillStudent }) => fillStudent(SYNTHETIC_RECORD) });
+        try {
+            const response = await page.background.send(DOCUMENT_QUERY_REQUEST);
+
+            assert.equal(response.success, true, JSON.stringify(response));
+            assert.equal(response.formReady, true);
+            assert.deepEqual(page.clicks, { search: 1, query: 1, save: 0, notice: 1 });
+            assert.equal(page.serverDates.length, 1);
+            assert.equal(page.serverDates[0].value, options.dateFormat ? '05/11/2025' : '05.11.2025');
+        } finally { page.close(); }
+    });
+}
+
+test('belge sorgusu: YÖKSİS kayıt bulamazsa mesajı aynen döner ve arama yinelenmez', async () => {
+    const page = createDocumentQueryTarget({ onQuery: ({ openDialog }) => openDialog('Girilen bilgilere ait giriş kaydı bulunamadı.') });
+    try {
+        const response = await page.background.send(DOCUMENT_QUERY_REQUEST);
+
+        assert.equal(response.success, false);
+        assert.equal(response.code, 'YOKSIS_DOCUMENT_QUERY_FAILED');
+        assert.equal(response.error, 'YÖKSİS: Girilen bilgilere ait giriş kaydı bulunamadı.');
+        assert.equal(page.clicks.search, 1);
+        assert.equal(page.clicks.query, 1);
+        assert.equal(page.clicks.save, 0);
+    } finally { page.close(); }
+});
+
+test('belge sorgusu: başka öğrencinin kaydı gelirse zincir durur', async () => {
+    const page = createDocumentQueryTarget({ onQuery: ({ fillStudent }) => fillStudent({ first: 'OTHER', last: 'PERSON', mother: 'X', passport: 'OTHER-PASSPORT' }) });
+    try {
+        const response = await page.background.send(DOCUMENT_QUERY_REQUEST);
+
+        assert.equal(response.success, false);
+        assert.match(response.error, /eşleşmeyen/);
+        assert.equal(page.clicks.search, 1);
+    } finally { page.close(); }
+});
+
+for (const [name, options, request, pattern] of [
+    ['tarih gönderilmediyse', {}, { lastEntryDate: undefined }, /son giriş tarihini istiyor/],
+    ['tarih alanı bulunamazsa', { missingDate: true }, {}, /alanı bulunamadı/],
+    ['YÖKSİS tarihi reddederse', { rejectDate: true }, {}, /kabul etmedi/],
+    ['YÖKSİS günü ve ayı ters okursa', { parseDate: () => new Date(2025, 4, 11) }, {}, /kabul etmedi/],
+    ['tarih kutusunun biçimi doğrulanamazsa', { dateFormat: 'MM/dd/yyyy' }, {}, /kabul etmedi/]
+]) {
+    test(`belge sorgusu: ${name} "Belge Sorgula"ya basılmaz`, async () => {
+        const page = createDocumentQueryTarget({ ...options, onQuery: () => {} });
+        try {
+            const response = await page.background.send({ ...DOCUMENT_QUERY_REQUEST, ...request });
+
+            assert.equal(response.success, false);
+            assert.equal(response.code, 'YOKSIS_DOCUMENT_QUERY_FAILED');
+            assert.match(response.error, pattern);
+            assert.equal(page.clicks.search, 1);
+            assert.equal(page.clicks.query, 0);
+        } finally { page.close(); }
+    });
+}
+
+test('belge sorgusu: soldaki Belge No alanının dolması öğrenci formu sayılmaz', async () => {
+    const page = createDocumentQueryTarget({ onQuery: () => {} });
+    try {
+        page.document.querySelectorAll('legend')[1].remove();
+        page.document.getElementById('query-number').value = 'SYNTHETIC-PASSPORT';
+        const response = await page.send({ action: 'WAIT_YOKSIS_FORM', requestId: 'left-box', timeoutMs: 400,
+            expectedStudent: { passportNo: 'SYNTHETIC-PASSPORT' } });
+
+        assert.equal(response.formReady, false);
+    } finally { page.close(); }
+});
+
+test('belge sorgusu: giriş tarihi günlüğe ve geçici öğrenci verisine yazılmaz', () => {
+    for (const source of [backgroundSource, contentSource, zkControlsSource]) {
+        for (const call of source.match(/console\??\.\w+\??\.?\([^;]*;/g) || []) {
+            assert.doesNotMatch(call, /lastEntryDate|entryDate|dateInput/);
+        }
+        assert.doesNotMatch(source, /storage\.\w+\.set\([^;]*lastEntryDate/);
     }
 });

@@ -166,6 +166,40 @@ async function readApplicationRowsByIds(database, pageRowsSql, ids) {
     return ids.map((id) => rowsById.get(id)).filter(Boolean);
 }
 
+/** Statuses in which staff can still approve or re-request a document. */
+const DOCUMENT_REVIEW_STATUSES = Object.freeze(['under_review', 'resubmission_required']);
+const FINISHED_STATUSES = Object.freeze(['draft', 'completed', 'cancelled', 'rejected']);
+
+/**
+ * Adds `student_document_uploaded_at` to the rows whose student uploaded a requested document that staff has not
+ * reviewed yet. One query covers the whole page, and rows untouched since submission are never looked up, so the
+ * list stays cheap in D1 reads. Where documents can no longer be reviewed, only uploads of a still open
+ * missing-documents case count, so closing that case clears the mark.
+ */
+async function withPendingStudentUploads(database, rows) {
+    const candidates = rows.flatMap((row) => {
+        if (!row.submitted_at || row.updated_at === row.submitted_at || FINISHED_STATUSES.includes(row.status)) return [];
+        if (DOCUMENT_REVIEW_STATUSES.includes(row.status)) return [{ id: row.id, after: row.submitted_at }];
+        return row.missing_document_case_id ? [{ id: row.id, after: row.missing_document_opened_at }] : [];
+    });
+    if (candidates.length === 0) return rows;
+    const result = await database.prepare(`
+        SELECT records.application_id, MAX(revisions.uploaded_at) AS uploaded_at
+        FROM json_each(?) AS candidate
+        CROSS JOIN document_records AS records
+        CROSS JOIN document_revisions AS revisions
+        WHERE records.application_id = json_extract(candidate.value, '$.id')
+          AND records.review_status = 'pending'
+          AND revisions.document_record_id = records.id AND revisions.is_current = 1
+          AND revisions.submitted_by_type = 'student'
+          AND datetime(revisions.uploaded_at) > datetime(json_extract(candidate.value, '$.after'))
+        GROUP BY records.application_id
+    `).bind(JSON.stringify(candidates)).all();
+    const uploadedAtById = new Map((result.results ?? []).map((row) => [row.application_id, row.uploaded_at]));
+    return rows.map((row) => (uploadedAtById.has(row.id)
+        ? { ...row, student_document_uploaded_at: uploadedAtById.get(row.id) } : row));
+}
+
 export function createApplicationRepository(database) {
     return Object.freeze({
         /**
@@ -538,7 +572,7 @@ export function createApplicationRepository(database) {
                 ? await readSimilarApplicationMatches(database, { baseWhere, baseValues, whereClause, queryValues, rawQuery })
                 : [];
             if (similarMatches.length === 0) {
-                return { totalItems: exactTotal, items: pageResult.results, preReviewProgress, termCounts };
+                return { totalItems: exactTotal, items: await withPendingStudentUploads(database, pageResult.results), preReviewProgress, termCounts };
             }
             const similarStart = Math.max(0, offset - exactTotal);
             const similarSlots = pageSize - pageResult.results.length;
@@ -546,7 +580,8 @@ export function createApplicationRepository(database) {
             const similarRows = similarIds.length > 0 ? await readApplicationRowsByIds(database, pageRowsSql, similarIds) : [];
             return {
                 totalItems: exactTotal + similarMatches.length,
-                items: [...pageResult.results, ...similarRows.map((row) => ({ ...row, search_match_type: 'similar' }))],
+                items: await withPendingStudentUploads(database,
+                    [...pageResult.results, ...similarRows.map((row) => ({ ...row, search_match_type: 'similar' }))]),
                 preReviewProgress,
                 termCounts
             };

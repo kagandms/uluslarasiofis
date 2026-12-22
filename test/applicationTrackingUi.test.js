@@ -242,6 +242,11 @@ test('owner resubmission view mounts controls only for server-eligible codes and
 
     await initializeAndLookup(document, root, api);
 
+    const requested = root.firstElementChild;
+    assert.equal(requested.dataset.requestedDocuments, 'true', 'the re-upload request is the first thing on the page');
+    assert.equal(requested.querySelector('h2').textContent, PUBLIC_MESSAGES.tr.applicationStatus_resubmission_required);
+    assert.equal(requested.querySelectorAll('.tracking-document-card').length, 2);
+    assert.equal(root.querySelectorAll('.tracking-documents-section').length, 1, 'requested documents are not repeated below');
     assert.match(root.textContent, new RegExp(officeMessage));
     assert.match(root.textContent, new RegExp(PUBLIC_MESSAGES.tr.documentPassportHelp.slice(0, 20)));
     assert.equal(root.querySelectorAll('input[type="file"]').length, 1);
@@ -299,6 +304,23 @@ test('finalize refreshes owner tracking to waiting review while application stay
     assert.match(root.querySelector('.tracking-card-scan-status').textContent, /Belge durumu/);
     assert.match(root.querySelector('.tracking-card-scan-status').textContent, /Yüklendi — ofis tarafından incelenecektir/);
     assert.equal(root.querySelector('input[type="file"]'), null);
+    assert.equal(root.querySelector('[data-requested-documents]'), null, 'the request leaves the top once the document is uploaded');
+    document.defaultView.close();
+});
+
+test('only re-requested documents move above the details, and other documents stay in the list', async () => {
+    const { document, root } = createTrackingRoot();
+    await initializeAndLookup(document, root, {
+        async readCurrentApplicationTracking() { return createTrackingDto({ application: { status: 'resubmission_required' } }); },
+        async readCurrentResubmissionEligibility() {
+            return { documents: [{ code: 'residence_card', accepted_media_types: ['application/pdf'], max_byte_size: 100 }] };
+        }
+    });
+    const order = [...root.children].map((element) => element.dataset.requestedDocuments ? 'requested' : element.classList[0]);
+    assert.deepEqual(order, ['requested', 'tracking-summary', 'tracking-documents-section']);
+    assert.equal(root.firstElementChild.querySelectorAll('input[type="file"]').length, 1);
+    assert.equal(root.lastElementChild.querySelectorAll('.tracking-document-card').length, 1);
+    assert.equal(root.lastElementChild.querySelector('input[type="file"]'), null);
     document.defaultView.close();
 });
 

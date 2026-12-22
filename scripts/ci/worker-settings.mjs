@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 
 export function assertWorkerSettings(settings, production, compatibilityDate) {
     const expected = new Set(['ASSETS', 'DB', ...production.r2_buckets.map(b => b.binding), ...Object.keys(production.vars)]);
+    const mailBindings = new Set((production.send_email || []).map(b => b.name));
+    for (const name of mailBindings) expected.add(name);
     let seenAi = false;
     for (const b of settings.bindings || []) {
         if (b.type === 'secret_text') continue; // Exact secret-name/type check is performed separately.
@@ -12,6 +14,7 @@ export function assertWorkerSettings(settings, production, compatibilityDate) {
             continue;
         }
         assert.ok(expected.delete(b.name), 'Unexpected or duplicate live binding; normal publication stopped.');
+        assert.equal(b.type === 'send_email', mailBindings.has(b.name), 'Mail binding type differs from the reviewed configuration.');
     }
     assert.equal(expected.size, 0, 'Required live binding is missing.');
     assert.equal(settings.bindings.find(b => b.name === 'ASSETS')?.type, 'assets');
