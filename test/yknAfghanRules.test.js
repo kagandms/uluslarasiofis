@@ -97,11 +97,12 @@ const PORTAL_FIXTURE_HTML = `<!doctype html>
 </body>
 </html>`;
 
-function createManagerHarness(mockPdfText = '') {
+function createManagerHarness(mockPdfText = '', { ocrText = '' } = {}) {
     const dom = new JSDOM(PORTAL_FIXTURE_HTML, { url: 'http://localhost:5173/yetkili/' });
     const { window } = dom;
     const postedMessages = [];
     const activeTimers = new Set();
+    const ocrRequests = [];
 
     const prevGlobals = {
         window: globalThis.window,
@@ -149,6 +150,7 @@ function createManagerHarness(mockPdfText = '') {
 
     window.HTMLCanvasElement.prototype.getContext = () => ({});
     window.HTMLCanvasElement.prototype.toDataURL = () => 'data:image/jpeg;base64,MOCK';
+    window.HTMLCanvasElement.prototype.toBlob = (callback) => callback(new Blob(['MOCK'], { type: 'image/jpeg' }));
 
     window.pdfjsLib = {
         GlobalWorkerOptions: { workerSrc: '/pdfjs-support/worker.js' },
@@ -174,9 +176,13 @@ function createManagerHarness(mockPdfText = '') {
     globalThis.Event = window.Event;
     globalThis.HTMLElement = window.HTMLElement;
     globalThis.requestAnimationFrame = (cb) => cb();
-    globalThis.fetch = async () => ({
+    globalThis.fetch = async (url) => ({
         ok: true,
         async json() {
+            if (url === '/api/ocr') {
+                ocrRequests.push(url);
+                return { responses: [{ textAnnotations: ocrText ? [{ description: ocrText }] : [] }] };
+            }
             return { downloadUrl: '/downloads/ykn-eklentisi-test.zip', version: '1.0.0' };
         }
     });
@@ -186,6 +192,7 @@ function createManagerHarness(mockPdfText = '') {
         window,
         document: window.document,
         postedMessages,
+        ocrRequests,
         sendExtensionMessage(data) {
             window.__YKN_PORTAL_MSG_HANDLER__({
                 source: window,
@@ -573,6 +580,44 @@ test('Russian student birth place is transliterated to Latin when stored', async
         assert.equal(synced.birthPlace, 'SHCHELKOVO');
         assert.equal(synced.dogumYeri, 'SHCHELKOVO');
         assert.equal(synced.dogumYeriAciklamasi, 'SHCHELKOVO');
+    } finally {
+        env.cleanup();
+    }
+});
+
+test('OCR still reads the national ID when dates, birth place and authority are already filled', async () => {
+    const digitalText = [
+        'TURKMENISTAN PASSPORT', 'Place of birth: TKM', 'Authority: STATE MIGRATION SERVICE',
+        'Date of issue: 01.02.2023', 'Date of expiry: 01.02.2033'
+    ].join('\n');
+    const env = createManagerHarness(digitalText, {
+        ocrText: [
+            'TURKMENISTAN PASSPORT', 'Passport No A1234567', 'MERDAN DURDY', 'Personal No: 12345678',
+            'Date of issue: 01.02.2023', 'Date of expiry: 01.02.2033',
+            'P<TKMDURDY<<MERDAN<<<<<<<<<<<<<<<<<<<<<<<<<<', 'A1234567<0TKM0001011M3302015<<<<<<<<<<<<<<00'
+        ].join('\n')
+    });
+    try {
+        const { initYknManager } = await import('../src/managers/yknManager.js');
+        initYknManager();
+        env.document.getElementById('ykn-passport-input').value = 'A1234567';
+        env.document.getElementById('btn-ykn-search').click();
+        const requestId = env.postedMessages.find((m) => m?.payload?.action === 'SEARCH_STUDENT').payload.requestId;
+        const documentUrl = 'https://apply.example/tkm-id.pdf';
+        env.sendExtensionMessage({
+            type: 'EVENT', action: 'STUDENT_DOCUMENTS_FOUND', requestId,
+            data: { fullName: 'MERDAN DURDY', passportNo: 'A1234567', uyruk: 'TÜRKMENİSTAN', dogumUlkesi: 'TÜRKMENİSTAN', passportDocumentUrl: documentUrl, documentsReady: true }
+        });
+        env.sendExtensionMessage({
+            type: 'EVENT', action: 'DOCUMENT_BYTES_READY', requestId,
+            data: { documentKind: 'passport', documentUrl, contentType: 'application/pdf', documentBase64: MOCK_PDF_BASE64 }
+        });
+        await env.waitFor(() => env.document.getElementById('ykn-status-container').textContent.includes('Pasaport bilgileri okundu'));
+        const synced = env.syncAndReadStudentData();
+        assert.equal(env.ocrRequests.length, 1);
+        assert.equal(synced.uyrukKimlikNo, '12345678');
+        assert.equal(synced.birthPlace, 'TKM');
+        assert.equal(synced.issuingAuthority, 'SMST');
     } finally {
         env.cleanup();
     }
