@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { PDFDocument } from 'pdf-lib';
 import { mountBulkDocumentDrop } from '../src/public/bulkDocumentDrop.js';
 import { BULK_DOCUMENT_DROP_MESSAGES } from '../src/public/i18n/bulk-document-drop-messages.js';
+import { waitFor } from './helpers/wait-for.js';
 
 function createDom(context) {
     const dom = new JSDOM('<!doctype html><html><body><div id="mount"></div></body></html>', { url: 'https://portal.test/' });
@@ -281,8 +282,11 @@ test('treats multi-page PDF with different or unreadable pages as a combined PDF
     assert.ok(combinedItem);
     assert.equal(combinedItem.querySelector('.bulk-drop-combined-title').textContent, 'Birleşik PDF · 4 sayfa');
 
-    // Thumbnails rendered lazily and bound to <img> elements
-    assert.deepEqual(thumbnailRequests, [{ fileName: 'tum-evraklar.pdf', pageNumbers: [1, 2, 3, 4] }]);
+    // Thumbnails rendered lazily and bound to <img> elements: one for the single file, one per combined page
+    assert.deepEqual(thumbnailRequests, [
+        { fileName: 'makbuz.jpg', pageNumbers: [1] },
+        { fileName: 'tum-evraklar.pdf', pageNumbers: [1, 2, 3, 4] }
+    ]);
     const thumbs = [...combinedItem.querySelectorAll('img.bulk-drop-page-thumb')];
     assert.equal(thumbs.length, 4);
     assert.equal(thumbs[0].getAttribute('src'), 'data:image/jpeg;base64,thumb-1');
@@ -599,6 +603,17 @@ test('photo slot holds at most 2 dropped images, hides from PDFs once held, hide
     const hasPhotoOption = (name) => [...getRow(name).querySelector('[data-bulk-select]').options]
         .some((option) => option.value === 'photographs');
 
+    const choosePhotoSlot = (name) => {
+        const select = getRow(name).querySelector('[data-bulk-select]');
+        select.value = 'photographs';
+        select.dispatchEvent(new window.Event('change', { bubbles: true }));
+    };
+
+    // Images are not suggested for photographs; the student puts the first two there
+    assert.equal(getRow('foto-1.jpg').querySelector('[data-bulk-select]').value, '');
+    choosePhotoSlot('foto-1.jpg');
+    choosePhotoSlot('foto-2.webp');
+
     // First 2 images hold photographs; 3rd image and both PDFs do not see photographs in their lists
     assert.equal(getRow('foto-1.jpg').querySelector('[data-bulk-select]').value, 'photographs');
     assert.equal(getRow('foto-2.webp').querySelector('[data-bulk-select]').value, 'photographs');
@@ -644,6 +659,9 @@ test('photo slot holds at most 2 dropped images, hides from PDFs once held, hide
 
     // Only one document kind is readable, so the PDF shows as one file; the student splits it into pages.
     mount.querySelector('[data-action="split-pages"]').click();
+    const bioSelect = mount.querySelector('[data-group="unmatched"] [data-bulk-select]');
+    bioSelect.value = 'photographs';
+    bioSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
     // While bio.jpg holds photographs, the split pages are not offered the photo slot
     const p1Select = mount.querySelector('[data-page-select][data-page-number="1"]');
     assert.equal(p1Select.value, 'student_certificate');
@@ -660,48 +678,59 @@ test('photo slot holds at most 2 dropped images, hides from PDFs once held, hide
     combinedController.destroy();
 });
 
-test('auto-suggests photographs with Önerilen badge for up to 2 text-less images, never for PDFs or text-recognised images', async (context) => {
+test('unrecognised images wait for the student to choose, are not uploaded before that, and both may go to photographs by hand', async (context) => {
     const { window, mount } = createDom(context);
-    const requirements = [...SAMPLE_REQUIREMENTS, { code: 'photographs', label: 'Biyometrik fotoğraflar (2 adet)' }];
+    const assignedCalls = [];
     const textsByName = new Map([
-        ['pasaport-foto.jpg', 'PASAPORT PASSPORT\nP<TURYILMAZ<<AYSE<<<<<<<<<<<<<<<<<<<<<<<<<<<\nU123456789TUR0001011F3001015<<<<<<<<<<<<<<00'],
-        ['uets-foto.png', 'ULUSAL ELEKTRONİK TEBLİGAT SİSTEMİ UETS Hesap Bilgileri PTT 15999-12345-67890'],
-        ['okunamayan.pdf', '']
+        ['pasaport-foto.jpg', 'PASAPORT PASSPORT\nP<TURYILMAZ<<AYSE<<<<<<<<<<<<<<<<<<<<<<<<<<<\nU123456789TUR0001011F3001015<<<<<<<<<<<<<<00']
     ]);
     const controller = mountBulkDocumentDrop(mount, {
-        requirements,
+        requirements: [...SAMPLE_REQUIREMENTS, { code: 'photographs', label: 'Biyometrik fotoğraflar (2 adet)' }],
         locale: 'tr',
-        readFileText: async (file) => textsByName.get(file.name) ?? ''
+        readFileText: async (file) => textsByName.get(file.name) ?? '',
+        onAssign: async (code, files) => assignedCalls.push([code, files.map((file) => file.name)])
     });
+    const getSelect = (name) => [...mount.querySelectorAll('.bulk-drop-item')]
+        .find((el) => el.querySelector('.bulk-drop-file-name').textContent === name)
+        ?.querySelector('[data-bulk-select]');
+    const choose = (name, code) => {
+        const select = getSelect(name);
+        select.value = code;
+        select.dispatchEvent(new window.Event('change', { bubbles: true }));
+    };
+    const confirmButton = mount.querySelector('[data-action="confirm-assignments"]');
 
-    await controller.addFiles([
-        makeFile(window, 'pasaport-foto.jpg', 'image/jpeg'),
-        makeFile(window, 'uets-foto.png', 'image/png'),
-        makeFile(window, 'okunamayan.pdf', 'application/pdf'),
-        makeFile(window, 'vesikalik-1.jpeg', 'image/jpeg'),
-        makeFile(window, 'vesikalik-2.png', 'image/png'),
-        makeFile(window, 'vesikalik-3.webp', 'image/webp')
-    ]);
+    await controller.addFiles([makeFile(window, 'IMG_4821.jpg', 'image/jpeg'), makeFile(window, 'IMG_4822.jpg', 'image/jpeg')]);
 
-    const getRow = (name) => [...mount.querySelectorAll('.bulk-drop-item')]
-        .find((el) => el.querySelector('.bulk-drop-file-name')?.textContent === name);
+    const firstGroup = mount.querySelector('.bulk-drop-group');
+    assert.equal(firstGroup.dataset.group, 'unmatched');
+    assert.ok(firstGroup.querySelector('.bulk-drop-group-warning'));
+    assert.equal(firstGroup.querySelectorAll('.bulk-drop-item').length, 2);
+    assert.equal(mount.querySelector('.bulk-drop-badge'), null);
+    assert.deepEqual([getSelect('IMG_4821.jpg').value, getSelect('IMG_4822.jpg').value], ['', '']);
+    assert.equal(confirmButton.disabled, true, 'nothing can be uploaded before a type is chosen');
+    assert.deepEqual(controller.getItems().map((item) => item.suggestedCode), [null, null]);
 
-    // Recognised passport image gets passport, not photographs
-    assert.equal(getRow('pasaport-foto.jpg').querySelector('[data-bulk-select]').value, 'passport');
-    // Recognised UETS image (not in requirements) must stay unmatched, never suggested as photographs
-    assert.equal(getRow('uets-foto.png').querySelector('[data-bulk-select]').value, '');
-    // Unreadable PDF stays unmatched, never suggested as photographs
-    assert.equal(getRow('okunamayan.pdf').querySelector('[data-bulk-select]').value, '');
+    // A recognised image is still suggested, and uploading it leaves the unrecognised ones in the list.
+    await controller.addFiles([makeFile(window, 'pasaport-foto.jpg', 'image/jpeg')]);
+    assert.equal(getSelect('pasaport-foto.jpg').value, 'passport');
+    confirmButton.click();
+    await waitFor('the passport upload to finish', () => !getSelect('pasaport-foto.jpg'));
+    assert.deepEqual(assignedCalls, [['passport', ['pasaport-foto.jpg']]]);
+    assert.ok(getSelect('IMG_4821.jpg') && getSelect('IMG_4822.jpg'));
 
-    // First two text-less images get photographs with the Önerilen badge; third stays unmatched
-    for (const name of ['vesikalik-1.jpeg', 'vesikalik-2.png']) {
-        const row = getRow(name);
-        assert.equal(row.querySelector('[data-bulk-select]').value, 'photographs');
-        assert.equal(row.querySelector('.bulk-drop-badge')?.textContent, 'Önerilen');
-    }
-    const thirdRow = getRow('vesikalik-3.webp');
-    assert.equal(thirdRow.querySelector('[data-bulk-select]').value, '');
-    assert.equal(thirdRow.querySelector('.bulk-drop-badge'), null);
+    choose('IMG_4821.jpg', 'photographs');
+    choose('IMG_4822.jpg', 'photographs');
+    // Adding another file later keeps both choices.
+    await controller.addFiles([makeFile(window, 'IMG_4823.jpg', 'image/jpeg')]);
+    assert.deepEqual(
+        ['IMG_4821.jpg', 'IMG_4822.jpg', 'IMG_4823.jpg'].map((name) => getSelect(name).value),
+        ['photographs', 'photographs', '']
+    );
+    confirmButton.click();
+    await waitFor('the photo upload to finish', () => !getSelect('IMG_4822.jpg'));
+    assert.deepEqual(assignedCalls[1], ['photographs', ['IMG_4821.jpg', 'IMG_4822.jpg']]);
+    assert.equal(assignedCalls.length, 2);
     controller.destroy();
 });
 
