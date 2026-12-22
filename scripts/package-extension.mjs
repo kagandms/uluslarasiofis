@@ -18,6 +18,7 @@ export const extensionFiles = [
     'yoksis-document-audit.js',
     'yoksis-document-audit-controller.js',
     'gocnet-transfer-controller.js',
+    'yoksis-ykn-print.js',
     'portal-security.js',
     'storage-lifecycle.js',
     'document-parser.js',

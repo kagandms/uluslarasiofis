@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "YKN ve Pasaport Aktarıcı",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "description": "Topkapı Üniversitesi - YÖKSİS Veri Aktarım Eklentisi",
   "icons": {
     "16": "icons/icon-16.png",
@@ -60,7 +60,8 @@
       "js": [
         "yoksis-document-audit.js",
         "yoksis-document-audit-controller.js",
-        "gocnet-transfer-controller.js"
+        "gocnet-transfer-controller.js",
+        "yoksis-ykn-print.js"
       ],
       "run_at": "document_idle"
     },

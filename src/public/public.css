@@ -669,6 +669,7 @@ html[dir="rtl"] .public-home-link:hover {
 .application-rating .rating-feedback { display: grid; gap: 0.3rem; font-weight: 600; }
 .application-rating .rating-feedback textarea { width: 100%; min-height: 6rem; padding: 0.65rem 0.75rem; border: 1px solid var(--public-burgundy-border); border-radius: 0.6rem; font: inherit; font-weight: 400; color: #2d1f25; background: #fff; resize: vertical; }
 .application-rating .rating-feedback textarea:focus-visible { outline: 2px solid var(--public-burgundy); outline-offset: 1px; }
+.application-rating [hidden] { display: none; }
 .application-rating .rating-counter { justify-self: end; font-size: 0.8rem; }
 .application-rating .rating-submit { justify-self: start; }
 .application-rating .rating-status { min-height: 1.2em; font-weight: 600; }

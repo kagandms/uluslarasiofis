@@ -106,7 +106,7 @@ function createStarControl(document, messages, locale, onSelect) {
  * It preloads any rating already saved for this application and posts updates through the owner session.
  * @param {Document} document Owning document.
  * @param {{readCurrentApplicationRating?: Function, saveCurrentApplicationRating?: Function}} api Applicant API.
- * @param {{compact?: boolean, locale?: string, onSaved?: (rating: object) => void}} [options] Optional compact layout, locale override and saved callback.
+ * @param {{compact?: boolean, revealFeedbackOnSelect?: boolean, locale?: string, onSaved?: (rating: object) => void}} [options] Optional compact layout, comment box shown only after a star is chosen, locale override and saved callback.
  * @returns {HTMLElement} Rating section element.
  */
 export function createApplicationRatingSection(document, api, options = {}) {
@@ -171,6 +171,8 @@ export function createApplicationRatingSection(document, api, options = {}) {
             ? messages.ratingSubmitting
             : (savedHalf === null ? messages.ratingSubmit : messages.ratingUpdate);
         submit.disabled = isSaving;
+        const isWaitingForStars = options.revealFeedbackOnSelect === true && selectedHalf === null;
+        for (const element of [feedbackLabel, counter, submit]) element.hidden = isWaitingForStars;
     }
 
     function setStatus(text, tone = '') {

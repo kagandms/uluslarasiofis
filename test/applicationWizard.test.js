@@ -1388,7 +1388,7 @@ test('submitted and under_review responses are terminal while draft remains unco
     }
 });
 
-test('successful submit renders the single full-page Topi completion card without a popup', async () => {
+test('successful submit opens the short Topi window over the completion page', async () => {
     const { document, root, state, api } = await createFingerprintWizard('registered', 'FP-A/42');
     api.acceptCurrentApplicationDeclaration = async (version) => {
         state.application.declaration = {
@@ -1412,7 +1412,21 @@ test('successful submit renders the single full-page Topi completion card withou
     await new Promise((resolve) => setImmediate(resolve));
     await new Promise((resolve) => setImmediate(resolve));
 
-    assert.equal(document.querySelector('.reference-notice-overlay'), null, 'no popup overlay');
+    const popup = document.querySelector('.reference-notice-overlay');
+    assert.ok(popup, 'the window opens right after submitting');
+    assert.equal(root.contains(popup), false);
+    assert.equal(popup.querySelector('[role="dialog"]').getAttribute('aria-modal'), 'true');
+    assert.equal(popup.querySelector('[data-submission-notice-number="true"]').textContent, 'ITU-7K9M-4X2P');
+    assert.ok(popup.querySelector('[data-action="download-application-pdf"]'));
+    assert.equal(popup.querySelector('.submission-notice-next'), null, 'details stay on the page behind');
+    assert.equal(panelShell.hasAttribute('inert'), true, 'the page behind cannot be used while the window is open');
+    assert.equal(document.documentElement.style.overflow, 'hidden');
+    const popupClose = popup.querySelector('[data-submission-notice-close="true"]');
+    assert.equal(popupClose.textContent, 'Tamam');
+    popupClose.click();
+    assert.equal(document.querySelector('.reference-notice-overlay'), null);
+    assert.equal(panelShell.hasAttribute('inert'), false);
+    assert.equal(document.documentElement.style.overflow, '');
     assert.equal(root.querySelectorAll('[data-submission-notice="true"]').length, 1);
     assert.equal(panelShell.classList.contains('is-submitted'), true);
     assert.ok(root.querySelector('.application-wizard.application-wizard-submitted'));
@@ -1462,7 +1476,23 @@ test('full-page completion card embeds rating, swaps to the Topi thank-you card,
     await new Promise((resolve) => setImmediate(resolve));
     await new Promise((resolve) => setImmediate(resolve));
 
+    const popup = document.querySelector('.reference-notice-overlay');
+    const popupRating = popup.querySelector('.application-rating');
+    assert.equal(popupRating.querySelector('.rating-submit').hidden, true, 'comment and send wait for a star');
+    assert.equal(popupRating.querySelector('.rating-feedback').hidden, true);
+    popupRating.querySelector('[data-half="10"]').click();
+    assert.equal(popupRating.querySelector('.rating-submit').hidden, false);
+    assert.equal(popupRating.querySelector('.rating-feedback').hidden, false);
+    popupRating.querySelector('.rating-submit').click();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(saved.pop().rating, 5);
+    assert.ok(popup.querySelector('[data-submission-notice-thanks="true"]'), 'the window thanks the student');
+    api.readCurrentApplicationRating = async () => ({ rating: { rating: 5, feedback: '', updated_at: '2026-09-30T10:04:00.000Z' } });
+    popup.querySelector('[data-submission-notice-close="true"]').click();
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(document.querySelector('.reference-notice-overlay'), null);
+    assert.equal(root.querySelector('.application-rating [data-half="10"]').getAttribute('aria-checked'), 'true',
+        'the page behind shows the rating given in the window');
     const notice = root.querySelector('[data-submission-notice="true"]');
     assert.ok(notice.querySelector('.submission-notice-rating .application-rating.is-compact'));
     assert.equal(notice.querySelector('[data-submission-notice-rate="true"]'), null);
