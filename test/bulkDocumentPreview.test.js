@@ -21,7 +21,21 @@ function createDom(context) {
 }
 
 const makeFile = (window, name, type = 'application/pdf') => new window.File([new Uint8Array(2048)], name, { type });
-const settle = () => new Promise((resolve) => setTimeout(resolve, 15));
+
+/** Waits for the expected state itself, so a busy machine only makes the test slower. */
+async function waitFor(description, isReached, timeoutMs = 10_000) {
+    const deadline = Date.now() + timeoutMs;
+    while (!isReached()) {
+        if (Date.now() > deadline) assert.fail(`Timed out after ${timeoutMs} ms waiting for: ${description}`);
+        await new Promise((resolve) => setTimeout(resolve, 2));
+    }
+}
+
+/**
+ * For "nothing else happened" checks. All waiting promise callbacks run before the next event loop turn,
+ * so unwanted work that an event has already triggered is visible afterwards, however slow the machine is.
+ */
+const finishTriggeredWork = () => new Promise((resolve) => setImmediate(resolve));
 
 /** Fake large-view opener that records every opened file and drawn page. */
 function createPreviewSpy(pageCount = 1) {
@@ -68,6 +82,8 @@ function mountList(context, options = {}) {
         dialog: mount.querySelector('[data-bulk-preview]'),
         opener: (name) => [...mount.querySelectorAll('[data-action="preview-file"]')]
             .find((button) => button.getAttribute('aria-label').startsWith(name)),
+        isPageShown: (pageNumber) => mount.querySelector('[data-bulk-preview] canvas')
+            ?.getAttribute('aria-label').includes(`Sayfa ${pageNumber} `),
         rowSelect: (name) => [...mount.querySelectorAll('.bulk-drop-item')]
             .find((row) => row.querySelector('.bulk-drop-file-name').textContent === name)?.querySelector('[data-bulk-select]'),
         choose(select, value) {
@@ -97,7 +113,8 @@ test('every file row shows a picture of the file, and a file without one stays s
         makeFile(list.window, 'bozuk.jpg', 'image/jpeg'),
         makeFile(list.window, 'scan_0007.pdf')
     ]);
-    await settle();
+    await waitFor('the picture of the last file', () => list.opener('scan_0007.pdf').querySelector('img'));
+    await finishTriggeredWork();
 
     assert.deepEqual(requests, [['IMG_4821.jpg', [1]], ['bozuk.jpg', [1]], ['scan_0007.pdf', [1]]]);
     assert.equal(maxActive, 1, 'pictures are produced one after another');
@@ -109,7 +126,7 @@ test('every file row shows a picture of the file, and a file without one stays s
 
     list.choose(list.rowSelect('bozuk.jpg'), 'passport');
     list.mount.querySelector('[data-action="confirm-assignments"]').click();
-    await settle();
+    await waitFor('the confirmed upload to finish', () => !list.rowSelect('bozuk.jpg'));
     assert.deepEqual(list.assigned, [['passport', ['bozuk.jpg']]]);
 });
 
@@ -134,10 +151,13 @@ test('the large view shares the type with the row, follows the same one-file-per
     const spy = createPreviewSpy(3);
     const list = mountList(context, { openPreview: spy.openPreview });
     await list.controller.addFiles([makeFile(list.window, 'belge.pdf'), makeFile(list.window, 'scan_0007.pdf')]);
+    await waitFor('the row pictures', () => list.opener('scan_0007.pdf').querySelector('img'));
+    await finishTriggeredWork();
     assert.deepEqual(spy.opened, [], 'nothing large is drawn before it is asked for');
 
     list.opener('scan_0007.pdf').click();
-    await settle();
+    await waitFor('page 1', () => list.isPageShown(1));
+    await finishTriggeredWork();
     assert.equal(list.dialog.hasAttribute('open'), true);
     assert.deepEqual(spy.rendered, [1], 'only the visible page is drawn');
     assert.equal(list.dialog.querySelector('.bulk-preview-title').textContent, 'scan_0007.pdf');
@@ -157,9 +177,10 @@ test('the large view shares the type with the row, follows the same one-file-per
     const next = list.dialog.querySelector('[data-action="preview-next"]');
     next.focus();
     next.click();
-    await settle();
+    await waitFor('page 2', () => list.isPageShown(2));
     next.click();
-    await settle();
+    await waitFor('page 3', () => list.isPageShown(3));
+    await finishTriggeredWork();
     assert.deepEqual(spy.rendered, [1, 2, 3]);
     assert.equal(spy.canvases[0].width, 0, 'the previous page is released');
     assert.equal(next.disabled, true);
@@ -180,10 +201,10 @@ test('pages of a combined PDF open at the chosen page and keep their own type', 
         readFileText: async () => ({ pageCount: 3, pageTexts: [PASSPORT_TEXT, '', STUDENT_CERTIFICATE_TEXT] })
     });
     await list.controller.addFiles([makeFile(list.window, 'hepsi.pdf')]);
-    await settle();
 
     list.mount.querySelector('[data-action="preview-file"][data-page-number="2"]').click();
-    await settle();
+    await waitFor('page 2', () => list.isPageShown(2));
+    await finishTriggeredWork();
     assert.deepEqual(spy.rendered, [2]);
     const select = list.dialog.querySelector('[data-preview-select]');
     assert.equal(select.options[0].textContent, BULK_DOCUMENT_DROP_MESSAGES.tr.skipPageOption);
@@ -192,7 +213,7 @@ test('pages of a combined PDF open at the chosen page and keep their own type', 
     assert.deepEqual(pageValues(), ['passport', 'health_insurance', 'student_certificate']);
 
     list.dialog.querySelector('[data-action="preview-next"]').click();
-    await settle();
+    await waitFor('page 3', () => list.isPageShown(3));
     assert.equal(select.value, 'student_certificate', 'the type box follows the visible page');
     assert.match(list.dialog.querySelector('.bulk-preview-type-label').textContent, /^Sayfa 3/);
 });
@@ -201,8 +222,8 @@ test('a file that cannot be opened explains it and still accepts a type', async 
     const list = mountList(context, { openPreview: async () => null });
     await list.controller.addFiles([makeFile(list.window, 'kirik.pdf')]);
     list.opener('kirik.pdf').click();
-    await settle();
-    assert.equal(list.dialog.querySelector('.bulk-preview-status').textContent, BULK_DOCUMENT_DROP_MESSAGES.tr.previewFailed);
+    await waitFor('the explanation', () => list.dialog.querySelector('.bulk-preview-status').textContent
+        === BULK_DOCUMENT_DROP_MESSAGES.tr.previewFailed);
     list.choose(list.dialog.querySelector('[data-preview-select]'), 'passport');
     assert.equal(list.rowSelect('kirik.pdf').value, 'passport');
 });
@@ -218,16 +239,17 @@ test('removing a file or destroying the list stops its picture, and destroying c
         }
     });
     await list.controller.addFiles([makeFile(list.window, 'a.jpg', 'image/jpeg'), makeFile(list.window, 'b.jpg', 'image/jpeg')]);
-    await settle();
+    await waitFor('the first picture to start', () => signals.has('a.jpg'));
+    await finishTriggeredWork();
     assert.deepEqual([...signals.keys()], ['a.jpg']);
 
     list.mount.querySelector('[data-action="remove-file"]').click();
-    await settle();
     assert.equal(signals.get('a.jpg').aborted, true);
+    await waitFor('the second picture to start', () => signals.has('b.jpg'));
     assert.deepEqual([...signals.keys()], ['a.jpg', 'b.jpg'], 'the next file is not blocked');
 
     list.opener('b.jpg').click();
-    await settle();
+    await waitFor('the large view', () => list.isPageShown(1));
     list.controller.destroy();
     assert.equal(signals.get('b.jpg').aborted, true);
     assert.equal(spy.destroyed, 1);
@@ -297,12 +319,13 @@ test('a large PDF page is limited in size, and closing the view cancels drawing 
     let cancelled = 0;
     let destroyed = 0;
     let isSlow = false;
+    let isDrawing = false;
     const page = {
         getViewport: ({ scale }) => ({ width: 600 * scale, height: 6000 * scale }),
         render() {
             let rejectRender = null;
             return {
-                promise: isSlow ? new Promise((_resolve, reject) => { rejectRender = reject; }) : Promise.resolve(),
+                promise: isSlow ? new Promise((_resolve, reject) => { rejectRender = reject; isDrawing = true; }) : Promise.resolve(),
                 cancel() { cancelled += 1; rejectRender?.(new Error('cancelled')); }
             };
         },
@@ -322,7 +345,7 @@ test('a large PDF page is limited in size, and closing the view cancels drawing 
     isSlow = true;
     const controller = new AbortController();
     const pending = preview.renderPage(2, { signal: controller.signal });
-    await settle();
+    await waitFor('page 2 to start drawing', () => isDrawing);
     controller.abort();
     assert.equal(await pending, null);
     assert.equal(cancelled, 1);
