@@ -490,8 +490,9 @@ export function openPdfMergerModal(options = {}) {
         controls.forEach(({ node }) => { node.disabled = true; });
         try {
             setProgressStatus('neutral', t.saving);
-            await options.onSave(readyPdf, preparedFields);
-            showToast(options.successMessage || t.saved, 'success');
+            const outcome = await options.onSave(readyPdf, preparedFields);
+            // The file is held on the card behind this window, so nothing has been saved yet.
+            if (outcome !== 'awaiting_form_choice') showToast(options.successMessage || t.saved, 'success');
             overlay.remove();
         } catch (error) {
             console.error('Physical PDF confirmation failed.', { errorName: error.name, code: error.code });

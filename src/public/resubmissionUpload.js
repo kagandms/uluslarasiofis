@@ -1,7 +1,9 @@
-import { attachResidenceFormNotice } from './residenceFormNotice.js';
+import { RESIDENCE_FORM_CODE } from '../shared/residenceFormCheck.js';
+import { findResidenceFormProblems } from './residenceFormNotice.js';
 import { putStudentDocumentDirect } from './applicationApi.js';
 import { createMultiPageDocumentPdf } from './multiFileDocument.js';
 import {
+    AWAITING_FORM_CHOICE,
     openRequirementDocumentComposer,
     populateDocumentCard,
     readUploadCardMessages,
@@ -173,10 +175,24 @@ export function initializeResubmissionUpload(card, requirement, api, options = {
         }
     }
 
-    function showFormNotice(currentTask) {
-        return attachResidenceFormNotice(requirement.code, currentTask, () => {
-            if (task === currentTask && !hasSessionFailure) renderCard();
-        }).catch(() => {});
+    /**
+     * Checks the residence form before it is sent: the page leaves this card once a replacement is accepted, so the
+     * student could neither read a later warning nor change the file. Returns false while the student has to choose.
+     */
+    async function confirmResidenceForm(currentTask, expectedGeneration) {
+        if (requirement.code !== RESIDENCE_FORM_CODE || currentTask.isFormChecked) return true;
+        currentTask.state = 'preparing';
+        currentTask.statusKey = 'resubmissionUploadPreparing';
+        renderCard();
+        const problems = await findResidenceFormProblems(requirement.code, currentTask.file, { loadPdfJs: options.loadPdfJs });
+        if (expectedGeneration !== selectionGeneration || hasSessionFailure) return false;
+        currentTask.isFormChecked = true;
+        if (problems.length === 0) return true;
+        currentTask.noticeKeys = problems;
+        currentTask.state = AWAITING_FORM_CHOICE;
+        currentTask.statusKey = 'residenceFormNotSent';
+        renderCard();
+        return false;
     }
 
     async function runUploadTask(currentTask, expectedGeneration = selectionGeneration) {
@@ -199,10 +215,8 @@ export function initializeResubmissionUpload(card, requirement, api, options = {
             return;
         }
 
-        if (!currentTask.noticeKeys) {
-            currentTask.noticeKeys = [];
-            void showFormNotice(currentTask);
-        }
+        if (!await confirmResidenceForm(currentTask, expectedGeneration)) return;
+        currentTask.noticeKeys = [];
         currentTask.state = 'preparing';
         currentTask.progress = 0;
         currentTask.statusKey = 'resubmissionUploadPreparing';
@@ -329,6 +343,7 @@ export function initializeResubmissionUpload(card, requirement, api, options = {
                         statusKey: null
                     };
                     await runUploadTask(task, currentGeneration);
+                    if (task.state === AWAITING_FORM_CHOICE) return AWAITING_FORM_CHOICE;
                     if (task.state !== 'complete') {
                         throw new Error(messages[task.errorKey || task.statusKey] || messages.resubmissionUploadFailed);
                     }
@@ -337,7 +352,7 @@ export function initializeResubmissionUpload(card, requirement, api, options = {
             return;
         }
 
-        if (action === 'document-retry') {
+        if (action === 'document-retry' || action === 'document-upload-anyway') {
             if (!task || isUploadActive(task)) return;
             await runUploadTask(task, selectionGeneration);
             return;
