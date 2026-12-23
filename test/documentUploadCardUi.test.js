@@ -73,3 +73,24 @@ test('eligible resubmission card reuses shared upload card structure without dup
     assert.equal(card.querySelector('button[data-action="document-delete"]'), null);
     dom.window.close();
 });
+
+test('re-uploading an incomplete residence form from tracking shows the notice', async () => {
+    const dom = new JSDOM('<!doctype html><html lang="tr" dir="ltr"><body><ul><li></li></ul></body></html>');
+    const { document } = dom.window;
+    const card = document.querySelector('li');
+    initializeResubmissionUpload(card, {
+        code: 'residence_application_form', label_key: 'documentResidenceApplicationForm',
+        description_key: 'documentResidenceApplicationFormHelp', required: true, status: 'resubmission_required',
+        accepted_media_types: ['application/pdf', 'image/jpeg'], max_byte_size: 1024
+    }, {
+        createStudentDocumentUploadIntent: async () => { throw new Error('stop after the intent'); }
+    });
+    const input = card.querySelector('input[type="file"]');
+    const file = new dom.window.File([new Uint8Array([255, 216, 255])], 'form.jpg', { type: 'image/jpeg' });
+    Object.defineProperty(input, 'files', { value: [file] });
+    input.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve));
+
+    assert.match(card.querySelector('.document-upload-notice').textContent, /4 sayfanın tamamını/u);
+    dom.window.close();
+});

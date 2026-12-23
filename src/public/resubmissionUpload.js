@@ -1,3 +1,4 @@
+import { attachResidenceFormNotice } from './residenceFormNotice.js';
 import { putStudentDocumentDirect } from './applicationApi.js';
 import { createMultiPageDocumentPdf } from './multiFileDocument.js';
 import {
@@ -172,6 +173,12 @@ export function initializeResubmissionUpload(card, requirement, api, options = {
         }
     }
 
+    function showFormNotice(currentTask) {
+        return attachResidenceFormNotice(requirement.code, currentTask, () => {
+            if (task === currentTask && !hasSessionFailure) renderCard();
+        }).catch(() => {});
+    }
+
     async function runUploadTask(currentTask, expectedGeneration = selectionGeneration) {
         if (!currentTask || isUploadActive(currentTask) || hasSessionFailure) return;
         currentTask.errorKey = null;
@@ -192,6 +199,10 @@ export function initializeResubmissionUpload(card, requirement, api, options = {
             return;
         }
 
+        if (!currentTask.noticeKeys) {
+            currentTask.noticeKeys = [];
+            void showFormNotice(currentTask);
+        }
         currentTask.state = 'preparing';
         currentTask.progress = 0;
         currentTask.statusKey = 'resubmissionUploadPreparing';
