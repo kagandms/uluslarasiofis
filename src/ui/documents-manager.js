@@ -35,23 +35,13 @@ async function renderThumbnails() {
             const canvas = box.querySelector('.documents-preview-canvas');
             if (!canvas || !url || canvas.dataset.rendered === 'true') continue;
 
-            // 1. Bellek önbelleği
+            // 1. Bellek önbelleği (yalnız sayfa açıkken; sekmeye kaydedilirse yenilenen form eski görünür)
             if (thumbnailCache.has(url)) {
                 drawCachedImage(canvas, box, thumbnailCache.get(url));
                 continue;
             }
 
-            // 2. SessionStorage önbelleği
-            try {
-                const stored = window.sessionStorage?.getItem('doc_thumb_' + url);
-                if (stored) {
-                    thumbnailCache.set(url, stored);
-                    drawCachedImage(canvas, box, stored);
-                    continue;
-                }
-            } catch (_) {}
-
-            // 3. pdfjsLib ile ilk sayfayı render et
+            // 2. pdfjsLib ile ilk sayfayı render et
             try {
                 const pdf = await pdfjs.getDocument(buildPdfJsDocumentOptions({
                     url,
@@ -77,7 +67,6 @@ async function renderThumbnails() {
                 try {
                     const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
                     thumbnailCache.set(url, dataUrl);
-                    window.sessionStorage?.setItem('doc_thumb_' + url, dataUrl);
                 } catch (_) {}
             } catch (err) {
                 console.warn(`[Belgeler] Önizleme oluşturulamadı (${url}):`, err);
