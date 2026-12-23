@@ -94,6 +94,8 @@ const STATUS_FILTERS = Object.freeze([
     ['migration_approved', 'Göç İdaresi tarafından onayladı'],
     ['noted', 'Notu olanlar'], ['not_noted', 'Notu olmayanlar']
 ]);
+/** Açık önizleme bu süre dolunca kapanır; belge boş ekranda unutulmasın. */
+export const PREVIEW_LIFETIME_MS = 10 * 60_000;
 const SAFE_PREVIEW_MEDIA_TYPES = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
 const WORKFLOW_STATUSES = Object.freeze([
     'under_review',
@@ -1589,7 +1591,7 @@ function createStaffApplicationsApi() {
                 if (!SAFE_PREVIEW_MEDIA_TYPES.has(mediaType)) throw new Error('Preview media type is invalid.');
                 const blob = await response.blob();
                 return {
-                    blob, url: URL.createObjectURL(blob), expires_at: new Date(Date.now() + 120_000).toISOString(),
+                    blob, url: URL.createObjectURL(blob), expires_at: new Date(Date.now() + PREVIEW_LIFETIME_MS).toISOString(),
                     media_type: mediaType
                 };
             });

@@ -6,6 +6,7 @@ import { PUBLIC_MESSAGES, SUPPORTED_LOCALES } from '../src/public/i18n/messages.
 import { readUpdateReasonCode, UPDATE_REASON_CODES } from '../src/server/domain/applicationUpdateReason.js';
 import { createApplicationRepository } from '../src/server/repositories/d1/applicationRepository.js';
 import { readApplicationUpdateReasons } from '../src/server/repositories/d1/applicationUpdateReasonReader.js';
+import { PREVIEW_LIFETIME_MS } from '../src/staff/applicationsManager.js';
 import { formatUpdateWithReason } from '../src/staff/update-reason.js';
 import { applyAllMigrations } from './helpers/apply-migrations.js';
 import { TestD1Database } from './helpers/d1-test-binding.js';
@@ -111,4 +112,61 @@ test('a document checked by the office is never described to the student as an a
             assert.doesNotMatch(messages[key], approvalWord, `${locale} ${key}`);
         }
     }
+});
+
+async function renderOwnerTracking(status, locale) {
+    const dom = new JSDOM(`<!doctype html><html lang="${locale}"><body><div id="root"></div></body></html>`, { url: 'https://portal.test/basvurum/?view=current' });
+    const root = dom.window.document.getElementById('root');
+    await initializeApplicationTracking(root, {
+        async readCurrentApplicationTracking() {
+            return {
+                application: { status, application_type: 'renewal', student_number: '90000001', reference_number: 'ITU-7K9M-4X2P' },
+                documents: [{ code: 'passport', label_key: 'documentPassport', status: 'approved' },
+                    { code: 'health_insurance', label_key: 'documentHealthInsurance', status: 'under_review' }]
+            };
+        }
+    });
+    return {
+        labels: [...root.querySelectorAll('.tracking-document-status')].map((element) => element.textContent),
+        notice: root.querySelector('.tracking-migration-pickup-notice')?.textContent
+    };
+}
+
+test('only a file at the Migration Authority says so on its documents and asks the student to collect the notification', async () => {
+    for (const locale of SUPPORTED_LOCALES) {
+        const messages = PUBLIC_MESSAGES[locale];
+        const sent = await renderOwnerTracking('sent_to_migration', locale);
+        assert.deepEqual(sent.labels, [messages.trackingDocumentAtMigration, messages.trackingDocumentStatus_under_review]);
+        assert.ok(sent.notice);
+        assert.equal(sent.notice, messages.trackingMigrationPickupNotice);
+        for (const status of ['submitted', 'under_review', 'approved_for_processing', 'migration_approved', 'completed']) {
+            const other = await renderOwnerTracking(status, locale);
+            assert.deepEqual(other.labels, [messages.trackingDocumentStatus_approved, messages.trackingDocumentStatus_under_review], status);
+            assert.equal(other.notice, undefined, status);
+        }
+    }
+});
+
+test('a paper file at the Migration Authority shows the same collection notice, other stages do not', async () => {
+    for (const [officeStatus, expected] of [['sent_to_migration', PUBLIC_MESSAGES.tr.trackingMigrationPickupNotice], ['received', undefined]]) {
+        const dom = new JSDOM('<!doctype html><html lang="tr"><body><div id="root"></div></body></html>', { url: 'https://portal.test/basvurum/' });
+        const root = dom.window.document.getElementById('root');
+        await initializeApplicationTracking(root, {
+            async readCurrentApplicationTracking() { throw Object.assign(new Error('no session'), { status: 401 }); },
+            async lookupPhysicalApplicationTracking(reference) {
+                return { found: true, tracking_reference: reference, office_status: officeStatus, application_date: '2026-12-22' };
+            }
+        });
+        root.querySelector('[name="reference_number"]').value = 'ITU-26-ABCDEFG';
+        const student = root.querySelector('[name="student_number"]');
+        if (student) student.value = '90000001';
+        root.querySelector('form').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        assert.ok(root.querySelector('.physical-tracking-panel'));
+        assert.equal(root.querySelector('.tracking-migration-pickup-notice')?.textContent, expected);
+    }
+});
+
+test('a staff document preview stays open for ten minutes', () => {
+    assert.equal(PREVIEW_LIFETIME_MS, 600_000);
 });
