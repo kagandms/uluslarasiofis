@@ -4,6 +4,8 @@ import { readPdfMergerMessages } from './i18n/pdf-merger-messages.js';
 
 const MERGE_IMAGE_MEDIA_TYPES = Object.freeze(['image/jpeg', 'image/png', 'image/webp']);
 const ACTIVE_UPLOAD_STATES = Object.freeze(['preparing', 'uploading', 'verifying']);
+/** The chosen residence form has a problem and is held until the student sends it anyway or picks another file. */
+export const AWAITING_FORM_CHOICE = 'awaiting_form_choice';
 const RETRYABLE_UPLOAD_STATES = Object.freeze(['failed_upload', 'failed_finalize', 'unknown_finalize_result', 'cancelled']);
 
 export function readUploadCardMessages(document) {
@@ -94,7 +96,8 @@ export function createDocumentPreviewLink(document, code, messages) {
 
 export function createFileInput(document, requirement, task, messages, options = {}) {
     const label = document.createElement('div');
-    const textKey = requirement.filename ? 'replaceDocument' : 'uploadDocument';
+    const defaultTextKey = requirement.filename ? 'replaceDocument' : 'uploadDocument';
+    const textKey = task?.state === AWAITING_FORM_CHOICE ? 'residenceFormChooseAnother' : defaultTextKey;
     const isBusy = ACTIVE_UPLOAD_STATES.includes(task?.state);
     const isDisabled = Boolean(options.disabled) || isBusy;
     // One primary action: opens the photo/file composer, which builds a single PDF from photos, images or PDFs.
@@ -244,6 +247,11 @@ export function populateDocumentCard(card, requirement, state, options = {}) {
             retryBtn.disabled = Boolean(options.disabled);
             actions.append(retryBtn);
         }
+        if (task?.state === AWAITING_FORM_CHOICE) {
+            const sendAnyway = createButton(document, messages, 'residenceFormUploadAnyway', 'document-upload-anyway');
+            sendAnyway.disabled = Boolean(options.disabled);
+            actions.append(sendAnyway);
+        }
         if (task && task.state === 'uploading') {
             const cancelBtn = createButton(document, messages, 'cancelUpload', 'document-cancel');
             cancelBtn.disabled = Boolean(options.disabled);
@@ -290,7 +298,7 @@ export async function openRequirementDocumentComposer(document, requirement, { o
         onSave: async (bytes) => {
             const FileClass = document.defaultView?.File || File;
             const file = new FileClass([bytes], `${requirement.code}_sayfalar.pdf`, { type: 'application/pdf' });
-            await onSaveFile(file);
+            return onSaveFile(file);
         }
     });
 }

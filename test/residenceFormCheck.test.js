@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
 import { createDocumentCard } from '../src/public/documentUploadCard.js';
 import { PILOT_UX_MESSAGES } from '../src/public/i18n/pilotUxMessages.js';
-import { attachResidenceFormNotice } from '../src/public/residenceFormNotice.js';
+import { attachResidenceFormNotice, findResidenceFormProblems } from '../src/public/residenceFormNotice.js';
 import { checkResidenceForm, readResidenceFormDate } from '../src/shared/residenceFormCheck.js';
 import { evaluateDocumentPreReview } from '../src/shared/documentPreReviewRules.js';
 
@@ -86,4 +86,14 @@ test('the staff pre-review applies its 30-day rule to the date read from the for
     const formDate = readResidenceFormDate(formText('01.11.2026'));
     const { flags } = evaluateDocumentPreReview({ code: 'residence_application_form', pageCount: 4, formDate }, { referenceDate: '2026-12-23' });
     assert.ok(flags.some(({ code }) => code === 'form_deadline'));
+});
+
+test('before a re-upload only real problems hold the form, and a slow check does not', async () => {
+    const code = 'residence_application_form';
+    const file = new File([new Uint8Array([37, 80])], 'form.pdf', { type: 'application/pdf' });
+    const find = (pages, date, extra) => findResidenceFormProblems(code, file, { loadPdfJs: pdfJs(pages, formText(date)), now: NOW, ...extra });
+    assert.deepEqual(await find(2, '01.11.2026'), ['residenceFormPagesMissing', 'residenceFormExpired']);
+    assert.deepEqual(await find(4, '26.11.2026'), [], 'close to the deadline is still sent');
+    assert.deepEqual(await find(4, '01.11.2026', { loadPdfJs: () => new Promise(() => {}), timeoutMs: 10 }), []);
+    assert.deepEqual(await findResidenceFormProblems('passport', file, { loadPdfJs: pdfJs(1, '') }), []);
 });

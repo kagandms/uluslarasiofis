@@ -1,5 +1,7 @@
 export const PILOT_UX_MESSAGES = Object.freeze({
     tr: Object.freeze({
+        residenceFormNotSent: 'Form henüz gönderilmedi. Uyarıyı okuyup seçiminizi yapın.',
+        residenceFormChooseAnother: 'Başka dosya seç', residenceFormUploadAnyway: 'Yine de yükle',
         residenceFormPagesMissing: 'Formunuz eksik görünüyor: 4 sayfanın tamamını tek dosyada yükleyin. Eksik formla başvurunuz gecikir.',
         residenceFormExpired: 'e-İkamet formunuzun üzerinden 30 günden fazla geçmiş. e-İkamet sitesinden yeni başvuru yapıp yeni formu yükleyin.',
         residenceFormNearDeadline: 'e-İkamet formunuzun 30 günlük süresi dolmak üzere. Başvurunuzu bugün gönderin.',
@@ -21,6 +23,8 @@ export const PILOT_UX_MESSAGES = Object.freeze({
         replacementScanStatusWaiting: 'Yüklendi — ofis tarafından incelenecektir'
     }),
     en: Object.freeze({
+        residenceFormNotSent: 'The form has not been sent yet. Read the warning and choose.',
+        residenceFormChooseAnother: 'Choose another file', residenceFormUploadAnyway: 'Upload anyway',
         residenceFormPagesMissing: 'Your form looks incomplete: upload all 4 pages in one file. An incomplete form delays your application.',
         residenceFormExpired: 'More than 30 days have passed since your e-ikamet form was issued. Make a new application on the e-ikamet website and upload the new form.',
         residenceFormNearDeadline: 'The 30-day period of your e-ikamet form is about to end. Send your application today.',
@@ -41,6 +45,8 @@ export const PILOT_UX_MESSAGES = Object.freeze({
         replacementScanStatusWaiting: 'Uploaded — will be reviewed by the office'
     }),
     ru: Object.freeze({
+        residenceFormNotSent: 'Форма ещё не отправлена. Прочитайте предупреждение и сделайте выбор.',
+        residenceFormChooseAnother: 'Выбрать другой файл', residenceFormUploadAnyway: 'Всё равно загрузить',
         residenceFormPagesMissing: 'Форма, похоже, неполная: загрузите все 4 страницы одним файлом. Неполная форма задержит вашу заявку.',
         residenceFormExpired: 'С даты вашей формы e-ikamet прошло более 30 дней. Подайте новую заявку на сайте e-ikamet и загрузите новую форму.',
         residenceFormNearDeadline: '30-дневный срок вашей формы e-ikamet скоро истекает. Отправьте заявку сегодня.',
@@ -61,6 +67,8 @@ export const PILOT_UX_MESSAGES = Object.freeze({
         replacementScanStatusWaiting: 'Загружено — будет проверено офисом'
     }),
     tk: Object.freeze({
+        residenceFormNotSent: 'Forma entek iberilmedi. Duýduryşy okap, saýlaň.',
+        residenceFormChooseAnother: 'Başga faýl saýla', residenceFormUploadAnyway: 'Şonda-da ýükle',
         residenceFormPagesMissing: 'Formaňyz doly däl ýaly: 4 sahypanyň hemmesini bir faýlda ýükläň. Doly däl forma arzaňyzy gijikdirer.',
         residenceFormExpired: 'e-ikamet formaňyzyň üstünden 30 günden köp wagt geçdi. e-ikamet saýtynda täze arza beriň we täze formany ýükläň.',
         residenceFormNearDeadline: 'e-ikamet formaňyzyň 30 günlük möhleti gutaryp barýar. Arzaňyzy şu gün iberiň.',
@@ -81,6 +89,8 @@ export const PILOT_UX_MESSAGES = Object.freeze({
         replacementScanStatusWaiting: 'Ýüklendi — ofis tarapyndan barlanar'
     }),
     ar: Object.freeze({
+        residenceFormNotSent: 'لم تُرسَل الاستمارة بعد. اقرأ التنبيه ثم اختر.',
+        residenceFormChooseAnother: 'اختر ملفًا آخر', residenceFormUploadAnyway: 'ارفع على أي حال',
         residenceFormPagesMissing: 'يبدو أن الاستمارة ناقصة: ارفع الصفحات الأربع كلها في ملف واحد. الاستمارة الناقصة تؤخر طلبك.',
         residenceFormExpired: 'مضى أكثر من 30 يومًا على استمارة e-ikamet الخاصة بك. قدّم طلبًا جديدًا على موقع e-ikamet وارفع الاستمارة الجديدة.',
         residenceFormNearDeadline: 'توشك مهلة الثلاثين يومًا لاستمارة e-ikamet على الانتهاء. أرسل طلبك اليوم.',
