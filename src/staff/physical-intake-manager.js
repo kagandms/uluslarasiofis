@@ -197,6 +197,27 @@ async function loadDetailMissingDocuments(context, id) {
     }
 }
 
+function missingDocumentsTarget(context, intake) {
+    return {
+        recordKind: 'physical',
+        recordId: intake.id,
+        onUpdated: async (updated) => {
+            await execute(context, () => openDetail(context, intake.id));
+            if (context.state.detail?.intake?.id === intake.id && typeof context.api.readMissingDocuments !== 'function') {
+                context.state.missingDocuments = updated;
+                render(context);
+            }
+            if (typeof context.api.query === 'function') {
+                try {
+                    storeQueueResult(context, await context.api.query(buildPhysicalQuery(context.state.query)));
+                } catch {
+                    // Keep current detail open even if snapshot refresh fails.
+                }
+            }
+        }
+    };
+}
+
 async function openDetail(context, id) {
     context.state.isRejecting = false;
     context.state.isEditingMetadata = false;
@@ -391,26 +412,9 @@ function createHandlers(context) {
         deleteIntake: (intake, trigger) => deletePhysicalIntake(context, intake, trigger),
         openMissingDocuments: (intake, trigger) => {
             if (!intake?.id || !isMissingDocumentsEligible(intake)) return;
-            openMissingDocumentDialog(context.root.ownerDocument, {
-                recordKind: 'physical',
-                recordId: intake.id,
-                trigger,
-                onUpdated: async (updated) => {
-                    await execute(context, () => openDetail(context, intake.id));
-                    if (context.state.detail?.intake?.id === intake.id && typeof context.api.readMissingDocuments !== 'function') {
-                        context.state.missingDocuments = updated;
-                        render(context);
-                    }
-                    if (typeof context.api.query === 'function') {
-                        try {
-                            storeQueueResult(context, await context.api.query(buildPhysicalQuery(context.state.query)));
-                        } catch {
-                            // Keep current detail open even if snapshot refresh fails.
-                        }
-                    }
-                }
-            });
+            openMissingDocumentDialog(context.root.ownerDocument, { ...missingDocumentsTarget(context, intake), trigger });
         },
+        getMissingDocumentsReceiveOptions: (intake) => missingDocumentsTarget(context, intake),
         reject: intake => { context.state.isRejecting = true; context.state.rejectionReason = ''; render(context); },
         cancelReject: () => { context.state.isRejecting = false; render(context); },
         saveRejection: reason => run(() => mutateReceipt(context, { intake: context.state.detail.intake, action: 'status', status: 'rejected', reason })),

@@ -87,6 +87,19 @@ body.dark-mode .staff-fuzzy-match-badge {
     font-size: 0.88rem;
 }
 
+.staff-missing-doc-detail-receive {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    flex-basis: 100%;
+}
+
+.staff-missing-doc-detail-receive-error {
+    color: var(--danger, #dc2626);
+    font-weight: 600;
+}
+
 .staff-missing-doc-last-message {
     margin: 0;
     color: var(--text-primary);

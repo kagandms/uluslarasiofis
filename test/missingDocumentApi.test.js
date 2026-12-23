@@ -357,7 +357,8 @@ test('GET and POST missing-documents build server-side message, preserve Göç q
     assert.deepEqual(getBody.phoneStatus, { ok: true, issue: null });
     assert.deepEqual(getBody.gocDocuments, [{ name: 'Diğer Belge', note: 'AKTİF ÖĞRENCİ BELGESİ' }]);
     assert.equal(getBody.gocDeadline, '2026-12-20');
-    assert.deepEqual(getBody.requirementDocuments.map((d) => d.code), ['passport', 'student_certificate']);
+    assert.deepEqual(getBody.requirementDocuments.map((d) => d.code), ['passport', 'student_certificate', 'fingerprint']);
+    assert.equal(getBody.requirementDocuments.at(-1).labels.tk, 'Barmak yzy');
     assert.equal(getBody.requirementDocuments[0].labels.tk, 'Pasport we wiza');
     assert.equal(getBody.openCase, null);
     assert.deepEqual(getBody.history, []);
@@ -536,6 +537,13 @@ test('Göç-send block rejects sent_to_migration for online (including direct_tr
     }), environment);
     assert.equal(recvOnline2.status, 200);
     assert.equal((await recvOnline2.json()).alreadyClosed, true);
+    const afterReceive = await (await worker.fetch(
+        createRequest(`/api/staff/missing-documents?recordKind=online&recordId=${online.id}`, { cookie: staffCookie }),
+        environment
+    )).json();
+    assert.equal(afterReceive.openCase, null);
+    assert.ok(Number.isFinite(Date.parse(afterReceive.lastReceived.receivedAt)));
+    assert.ok(afterReceive.lastReceived.staffName);
 
     assert.equal((await worker.fetch(createRequest('/api/staff/missing-documents/receive', {
         method: 'POST', cookie: staffCookie, body: { recordKind: 'physical', recordId: physical.id }
@@ -879,6 +887,7 @@ test('physical GET returns standard requirement list and audit failure rolls bac
     assert.deepEqual(linkedBody.phoneStatus, { ok: true, issue: null });
     assert.ok(linkedBody.requirementDocuments.some((doc) => doc.code === 'uets'));
     assert.ok(linkedBody.requirementDocuments.some((doc) => doc.code === 'passport'));
+    assert.equal(linkedBody.requirementDocuments.filter((doc) => doc.code === 'fingerprint').length, 1);
 
     const unlinkedGet = await worker.fetch(
         createRequest(`/api/staff/missing-documents?recordKind=physical&recordId=${physicalUnlinked.id}`, { cookie: staffCookie }),

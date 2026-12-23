@@ -407,7 +407,13 @@ function renderDetail(document, panel, options) {
     const missingDocBanner = createMissingDocumentDetailBanner(
         document,
         state.missingDocuments || detail.missingDocuments,
-        { record: intake, queueItem }
+        {
+            record: intake,
+            queueItem,
+            receive: isMissingDocumentsEligible(intake) && !isDeleting
+                ? handlers.getMissingDocumentsReceiveOptions?.(intake)
+                : null
+        }
     );
     if (missingDocBanner) panel.append(missingDocBanner);
     if (isMissingDocumentsEligible(intake) && typeof handlers.openMissingDocuments === 'function') {

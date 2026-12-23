@@ -1,3 +1,4 @@
+import { getRequirementDocumentLabels } from '../shared/missingDocumentMessage.js';
 import { formatApplicationTimestamp, hasIntlDateLocale } from '../shared/application-timestamps.js';
 import { PUBLIC_MESSAGES, SESSION3_MESSAGES } from './i18n/messages.js';
 import { PHYSICAL_RECEIPT_MESSAGES } from './i18n/physical-receipt-messages.js';
@@ -76,6 +77,9 @@ function resolveMissingDocumentLabel(item, locale, publicMessages) {
         if (typeof publicMessages?.[key] === 'string' && publicMessages[key]) {
             return publicMessages[key];
         }
+        // Office-only items such as fingerprints have no upload label, but the WhatsApp message names them in 5 languages.
+        const sharedLabel = getRequirementDocumentLabels(item.code.trim())?.[locale];
+        if (sharedLabel) return sharedLabel;
     }
     return rawLabel || String(item?.code || '');
 }

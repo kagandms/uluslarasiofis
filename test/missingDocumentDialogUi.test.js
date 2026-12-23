@@ -658,6 +658,7 @@ test('physical list renders badges and filter, physical detail hides button when
         mutate() {},
         reject() {},
         openMissingDocuments() {},
+        getMissingDocumentsReceiveOptions: (intake) => ({ recordKind: 'physical', recordId: intake.id }),
         deleteIntake() {},
         preparePdf() {},
         deletePdf() {}
@@ -668,6 +669,8 @@ test('physical list renders badges and filter, physical detail hides button when
         physicalRoot.querySelector('[data-missing-doc-last-message]')?.textContent,
         'Son eksik evrak mesajı: 01.12.2026 12:00 · Ofis Memuru · 2 evrak'
     );
+
+    assert.ok(physicalRoot.querySelector('[data-action="detail-receive-missing-documents"]'));
 
     // Physical detail when completed hides button
     assert.equal(isMissingDocumentsEligible({ status: 'completed' }), false);
@@ -779,6 +782,57 @@ test('detail banner trusts a fresh summary over a stale queue row after "Evrak t
     // Before the summary loads, the queue row is still used.
     const fallback = createMissingDocumentDetailBanner(document, null, { queueItem: { missingDocumentOpen: true } });
     assert.match(fallback.textContent, /Eksik evrak açık/);
+});
+
+test('record detail marks missing documents as received without opening the message dialog', async (context) => {
+    const { document } = setupStaffDom(context);
+    const requests = [];
+    const updates = [];
+    let fail = true;
+    const summary = { openCase: { recordKind: 'online', documents: [] }, history: [{ id: 'm1', createdAt: '2026-12-09T12:26:20.620Z' }] };
+    const receive = {
+        recordKind: 'online',
+        recordId: 'app-1',
+        onUpdated: (data) => { updates.push(data); },
+        fetcher: async (url, init) => {
+            requests.push({ url, body: JSON.parse(init.body) });
+            return fail
+                ? createJsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'x' } }, 500)
+                : createJsonResponse({ closed: true, alreadyClosed: false, closedAt: '2026-12-23T11:05:00.000Z' });
+        }
+    };
+    const banner = createMissingDocumentDetailBanner(document, summary, { receive });
+    document.body.append(banner);
+    const click = (action) => banner.querySelector(`[data-action="${action}"]`).click();
+
+    click('detail-receive-missing-documents');
+    click('cancel-detail-receive-missing-documents');
+    assert.equal(requests.length, 0, 'nothing is sent before the confirmation');
+
+    click('detail-receive-missing-documents');
+    click('confirm-detail-receive-missing-documents');
+    await flush();
+    assert.ok(banner.querySelector('[role="alert"]').textContent);
+    assert.equal(updates.length, 0);
+
+    fail = false;
+    click('detail-receive-missing-documents');
+    click('confirm-detail-receive-missing-documents');
+    await flush();
+    assert.deepEqual(requests.at(-1), { url: '/api/staff/missing-documents/receive', body: { recordKind: 'online', recordId: 'app-1' } });
+    assert.equal(updates[0].openCase, null);
+    assert.equal(updates[0].history.length, 1);
+    assert.match(
+        createMissingDocumentDetailBanner(document, updates[0], { receive }).querySelector('[data-missing-doc-state="received"]').textContent,
+        /teslim alındı · 23\.12\.2026 14:05/
+    );
+    const reopened = createMissingDocumentDetailBanner(document, { ...summary, lastReceived: updates[0].lastReceived }, { receive });
+    assert.equal(reopened.querySelector('[data-missing-doc-state="received"]'), null, 'a new open request hides the earlier receipt');
+    assert.equal(document.querySelector('dialog.missing-doc-dialog'), null);
+
+    const action = '[data-action="detail-receive-missing-documents"]';
+    assert.equal(createMissingDocumentDetailBanner(document, { ...summary, openCase: null }, { receive }).querySelector(action), null);
+    assert.equal(createMissingDocumentDetailBanner(document, summary).querySelector(action), null);
 });
 
 test('dark-mode styles override secondary/outline buttons and set dark color-scheme for missing-documents dialog', () => {

@@ -934,7 +934,13 @@ function createApplicationSummary(document, application, state = {}, handlers = 
     const missingDocBanner = createMissingDocumentDetailBanner(
         document,
         state.missingDocuments || state.detail?.missingDocuments,
-        { record: application, queueItem }
+        {
+            record: application,
+            queueItem,
+            receive: isMissingDocumentsEligible(application)
+                ? handlers.getMissingDocumentsReceiveOptions?.(application)
+                : null
+        }
     );
     if (missingDocBanner) section.append(missingDocBanner);
     if (state.fieldEditNotice) {
@@ -1756,6 +1762,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             onCancelFieldEdit: fieldEditController.cancelEdit,
             onSaveAcademicTerm: saveAcademicTerm,
             onOpenMissingDocuments: openMissingDocuments,
+            getMissingDocumentsReceiveOptions: missingDocumentsTarget,
             onReadEIkametNo: typeof api?.createArchiveManifest === 'function'
                 ? (applicationId, signal) => readRegistrationNumberFromForm({ applicationId, api, signal })
                 : null
@@ -2514,16 +2521,11 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             // Missing-documents summary is supplementary on detail load.
         }
     }
-    function openMissingDocuments(application, trigger) {
-        if (!application?.id || !isMissingDocumentsEligible(application)) return;
-        openMissingDocumentDialog(document, {
+    function missingDocumentsTarget(application) {
+        return {
             recordKind: 'online',
             recordId: application.id,
-            trigger,
             fetcher: api?.missingDocumentsFetcher || services?.fetcher,
-            onEditPhone: isApplicationFieldEditingAllowed(application)
-                ? () => fieldEditController.beginEdit('phone')
-                : null,
             onUpdated: async (updated) => {
                 if (state.detail?.application?.id === application.id) {
                     state.missingDocuments = updated;
@@ -2531,6 +2533,16 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
                 await refreshDetail();
                 await refreshQueueSnapshot();
             }
+        };
+    }
+    function openMissingDocuments(application, trigger) {
+        if (!application?.id || !isMissingDocumentsEligible(application)) return;
+        openMissingDocumentDialog(document, {
+            ...missingDocumentsTarget(application),
+            trigger,
+            onEditPhone: isApplicationFieldEditingAllowed(application)
+                ? () => fieldEditController.beginEdit('phone')
+                : null
         });
     }
     /**
