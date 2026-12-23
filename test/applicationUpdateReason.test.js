@@ -101,3 +101,14 @@ test('the student sees the ITU code and the reason beside the update time', asyn
     assert.equal(rows['Son güncelleme'], '23 Ara 2026 09:08 (dosyanız Göç İdaresine gönderildi)');
     dom.window.close();
 });
+
+test('a document checked by the office is never described to the student as an approval', () => {
+    const approvalWord = /onayla|approv|одобр|tassyk|موافق/iu;
+    for (const locale of SUPPORTED_LOCALES) {
+        const messages = PUBLIC_MESSAGES[locale];
+        for (const key of ['trackingDocumentStatus_approved', 'documentApproved', 'trackingUpdateReason_document_approved']) {
+            assert.ok(messages[key], `${locale} ${key}`);
+            assert.doesNotMatch(messages[key], approvalWord, `${locale} ${key}`);
+        }
+    }
+});
