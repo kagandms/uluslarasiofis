@@ -386,7 +386,7 @@ function createApplicationSummary(document, application, messages, locale) {
     return section;
 }
 
-/** Tells students whose file is at the Migration Authority to collect the official notification at the university. */
+/** Tells students whose file is at the Migration Authority to collect the notification the office prints for them. */
 function createMigrationPickupNotice(document, status, locale) {
     if (status !== 'sent_to_migration') return null;
     const notice = createTextElement(document, 'p', 'tracking-feedback tracking-migration-pickup-notice',
