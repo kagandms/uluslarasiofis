@@ -1,7 +1,7 @@
 // content.js
 (() => {
 if (location.hostname === 'apply.topkapi.edu.tr' && window !== window.top) return;
-const CONTENT_SCRIPT_VERSION = '3.3.0';
+const CONTENT_SCRIPT_VERSION = '3.4.0';
 if (window.__YKN_CONTENT_LOADED__ && window.__YKN_CONTENT_VERSION__ === CONTENT_SCRIPT_VERSION) return;
 window.__YKN_CONTENT_LOADED__ = true;
 window.__YKN_CONTENT_VERSION__ = CONTENT_SCRIPT_VERSION;
@@ -2834,6 +2834,18 @@ function normalizeApplyBirthDate(rawDate) {
     return '';
 }
 
+// Apply sağ panelindeki "OIS Öğrenci No"; form alanı değildir ve OIS'e gönderilmemiş başvuruda bulunmaz.
+function findApplyStudentNumber() {
+    const readText = (element) => String(element?.textContent || '').replace(/\s+/g, ' ').trim();
+    const numbers = new Set();
+    for (const label of document.querySelectorAll('span, div, small, p')) {
+        if (label.children.length > 0 || readText(label) !== 'OIS Öğrenci No') continue;
+        const number = readText(label.parentElement).replace('OIS Öğrenci No', '').trim();
+        if (/^\d{8,14}$/.test(number)) numbers.add(number);
+    }
+    return numbers.size === 1 ? [...numbers][0] : '';
+}
+
 function extractApplyProfileData() {
     const firstNameInput = document.querySelector([
         'input[name="firstName"]', 'input[name="first_name"]', 'input[name="givenName"]',
@@ -2961,6 +2973,7 @@ function extractApplyProfileData() {
         babaAdi: (babaAdi || '').trim(),
         pasaportNo: (pasaportNo || '').trim(),
         passportNo: (pasaportNo || '').trim(),
+        studentNumber: findApplyStudentNumber(),
         birthDate: normalizedBirthDate,
         issueDate: normalizedIssueDate,
         expiryDate: normalizedExpiryDate,

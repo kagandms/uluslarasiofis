@@ -1,4 +1,5 @@
 import { formatApplicationTimestamp } from '../shared/application-timestamps.js';
+import { formatUpdateWithReason } from './update-reason.js';
 import { PDFJS_VERSION } from '../config/pdfjs-version.js';
 import { listRequiredDocumentAnswers } from '../shared/document-conditions.js';
 import { isPlausibleBirthDate } from '../shared/age.js';
@@ -93,6 +94,8 @@ const STATUS_FILTERS = Object.freeze([
     ['migration_approved', 'Göç İdaresi tarafından onayladı'],
     ['noted', 'Notu olanlar'], ['not_noted', 'Notu olmayanlar']
 ]);
+/** Açık önizleme bu süre dolunca kapanır; belge boş ekranda unutulmasın. */
+export const PREVIEW_LIFETIME_MS = 10 * 60_000;
 const SAFE_PREVIEW_MEDIA_TYPES = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
 const WORKFLOW_STATUSES = Object.freeze([
     'under_review',
@@ -344,7 +347,7 @@ function createQueueTable(document, items, onOpenDetail, onDownloadPdf, onDelete
                 isReasonCardOpen: preReviewCardOptions.openPreReviewCardId === item.id
             } : null),
             formatDate(item.submitted_at || item.created_at),
-            formatDate(item.updated_at)
+            formatUpdateWithReason(item)
         ];
         values.forEach((value, index) => {
             const cell = document.createElement('td');
@@ -884,7 +887,8 @@ function createApplicationSummary(document, application, state = {}, handlers = 
         ...readDocumentAnswerDetails(application),
         ['Parmak izi kodu', application.fingerprint_code],
         ['İletişim teyidi', application.contact_acknowledgement_accepted_current ? 'Onaylandı' : 'Onaylanmadı'],
-        ['Gönderim', formatDate(application.submitted_at)]
+        ['Gönderim', formatDate(application.submitted_at)],
+        ['Son güncelleme', formatUpdateWithReason(application)]
     ];
     section.className = 'staff-application-summary';
     section.append(createText(document, 'h4', '', 'Başvuru ve başvuran bilgileri'));
@@ -930,7 +934,13 @@ function createApplicationSummary(document, application, state = {}, handlers = 
     const missingDocBanner = createMissingDocumentDetailBanner(
         document,
         state.missingDocuments || state.detail?.missingDocuments,
-        { record: application, queueItem }
+        {
+            record: application,
+            queueItem,
+            receive: isMissingDocumentsEligible(application)
+                ? handlers.getMissingDocumentsReceiveOptions?.(application)
+                : null
+        }
     );
     if (missingDocBanner) section.append(missingDocBanner);
     if (state.fieldEditNotice) {
@@ -1587,7 +1597,7 @@ function createStaffApplicationsApi() {
                 if (!SAFE_PREVIEW_MEDIA_TYPES.has(mediaType)) throw new Error('Preview media type is invalid.');
                 const blob = await response.blob();
                 return {
-                    blob, url: URL.createObjectURL(blob), expires_at: new Date(Date.now() + 120_000).toISOString(),
+                    blob, url: URL.createObjectURL(blob), expires_at: new Date(Date.now() + PREVIEW_LIFETIME_MS).toISOString(),
                     media_type: mediaType
                 };
             });
@@ -1752,6 +1762,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             onCancelFieldEdit: fieldEditController.cancelEdit,
             onSaveAcademicTerm: saveAcademicTerm,
             onOpenMissingDocuments: openMissingDocuments,
+            getMissingDocumentsReceiveOptions: missingDocumentsTarget,
             onReadEIkametNo: typeof api?.createArchiveManifest === 'function'
                 ? (applicationId, signal) => readRegistrationNumberFromForm({ applicationId, api, signal })
                 : null
@@ -2510,16 +2521,11 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
             // Missing-documents summary is supplementary on detail load.
         }
     }
-    function openMissingDocuments(application, trigger) {
-        if (!application?.id || !isMissingDocumentsEligible(application)) return;
-        openMissingDocumentDialog(document, {
+    function missingDocumentsTarget(application) {
+        return {
             recordKind: 'online',
             recordId: application.id,
-            trigger,
             fetcher: api?.missingDocumentsFetcher || services?.fetcher,
-            onEditPhone: isApplicationFieldEditingAllowed(application)
-                ? () => fieldEditController.beginEdit('phone')
-                : null,
             onUpdated: async (updated) => {
                 if (state.detail?.application?.id === application.id) {
                     state.missingDocuments = updated;
@@ -2527,6 +2533,16 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
                 await refreshDetail();
                 await refreshQueueSnapshot();
             }
+        };
+    }
+    function openMissingDocuments(application, trigger) {
+        if (!application?.id || !isMissingDocumentsEligible(application)) return;
+        openMissingDocumentDialog(document, {
+            ...missingDocumentsTarget(application),
+            trigger,
+            onEditPhone: isApplicationFieldEditingAllowed(application)
+                ? () => fieldEditController.beginEdit('phone')
+                : null
         });
     }
     /**

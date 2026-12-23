@@ -134,7 +134,7 @@ test('YÖKSİS lookup disables button while pending, fills both fields on found,
     assert.equal(status.getAttribute('role'), 'status');
     assert.equal(status.getAttribute('aria-live'), 'polite');
     assert.equal(status.hidden, false);
-    assert.equal(status.textContent, "YÖKSİS'te aranıyor…");
+    assert.equal(status.textContent, "YÖKSİS'te aranıyor… 1-2 dakika sürebilir.");
 
     await waitUntil(() => nextReply !== null);
     assert.equal(postedMessages.length, 1);
@@ -174,6 +174,33 @@ test('YÖKSİS lookup disables button while pending, fills both fields on found,
     assert.equal(basvuruInput.value, '222333444');
     assert.equal(islemInput.value, '');
     assert.equal(status.textContent, "Başvuru Kayıt No okundu; YÖKSİS'te işlem henüz başlatılmamış.");
+});
+
+test('YÖKSİS lookup failure tells staff what to do and never shows text copied from YÖKSİS', async (context) => {
+    const dom = createDialogDom(context);
+    const document = dom.window.document;
+    let reason = '';
+    attachExtensionResponder(dom, (_data, sendReply) => sendReply({ success: false, state: 'unknown', reason }));
+    const dialog = openTebligatDialog(document, {});
+    const lookupButton = dialog.querySelector('[data-action="lookup-yoksis"]');
+    const status = dialog.querySelector('.tebligat-yoksis-status');
+    dialog.querySelector('[name="e_ikamet_no"]').value = '2026-51-1211318';
+    for (const [code, expected] of [
+        ['busy', /başka bir işlem sürüyor/],
+        ['form_dialog_already_open', /açık bir pencere var/],
+        ['form_controls_missing', /E-İkamet Başvuru Sorgulama/],
+        ['form_result_timeout', /zamanında cevap vermedi/],
+        ['lookup_timeout', /zamanında cevap vermedi/],
+        ['Birden fazla YÖKSİS sekmesi açık. Önce kullanılacak sekmeyi bağlayın.', /Tek YÖKSİS sekmesi/],
+        ['result_unrecognised: ÖRNEK KİŞİ', /\(Kod: result_unrecognised\)$/]
+    ]) {
+        reason = code;
+        lookupButton.click();
+        await waitUntil(() => !lookupButton.disabled);
+        assert.match(status.textContent, expected, code);
+        assert.match(status.textContent, /elle/, code);
+        assert.doesNotMatch(status.textContent, /ÖRNEK KİŞİ/);
+    }
 });
 
 test('YÖKSİS lookup shows no_match and unknown messages and ignores late response after dialog close', async (context) => {
@@ -226,7 +253,7 @@ test('YÖKSİS lookup shows no_match and unknown messages and ignores late respo
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(basvuruInput.value, '');
     assert.equal(islemInput.value, '');
-    assert.equal(status.textContent, "YÖKSİS'te aranıyor…");
+    assert.equal(status.textContent, "YÖKSİS'te aranıyor… 1-2 dakika sürebilir.");
     assert.equal(lookupButton.disabled, true);
 });
 

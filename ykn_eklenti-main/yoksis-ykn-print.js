@@ -32,6 +32,7 @@
   #${SHEET_ID} .ykn-print-title{margin:12mm 0 9mm;font-size:21pt;font-weight:700;text-align:center}
   #${SHEET_ID} table{width:100%;border-collapse:collapse;table-layout:fixed}
   #${SHEET_ID} th,#${SHEET_ID} td{height:40mm;box-sizing:border-box;padding:3mm 5mm;border:.3mm solid #555;text-align:left;vertical-align:middle}
+  #${SHEET_ID} .ykn-print-five th,#${SHEET_ID} .ykn-print-five td{height:34mm}
   #${SHEET_ID} th{width:48mm;font-size:16pt;font-weight:400}
   #${SHEET_ID} td{font-size:25pt;font-weight:700;overflow-wrap:anywhere}
   #${SHEET_ID} .ykn-print-number{font-size:34pt;letter-spacing:.06em}
@@ -148,12 +149,32 @@
     }
 
     function addRows(sheet, rows) {
-        const body = addElement(addElement(sheet, 'table', ''), 'tbody', '');
+        const body = addElement(addElement(sheet, 'table', rows.length > 4 ? 'ykn-print-five' : ''), 'tbody', '');
         for (const [label, value, className] of rows) {
             const row = addElement(body, 'tr', '');
             addElement(row, 'th', '', label);
             addElement(row, 'td', className, value);
         }
+    }
+
+    // Apply'dan aktarılan öğrenci numaraları, pasaporta göre. Aktarım bitince depo silinir; yazdırma sonra yapıldığı için burada tutulur.
+    const studentNumbers = new Map();
+
+    function rememberStudentNumber(student) {
+        const passport = normalizeHeader(student?.pasaportNo || student?.passportNo);
+        if (!passport) return;
+        const number = String(student.studentNumber || '').trim();
+        if (/^\d{8,14}$/.test(number)) studentNumbers.set(passport, number);
+        else studentNumbers.delete(passport);
+    }
+
+    function watchStudentNumbers() {
+        const storage = globalThis.chrome?.storage;
+        if (!storage?.local?.get) return;
+        storage.local.get(['studentData'], (stored) => rememberStudentNumber(stored?.studentData));
+        storage.onChanged?.addListener((changes, area) => {
+            if (area === 'local' && changes.studentData?.newValue) rememberStudentNumber(changes.studentData.newValue);
+        });
     }
 
     function restore(rootDocument) {
@@ -167,6 +188,7 @@
         const result = findResult(documents);
         if (!result) return { status: 'no-result' };
         const owner = findOwner(documents, result.ykn);
+        const studentNumber = owner?.passport ? studentNumbers.get(normalizeHeader(owner.passport)) : '';
 
         const style = rootDocument.createElement('style');
         style.id = STYLE_ID;
@@ -178,6 +200,7 @@
         addRows(sheet, [
             ['Adı', owner?.name || '', 'ykn-print-name'],
             ['Soyadı', owner?.surname || '', 'ykn-print-surname'],
+            ...(studentNumber ? [['Öğrenci No', studentNumber, 'ykn-print-student-number']] : []),
             ['Pasaport No', owner?.passport || '', 'ykn-print-passport'],
             ['YKN', result.ykn, 'ykn-print-number']
         ]);
@@ -189,6 +212,7 @@
     globalThis.YknPrintSheet = Object.freeze({ prepare, restore });
     if (typeof window !== 'undefined' && window.top === window) {
         const logos = preloadLogos(document);
+        watchStudentNumbers();
         window.addEventListener('beforeprint', () => prepare(document, logos));
         window.addEventListener('afterprint', () => restore(document));
     }

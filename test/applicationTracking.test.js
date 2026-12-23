@@ -146,6 +146,7 @@ test('tracking is owner-session scoped and returns only the student-safe applica
         application_type: 'initial',
         created_at: payload.application.created_at,
         updated_at: '2026-09-30T10:00:00.000Z',
+        update_reason: null,
         submitted_at: '2026-09-30T09:00:00.000Z'
     });
     assert.ok(Date.parse(payload.application.created_at));

@@ -231,11 +231,11 @@ export const REQUIREMENT_DOCUMENT_LABELS = Object.freeze({
         ar: 'مستند العنوان'
     }),
     fingerprint: Object.freeze({
-        tr: 'Parmak izi belgesi',
-        en: 'Fingerprint registration document',
-        ru: 'Документ о регистрации отпечатков пальцев',
-        tk: 'Barmak yzy hasaby resminamasy',
-        ar: 'وثيقة تسجيل البصمات'
+        tr: 'Parmak izi',
+        en: 'Fingerprints',
+        ru: 'Отпечатки пальцев',
+        tk: 'Barmak yzy',
+        ar: 'بصمات الأصابع'
     })
 });
 

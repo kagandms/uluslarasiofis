@@ -166,7 +166,7 @@ test('applications workspace is prominent and opening it loads a queue without d
     documentsHomeAction.click();
     assert.equal(document.getElementById('workspace-title').textContent.trim(), 'Belgeler');
     assert.equal(document.getElementById('view-documents').hidden, false);
-    assert.equal(document.querySelectorAll('#documents-grid [data-document-id]').length, 9);
+    assert.equal(document.querySelectorAll('#documents-grid [data-document-id]').length, 10);
     assert.ok(document.querySelector('#documents-grid a[data-action="preview"]'));
     assert.ok(document.querySelector('#documents-grid a[data-action="download"]'));
 

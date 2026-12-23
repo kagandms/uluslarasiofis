@@ -31,6 +31,8 @@ import {
 import { createRepositories, requireMethod, requireSameOrigin } from './shared.js';
 
 const STAFF_ROLES = Object.freeze(['reviewer', 'admin']);
+// Fingerprints are given in person, so the code is never among a record's uploads or policies; staff can still ask for it.
+const OFFICE_ONLY_DOCUMENT_CODES = Object.freeze(['fingerprint']);
 
 function formatFullName(firstName, lastName) {
     return [firstName, lastName]
@@ -186,13 +188,14 @@ export async function readStaffMissingDocuments(request, environment) {
     const repositories = createRepositories(environment);
     const recordContext = await loadRecordContext(repositories, recordKind, recordId);
 
-    const [gocContext, openCaseRow, historyRows, requirementCodes] = await Promise.all([
+    const [gocContext, openCaseRow, lastReceivedRow, historyRows, requirementCodes] = await Promise.all([
         repositories.missingDocuments.findGocContext({
             recordKind,
             recordId,
             studentNumber: recordContext.studentNumber
         }),
         repositories.missingDocuments.findOpenCase(recordKind, recordId),
+        repositories.missingDocuments.findLastReceived(recordKind, recordId),
         repositories.missingDocuments.listHistory(recordKind, recordId),
         recordKind === 'online'
             ? repositories.missingDocuments.listOnlineUploadedRequirementCodes(recordId)
@@ -230,11 +233,14 @@ export async function readStaffMissingDocuments(request, environment) {
         gocDocuments,
         gocNote,
         gocDeadline,
-        requirementDocuments: requirementCodes.map((code) => ({
+        requirementDocuments: [...new Set([...requirementCodes, ...OFFICE_ONLY_DOCUMENT_CODES])].map((code) => ({
             code,
             labels: buildFallbackLabels(code)
         })),
         openCase,
+        lastReceived: lastReceivedRow
+            ? { receivedAt: lastReceivedRow.closed_at, staffName: lastReceivedRow.staff_name ?? null }
+            : null,
         history,
         reminder,
         recentlySent: isSentWithinRecentWindow(history[0]?.createdAt ?? null, nowMs)

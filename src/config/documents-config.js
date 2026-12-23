@@ -117,7 +117,8 @@ export const OFFICE_DOCUMENTS = [
         categoryLabel: 'Başvuru & Kayıt',
         description: '',
         fileName: 'ikamet_kimlik_basvurusu_icin_verilmesi_gereken_evraklar.pdf',
-        fileUrl: '/documents/ikamet_kimlik_basvurusu_icin_verilmesi_gereken_evraklar.pdf',
+        // Dosya değişince sürümü artır; yoksa service worker ilk açılışta eski listeyi verir.
+        fileUrl: '/documents/ikamet_kimlik_basvurusu_icin_verilmesi_gereken_evraklar.pdf?v=2',
         tags: ['ikamet', 'kimlik', 'göç idaresi', 'başvuru', 'evrak listesi', 'uets', 'öğrenci belgesi', 'kira sözleşmesi', 'kart bedeli', 'sigorta', 'parmak izi', 'checklist'],
         aliases: [
             'ikamet listesi',
@@ -141,6 +142,18 @@ export const OFFICE_DOCUMENTS = [
         fileUrl: '/documents/indirim_dilekcesi.pdf',
         tags: ['indirim dilekçesi', 'tömer', 'indirim', 'mütevelli heyet', 'ücret', 'dilekçe', 'tömer ücreti'],
         aliases: ['indirim', 'indirim dilekçesi', 'tömer indirim', 'tömer indirim dilekçesi'],
+        badge: 'PDF • Dilekçe'
+    },
+    {
+        id: 'iban-dilekcesi',
+        title: 'IBAN Dilekçesi',
+        category: 'dilekce',
+        categoryLabel: 'Dilekçeler',
+        description: '',
+        fileName: 'iban_dilekcesi.pdf',
+        fileUrl: '/documents/iban_dilekcesi.pdf',
+        tags: ['iban', 'iade', 'fazla ödeme', 'para iadesi', 'genel sekreterlik', 'dilekçe'],
+        aliases: ['iban', 'iban dilekçesi', 'iban formu', 'iade dilekçesi', 'para iadesi dilekçesi'],
         badge: 'PDF • Dilekçe'
     }
 ];

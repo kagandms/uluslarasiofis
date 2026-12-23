@@ -589,7 +589,7 @@ test('lookupGocnetRecord recognises live ZK .z-messagebox-window dialogs within 
     }
 });
 
-test('YOKSIS_GOCNET_LOOKUP and background LOOKUP_GOCNET_RECORD enforce 12s query and 15s total timeouts under fake clocks', async (t) => {
+test('YOKSIS_GOCNET_LOOKUP and background LOOKUP_GOCNET_RECORD wait 120s for the slow live query and 130s in total under fake clocks', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
     const { dom } = buildLookupDom();
     const { window } = dom;
@@ -614,7 +614,7 @@ test('YOKSIS_GOCNET_LOOKUP and background LOOKUP_GOCNET_RECORD enforce 12s query
             controllerListener(
                 {
                     action: 'YOKSIS_GOCNET_LOOKUP',
-                    requestId: 'lookup-timeout-12s',
+                    requestId: 'lookup-timeout-120s',
                     portalTabId: 7,
                     applicationNumber: '2026-08-1234567'
                 },
@@ -627,14 +627,14 @@ test('YOKSIS_GOCNET_LOOKUP and background LOOKUP_GOCNET_RECORD enforce 12s query
         });
 
         await flushMicrotasks();
-        t.mock.timers.tick(11_999);
+        t.mock.timers.tick(119_999);
         await flushMicrotasks();
         assert.equal(controllerSettled, false);
 
         t.mock.timers.tick(1);
         const controllerTimeoutRes = await controllerPromise;
         assert.deepEqual(controllerTimeoutRes, {
-            requestId: 'lookup-timeout-12s',
+            requestId: 'lookup-timeout-120s',
             state: 'unknown',
             reason: 'form_result_timeout'
         });
@@ -682,7 +682,7 @@ test('YOKSIS_GOCNET_LOOKUP and background LOOKUP_GOCNET_RECORD enforce 12s query
                 {
                     source: 'IKAMET_PORTAL',
                     action: 'LOOKUP_GOCNET_RECORD',
-                    requestId: 'bg-timeout-15s',
+                    requestId: 'bg-timeout-130s',
                     applicationNumber: '2026-08-1234567'
                 },
                 { tab: { id: 12, url: 'https://portal.example.edu/yetkili/' }, frameId: 0 },
@@ -694,7 +694,7 @@ test('YOKSIS_GOCNET_LOOKUP and background LOOKUP_GOCNET_RECORD enforce 12s query
         });
 
         await flushMicrotasks();
-        t.mock.timers.tick(14_999);
+        t.mock.timers.tick(129_999);
         await flushMicrotasks();
         assert.equal(bgSettled, false);
 
@@ -702,7 +702,7 @@ test('YOKSIS_GOCNET_LOOKUP and background LOOKUP_GOCNET_RECORD enforce 12s query
         const bgTimeoutRes = await bgPromise;
         assert.deepEqual(bgTimeoutRes, {
             success: false,
-            requestId: 'bg-timeout-15s',
+            requestId: 'bg-timeout-130s',
             state: 'unknown',
             reason: 'lookup_timeout'
         });

@@ -276,7 +276,7 @@ test('B01 screenshot sentences resolve to the right document and 10 copies', asy
     assert.equal(fakeAi.callCount, 0, 'Deterministic print intent should not invoke the AI model');
 });
 
-test('B02 all 9 office documents match across at least 4 natural phrasings each (ASCII-folded, typo, polite)', async () => {
+test('B02 all 10 office documents match across at least 4 natural phrasings each (ASCII-folded, typo, polite)', async () => {
     const { environment, fakeAi } = await createStaffFixture();
 
     const phrasingsByDocumentId = {
@@ -333,6 +333,12 @@ test('B02 all 9 office documents match across at least 4 natural phrasings each 
             { message: 'indirm dilekcesi yazdir', copies: 1 },
             { message: 'TÖMER indirim dilekçesi rica edebilir miyim?', copies: 1 },
             { message: 'indirim 5 tane çıkar', copies: 5 }
+        ],
+        'iban-dilekcesi': [
+            { message: 'iban dilekcesi cikar', copies: 1 },
+            { message: 'IBAN dilekcsi yazdir', copies: 1 },
+            { message: 'İade dilekçesi rica edebilir miyim?', copies: 1 },
+            { message: 'iban formu 3 tane çıkar', copies: 3 }
         ]
     };
 

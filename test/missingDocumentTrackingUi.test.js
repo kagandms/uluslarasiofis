@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { initializeApplicationTracking } from '../src/public/applicationTracking.js';
 import { createPhysicalTrackingPanel } from '../src/public/physical-application-tracking.js';
 import { MISSING_DOCUMENT_MESSAGES, MISSING_DOCUMENTS_OFFICE_ADDRESS } from '../src/public/i18n/missing-document-messages.js';
+import { getRequirementDocumentLabels } from '../src/shared/missingDocumentMessage.js';
 import { SUPPORTED_LOCALES } from '../src/public/i18n/messages.js';
 
 function createTrackingDom(locale = 'tr') {
@@ -65,6 +66,7 @@ for (const locale of ['tr', 'en', 'ru', 'tk', 'ar']) {
                         missingDocuments: {
                             documents: [
                                 { label: 'Pasaport ve Vize', code: 'passport' },
+                                { label: 'Parmak izi', code: 'fingerprint' },
                                 { label: 'AKTİF ÖĞRENCİ BELGESİ' }
                             ],
                             deadline: withDeadline ? '2026-12-20' : null
@@ -86,6 +88,7 @@ for (const locale of ['tr', 'en', 'ru', 'tk', 'ar']) {
             assert.equal(block.querySelector('.tracking-missing-documents-title')?.textContent, MISSING_DOCUMENT_MESSAGES[locale].missingDocumentsTitle);
             assert.equal(block.querySelector('.tracking-missing-documents-body')?.textContent, MISSING_DOCUMENT_MESSAGES[locale].missingDocumentsBody);
             assert.ok(block.textContent.includes('AKTİF ÖĞRENCİ BELGESİ'));
+            assert.ok(block.textContent.includes(getRequirementDocumentLabels('fingerprint')[locale]));
             assert.ok(block.textContent.includes('Prof. Dr. Muammer Aksoy Cad. No:10, Kazlıçeşme, Zeytinburnu/İstanbul'));
             assert.ok(block.querySelector('.tracking-missing-documents-deadline'));
             assert.ok(block.textContent.includes('2026') || block.textContent.includes('٢٠٢٦'));

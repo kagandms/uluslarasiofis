@@ -310,6 +310,7 @@ a { color: inherit; }
 .tracking-feedback { padding: 0.75rem 1rem; border-radius: 0.55rem; font-weight: 600; overflow-wrap: anywhere; word-break: break-word; line-height: 1.5; }
 .tracking-documents-section.tracking-requested-documents { border: 2px solid #ffb84d; background: #fff8e6; }
 .tracking-requested-documents h2 { color: #8c5800; }
+.tracking-feedback[data-feedback-type="info"] { background: #eef4fb; color: #1f4b7a; border: 1px solid #b9d0ea; }
 .tracking-feedback[data-feedback-type="warning"] { background: #fff8e6; color: #8c5800; border: 1px solid #ffd580; }
 .tracking-feedback[data-feedback-type="error"] { background: #fdf2f2; color: #9b1c1c; border: 1px solid #f8b4b4; }
 .tracking-details { display: grid; grid-template-columns: minmax(9rem, 0.4fr) minmax(0, 1fr); gap: 0.5rem 1rem; margin: 0; }

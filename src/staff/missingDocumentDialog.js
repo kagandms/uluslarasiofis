@@ -273,11 +273,80 @@ function createOpenCaseUploadStatusList(document, trackedReqDocs) {
 }
 
 /**
+ * "Evrak teslim alındı" on the record detail: asks once in place, then closes the open case without the message dialog.
+ */
+function createDetailReceiveControl(document, { recordKind, recordId, fetcher: customFetcher, onUpdated }, history) {
+    const wrap = createEl(document, 'div', 'staff-missing-doc-detail-receive');
+    const createButton = (label, className, action, onClick) => {
+        const node = createEl(document, 'button', className, label);
+        node.type = 'button';
+        node.dataset.action = action;
+        node.addEventListener('click', onClick);
+        return node;
+    };
+
+    function showInitial(errorText = '') {
+        const receiveBtn = createButton(
+            'Evrak teslim alındı', 'btn btn-secondary missing-doc-receive-btn', 'detail-receive-missing-documents', showConfirm
+        );
+        wrap.replaceChildren(receiveBtn);
+        if (errorText) {
+            const error = createEl(document, 'span', 'staff-missing-doc-detail-receive-error', errorText);
+            error.setAttribute('role', 'alert');
+            wrap.append(error);
+        }
+        return receiveBtn;
+    }
+
+    function showConfirm() {
+        const cancelBtn = createButton('Vazgeç', 'btn btn-secondary', 'cancel-detail-receive-missing-documents', () => showInitial().focus());
+        const confirmBtn = createButton('Evet, teslim alındı', 'btn btn-primary', 'confirm-detail-receive-missing-documents', async () => {
+            cancelBtn.disabled = true;
+            confirmBtn.disabled = true;
+            confirmBtn.textContent = 'İşleniyor…';
+            let payload;
+            try {
+                payload = await requestMissingDocumentsJson(
+                    resolveFetcher(document, customFetcher),
+                    `${MISSING_DOCUMENTS_BASE}/receive`,
+                    {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ recordKind, recordId })
+                    }
+                );
+            } catch (error) {
+                showInitial(formatMissingDocumentsError(error)).focus();
+                return;
+            }
+            await onUpdated?.({
+                openCase: null,
+                lastReceived: payload?.closedAt ? { receivedAt: payload.closedAt, staffName: null } : null,
+                history,
+                reminder: { dueMark: null, nextMark: null, daysSince: null },
+                closed: true
+            });
+        });
+        wrap.replaceChildren(
+            createEl(document, 'span', '', 'Eksik evraklar teslim alındı mı? Göç’e gönderim engeli kalkar.'),
+            confirmBtn,
+            cancelBtn
+        );
+        cancelBtn.focus();
+    }
+
+    showInitial();
+    return wrap;
+}
+
+/**
  * Builds the record detail banner showing open missing-document state and the latest sent message line.
  * Returns null when there is neither an open case nor message history.
  * @param {Document} document Owner document.
  * @param {object|null|undefined} summaryData Payload from GET /api/staff/missing-documents or detail overlay.
- * @param {{ record?: object|null, queueItem?: object|null }} [options] Fallback flags from record/queue row.
+ * @param {{ record?: object|null, queueItem?: object|null, receive?: { recordKind: 'online'|'physical', recordId: string,
+ *   fetcher?: typeof fetch, onUpdated?: (data: object) => void|Promise<void> }|null }} [options] Fallback flags from
+ *   record/queue row, and the target of the "Evrak teslim alındı" button (no button without it).
  * @returns {HTMLDivElement|null}
  */
 export function createMissingDocumentDetailBanner(document, summaryData, options = {}) {
@@ -299,7 +368,10 @@ export function createMissingDocumentDetailBanner(document, summaryData, options
         ? (summaryData.reminder?.dueMark != null ? summaryData.reminder : null)
         : (options.queueItem?.missingDocumentReminder || options.record?.missingDocumentReminder || null);
 
-    if (!isOpen && !latestMessage && !reminder) {
+    // While a new request is open, the earlier receipt would read as if the current one had arrived.
+    const lastReceived = !isOpen && summaryData?.lastReceived?.receivedAt ? summaryData.lastReceived : null;
+
+    if (!isOpen && !latestMessage && !reminder && !lastReceived) {
         return null;
     }
 
@@ -342,6 +414,18 @@ export function createMissingDocumentDetailBanner(document, summaryData, options
         banner.append(remBadge);
     }
 
+    if (lastReceived) {
+        const receivedBadge = createEl(
+            document,
+            'span',
+            'staff-missing-doc-badge staff-missing-doc-badge--uploaded',
+            ['Eksik evrak teslim alındı', formatIstanbulDateTime(lastReceived.receivedAt), lastReceived.staffName]
+                .filter(Boolean).join(' · ')
+        );
+        receivedBadge.dataset.missingDocState = 'received';
+        banner.append(receivedBadge);
+    }
+
     if (latestMessage) {
         const formattedTime = formatIstanbulDateTime(latestMessage.createdAt);
         const staffName = String(latestMessage.staffName || '—').trim() || '—';
@@ -360,6 +444,10 @@ export function createMissingDocumentDetailBanner(document, summaryData, options
 
     if (trackedReqDocs.length > 0) {
         banner.append(createOpenCaseUploadStatusList(document, trackedReqDocs));
+    }
+
+    if (isOpen && options.receive) {
+        banner.append(createDetailReceiveControl(document, options.receive, history));
     }
 
     return banner;
@@ -1222,6 +1310,7 @@ export function openMissingDocumentDialog(document, options) {
             if (typeof onUpdated === 'function') {
                 await onUpdated({
                     openCase: null,
+                    lastReceived: payload?.closedAt ? { receivedAt: payload.closedAt, staffName: null } : null,
                     history: state.data.history,
                     reminder: state.data.reminder,
                     closed: true

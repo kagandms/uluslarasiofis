@@ -5,6 +5,8 @@ globalThis.__YOKSIS_GOCNET_TRANSFER_CONTROLLER_LOADED__ = true;
 const QUERY_LABEL = 'e-ikamet başvuru no';
 const MAX_PDF_BYTES = 9 * 1024 * 1024;
 const GOCNET_QUERY_TIMEOUT_MS = 12_000;
+// Canlı YÖKSİS bu form sorgusuna 45 saniyeden uzun sürede cevap verebiliyor; aktarım ve tebligat okuması aynı süreyi bekler.
+const GOCNET_LIVE_FORM_TIMEOUT_MS = 120_000;
 const QUERY_DIALOG_SELECTOR = '[role="dialog"], [role="alertdialog"], .z-window-modal, .z-messagebox-window';
 const STUDENT_DATA_FILLED_HEADERS = Object.freeze([
     'sorgulama başarılı (yöksis verileri doldurudu)',
@@ -1086,7 +1088,7 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage
         if (request.action === 'YOKSIS_GOCNET_LOOKUP' && typeof request.applicationNumber === 'string') {
             void lookupGocnetRecord(document, request.applicationNumber, {
                 requestId: request.requestId,
-                timeoutMs: GOCNET_QUERY_TIMEOUT_MS
+                timeoutMs: GOCNET_LIVE_FORM_TIMEOUT_MS
             }).then((result) => sendResponse({ requestId: request.requestId, ...result }))
               .catch(() => sendResponse({ requestId: request.requestId, state: 'unknown', reason: 'form_query_exception' }));
             return true;
@@ -1097,7 +1099,7 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage
             lastReason = '';
             const query = request.phase === 'history'
                 ? queryGocnetRecordList(document, request.applicationNumber, request.requestId)
-                : queryGocnetRegistration(document, request.applicationNumber, { requestId: request.requestId, timeoutMs: 120_000 });
+                : queryGocnetRegistration(document, request.applicationNumber, { requestId: request.requestId, timeoutMs: GOCNET_LIVE_FORM_TIMEOUT_MS });
             void query
                 .then((state) => {
                     if (state === 'student_data_filled' && acknowledgeGocnetQuery(document, request.applicationNumber)) {

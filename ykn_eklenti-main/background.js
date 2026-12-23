@@ -2633,7 +2633,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
                                 applicationNumber: request.applicationNumber,
                                 portalTabId: sender.tab.id
                             })),
-                        15_000,
+                        130_000,
                         'lookup_timeout'
                     );
                     const rawState = result?.state;

@@ -6,6 +6,25 @@ const E_IKAMET_NUMBER_PATTERN = /^20\d{2}-\d{2}-\d{7}$/u;
 const eIkametFormatExample = () => `${currentIstanbulYear()}-00-0000000`;
 const eIkametFormatError = () => `E-İKAMET başvuru numarasını ${eIkametFormatExample()} biçiminde girin.`;
 const YOKSIS_DIGITS_PATTERN = /^\d{1,12}$/u;
+// Eklentinin kendi 130 saniyelik sınırından uzun olmalı; yoksa gerçek neden buraya ulaşmaz.
+const LOOKUP_TIMEOUT_MS = 150_000;
+const LOOKUP_FAILURES = Object.freeze([
+    [/^(?:busy|controller_busy|document_audit_active)\b/u, "YÖKSİS'te başka bir işlem sürüyor. Bitince yeniden deneyin; sürmüyorsa YÖKSİS sekmesini yenileyin."],
+    [/^form_dialog_already_open\b/u, 'YÖKSİS sekmesinde açık bir pencere var. Onu kapatıp yeniden deneyin.'],
+    [/^form_(?:controls_|zk_widget_missing)/u, 'YÖKSİS sekmesinde “E-İkamet Başvuru Sorgulama” ekranını açıp yeniden deneyin.'],
+    [/^(?:lookup_timeout|form_result_timeout|form_value_no_response|form_click_no_response)\b/u, 'YÖKSİS zamanında cevap vermedi. Biraz sonra yeniden deneyin.'],
+    [/^Birden fazla YÖKSİS sekmesi/u, 'YÖKSİS sekmesi bulunamadı ya da birden fazla açık. Tek YÖKSİS sekmesi bırakıp yeniden deneyin.']
+]);
+
+/** Turns the extension's reason code into a step staff can take. @param {unknown} [reason] @returns {string} */
+function describeLookupFailure(reason) {
+    const text = typeof reason === 'string' ? reason.trim() : '';
+    const known = LOOKUP_FAILURES.find(([pattern]) => pattern.test(text));
+    if (known) return `${known[1]} Numaraları elle de yazabilirsiniz.`;
+    // Only the code before the colon is shown; the rest can hold text copied from YÖKSİS.
+    const code = /^[a-z_]{3,60}(?=:|$)/u.exec(text)?.[0];
+    return `YÖKSİS'ten okunamadı. YÖKSİS sekmesinin açık ve girişli olduğunu kontrol edin; numaraları elle yazabilirsiniz.${code ? ` (Kod: ${code})` : ''}`;
+}
 
 function caretIndexForDigitCount(formatted, digitCount) {
     if (digitCount <= 0) return 0;
@@ -323,7 +342,7 @@ export function openTebligatDialog(document, record = {}, opener = null, options
 
         isLookupPending = true;
         lookupButton.disabled = true;
-        yoksisStatus.textContent = "YÖKSİS'te aranıyor…";
+        yoksisStatus.textContent = "YÖKSİS'te aranıyor… 1-2 dakika sürebilir.";
         yoksisStatus.hidden = false;
 
         try {
@@ -331,7 +350,7 @@ export function openTebligatDialog(document, record = {}, opener = null, options
                 document.defaultView,
                 'LOOKUP_GOCNET_RECORD',
                 { applicationNumber },
-                90_000
+                LOOKUP_TIMEOUT_MS
             );
             if (closed || !dialog.isConnected) return;
 
@@ -339,7 +358,7 @@ export function openTebligatDialog(document, record = {}, opener = null, options
                 const basvuru = response.basvuruKayitNo != null ? String(response.basvuruKayitNo).trim() : '';
                 const islem = response.islemKayitNo != null ? String(response.islemKayitNo).trim() : '';
                 if (!YOKSIS_DIGITS_PATTERN.test(basvuru)) {
-                    yoksisStatus.textContent = "YÖKSİS'ten okunamadı. YÖKSİS sekmesinin açık ve girişli olduğunu kontrol edin; numaraları elle yazabilirsiniz.";
+                    yoksisStatus.textContent = describeLookupFailure(response?.reason);
                     return;
                 }
                 basvuruInput.value = basvuru;
@@ -353,11 +372,11 @@ export function openTebligatDialog(document, record = {}, opener = null, options
             } else if (response?.state === 'no_match') {
                 yoksisStatus.textContent = "YÖKSİS'te bu numarayla başvuru bulunamadı.";
             } else {
-                yoksisStatus.textContent = "YÖKSİS'ten okunamadı. YÖKSİS sekmesinin açık ve girişli olduğunu kontrol edin; numaraları elle yazabilirsiniz.";
+                yoksisStatus.textContent = describeLookupFailure(response?.reason);
             }
         } catch {
             if (closed || !dialog.isConnected) return;
-            yoksisStatus.textContent = "YÖKSİS'ten okunamadı. YÖKSİS sekmesinin açık ve girişli olduğunu kontrol edin; numaraları elle yazabilirsiniz.";
+            yoksisStatus.textContent = describeLookupFailure();
         } finally {
             isLookupPending = false;
             if (!closed && dialog.isConnected && !isSubmitting) {

@@ -1,3 +1,4 @@
+import { getRequirementDocumentLabels } from '../shared/missingDocumentMessage.js';
 import { formatApplicationTimestamp, hasIntlDateLocale } from '../shared/application-timestamps.js';
 import { PUBLIC_MESSAGES, SESSION3_MESSAGES } from './i18n/messages.js';
 import { PHYSICAL_RECEIPT_MESSAGES } from './i18n/physical-receipt-messages.js';
@@ -76,6 +77,9 @@ function resolveMissingDocumentLabel(item, locale, publicMessages) {
         if (typeof publicMessages?.[key] === 'string' && publicMessages[key]) {
             return publicMessages[key];
         }
+        // Office-only items such as fingerprints have no upload label, but the WhatsApp message names them in 5 languages.
+        const sharedLabel = getRequirementDocumentLabels(item.code.trim())?.[locale];
+        if (sharedLabel) return sharedLabel;
     }
     return rawLabel || String(item?.code || '');
 }
@@ -361,6 +365,9 @@ function createApplicationSummary(document, application, messages, locale) {
     section.className = 'tracking-summary';
     section.append(createTextElement(document, 'h2', '', messages.trackingApplicationDetails));
     details.className = 'tracking-details';
+    if (application.reference_number) {
+        appendDetail(document, details, messages.trackingLookupReferenceLabel, application.reference_number);
+    }
     appendDetail(document, details, messages.studentNumber, application.student_number || '');
     appendDetail(document, details, messages.applicationType, messages[`${application.application_type}Application`] || messages.trackingStatusUnknown);
     appendDetail(document, details, messages.trackingStatusLabel, readApplicationStatusLabel(messages, application.status));
@@ -375,10 +382,21 @@ function createApplicationSummary(document, application, messages, locale) {
     ];
     dates.forEach(([field, label]) => {
         const value = formatDate(application[field], locale);
-        if (value) appendDetail(document, details, messages[label], value);
+        if (!value) return;
+        const reason = field === 'updated_at' ? messages[`trackingUpdateReason_${application.update_reason}`] : '';
+        appendDetail(document, details, messages[label], reason ? `${value} (${reason})` : value);
     });
     section.append(details);
     return section;
+}
+
+/** Tells students whose file is at the Migration Authority to collect the notification the office prints for them. */
+function createMigrationPickupNotice(document, status, locale) {
+    if (status !== 'sent_to_migration') return null;
+    const notice = createTextElement(document, 'p', 'tracking-feedback tracking-migration-pickup-notice',
+        readMessages(locale).trackingMigrationPickupNotice);
+    notice.dataset.feedbackType = 'info';
+    return notice;
 }
 
 /** Returns the missing-documents block, or the shorter Göç notice, that must be seen before the application details. */
@@ -399,7 +417,7 @@ function createMissingDocumentsAttention(document, application, messages, locale
     return notice;
 }
 
-function createDocumentList(document, documents, messages, allowFilename, replacementDocuments, onReplacementComplete, onSessionFailure, replacementCompleted, showOwnerAccessLink) {
+function createDocumentList(document, documents, messages, allowFilename, replacementDocuments, onReplacementComplete, onSessionFailure, replacementCompleted, showOwnerAccessLink, applicationStatus) {
     const section = document.createElement('section');
     const list = document.createElement('ul');
     section.className = 'tracking-documents-section';
@@ -424,7 +442,10 @@ function createDocumentList(document, documents, messages, allowFilename, replac
             return;
         }
         const title = createTextElement(document, 'h3', '', messages[item.label_key] || messages.trackingStatusUnknown);
-        const status = createTextElement(document, 'p', 'tracking-document-status', messages[`trackingDocumentStatus_${item.status}`] || messages.trackingStatusUnknown);
+        // Only checked documents are at the Migration Authority; one uploaded afterwards is still with the office.
+        const statusKey = applicationStatus === 'sent_to_migration' && item.status === 'approved'
+            ? 'trackingDocumentAtMigration' : `trackingDocumentStatus_${item.status}`;
+        const status = createTextElement(document, 'p', 'tracking-document-status', messages[statusKey] || messages.trackingStatusUnknown);
         card.className = 'tracking-document-card';
         card.append(title, status);
         if (item.required) card.append(createTextElement(document, 'span', 'public-document-badge', messages.trackingRequiredBadge));
@@ -540,7 +561,7 @@ function renderTracking(root, state, locale, submitLookup) {
         }) : null;
     const createList = (documents) => createDocumentList(document, documents, messages, state.kind === 'ready',
         lowerReplacementDocuments, state.onReplacementComplete, state.onSessionFailure, state.replacementCompleted,
-        state.kind === 'publicReady');
+        state.kind === 'publicReady', state.payload.application.status);
     const content = [];
     if (requestedDocuments.length > 0) {
         const requestedSection = createList(requestedDocuments);
@@ -553,6 +574,8 @@ function renderTracking(root, state, locale, submitLookup) {
         document, state.payload.application, messages, locale, missingDocUploadContext
     );
     if (missingDocumentsAttention) content.push(missingDocumentsAttention);
+    const pickupNotice = createMigrationPickupNotice(document, state.payload.application.status, locale);
+    if (pickupNotice) content.push(pickupNotice);
     content.push(summary);
     if (applicationPdf) content.push(applicationPdf);
     if (remainingDocuments.length > 0 || requestedDocuments.length === 0) content.push(createList(remainingDocuments));
@@ -646,6 +669,8 @@ function renderPhysicalResult(root, payload, locale) {
         createTextElement(document, 'p', '', messages[payload.office_status] || messages.error),
         createTextElement(document, 'p', '', payload.application_date)
     );
+    const pickupNotice = createMigrationPickupNotice(document, payload.office_status, locale);
+    if (pickupNotice) panel.append(pickupNotice);
     if (typeof payload.rejection_reason === 'string' && payload.rejection_reason.trim()) {
         panel.append(createTextElement(document, 'strong', '', messages.rejectionReasonLabel),
             createTextElement(document, 'p', '', payload.rejection_reason));

@@ -66,6 +66,25 @@ export function createMissingDocumentRepository(database) {
         },
 
         /**
+         * Reads when, and by whom, the record's missing documents were last marked as received.
+         * Degrades safely to `null` when migration 0051 has not been applied yet.
+         * @param {'online'|'physical'} recordKind Record kind.
+         * @param {string} recordId Record ID.
+         * @returns {Promise<{ closed_at: string, staff_name: string|null }|null>}
+         */
+        async findLastReceived(recordKind, recordId) {
+            if (!await hasMissingDocumentCasesTable(database)) return null;
+            return database.prepare(`
+                SELECT c.closed_at, staff.display_name AS staff_name
+                FROM missing_document_cases AS c
+                LEFT JOIN staff_users AS staff ON staff.id = c.closed_by_staff_id
+                WHERE c.record_kind = ? AND c.record_id = ? AND c.close_reason = 'received'
+                ORDER BY c.closed_at DESC
+                LIMIT 1
+            `).bind(recordKind, recordId).first();
+        },
+
+        /**
          * Lists sent missing-document messages for a record in reverse chronological order.
          * Degrades safely to `[]` when migration 0051 has not been applied yet.
          * @param {'online'|'physical'} recordKind Record kind.

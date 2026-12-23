@@ -265,6 +265,7 @@ function createQueueItemDto(application, nowMs = Date.now()) {
         submitted_at: application.submitted_at,
         created_at: application.created_at,
         updated_at: application.updated_at,
+        update_reason: application.update_reason ?? null,
         academic_term: application.academic_term ?? null,
         deletion_state: application.deletion_state ?? null,
         search_match_type: application.search_match_type ?? null,
@@ -303,6 +304,7 @@ function createApplicationDetailDto(application) {
         application_type: application.application_route === 'transition' ? 'transition' : application.application_type,
         created_at: application.created_at,
         updated_at: application.updated_at,
+        update_reason: application.update_reason ?? null,
         submitted_at: application.submitted_at,
         academic_term: application.academic_term ?? null,
         first_name: application.first_name,
@@ -492,17 +494,18 @@ export async function readStaffApplicationDetail(request, environment, applicati
     if (deletion?.state === 'purge_pending') {
         throw new ApiError(404, 'APPLICATION_NOT_FOUND', 'Başvuru bulunamadı.');
     }
-    const [storedRequirements, studentMessages, hasOpenMissingDocuments] = await Promise.all([
+    const [storedRequirements, studentMessages, hasOpenMissingDocuments, updateReason] = await Promise.all([
         repositories.documents.listStudentRequirements(application.id),
         repositories.applicationNotes.listLatestStudentDocumentMessages(application.id),
-        repositories.missingDocuments.hasOpenCase('online', application.id)
+        repositories.missingDocuments.hasOpenCase('online', application.id),
+        repositories.applications.readUpdateReason(application)
     ]);
     const requirementsWithMessages = storedRequirements.map((requirement) => ({
         ...requirement,
         student_message: studentMessages.get(requirement.document_record_id)
     }));
     return {
-        application: createApplicationDetailDto(application),
+        application: createApplicationDetailDto({ ...application, update_reason: updateReason }),
         allowed_status_transitions: readAllowedStatusTransitions(application, storedRequirements, hasOpenMissingDocuments),
         documents: createDocumentDetailDtos(application, requirementsWithMessages)
     };
@@ -558,7 +561,9 @@ export async function updateStaffApplicationFields(request, environment, applica
 
     if (changedFields.length === 0) {
         return {
-            application: createApplicationDetailDto(application),
+            application: createApplicationDetailDto({
+                ...application, update_reason: await repositories.applications.readUpdateReason(application)
+            }),
             changed_fields: []
         };
     }
@@ -597,7 +602,7 @@ export async function updateStaffApplicationFields(request, environment, applica
     }
 
     return {
-        application: createApplicationDetailDto(updated),
+        application: createApplicationDetailDto({ ...updated, update_reason: 'details_corrected' }),
         changed_fields: changedFields
     };
 }
