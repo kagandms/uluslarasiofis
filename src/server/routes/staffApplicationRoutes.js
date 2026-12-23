@@ -256,6 +256,7 @@ function createQueueItemDto(application, nowMs = Date.now()) {
     return {
         kind: 'online',
         id: application.id,
+        reference_number: application.reference_number ?? null,
         student_number: application.student_number,
         passport_number: application.passport_number ?? null,
         first_name: application.first_name,

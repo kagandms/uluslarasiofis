@@ -565,7 +565,7 @@ export function createApplicationRepository(database) {
                  AND mdc.closed_at IS NULL`
                 : '';
             const pageRowsSql = `
-                SELECT applications.id, students.student_number, applications.passport_number AS passport_number, applications.first_name,
+                SELECT applications.id, applications.reference_number, students.student_number, applications.passport_number AS passport_number, applications.first_name,
                        applications.last_name, applications.application_type, applications.application_route, applications.status,
                        applications.submitted_at, applications.created_at, applications.updated_at, applications.academic_term,
                        applications.pre_review_level, applications.pre_review_summary_json, applications.pre_review_updated_at,

@@ -461,3 +461,22 @@ test('twenty daily sheets do not reduce the legacy search window of sixteen shee
     assert.ok(results.every(row => row.sayfa.endsWith('.01.2026')));
     assert.ok(!results.some(row => row.sayfa === '01.01.2026'));
 });
+
+test('search asks for residence metadata only on the newest matching sheets', async () => {
+    const { context, workbook } = await loadScript();
+    let metadataReads = 0;
+    const add = (name) => {
+        const sheet = createSheet(name, [['AD SOYAD', 'NO', 'TESLİM'], ['Ada Lovelace', '1', '']]);
+        const original = sheet.getDeveloperMetadata.bind(sheet);
+        sheet.getDeveloperMetadata = () => { metadataReads += 1; return original(); };
+        workbook.sheets.push(sheet);
+    };
+    for (let day = 1; day <= 28; day++) add(`${String(day).padStart(2, '0')}.01.2026`);
+    for (let day = 1; day <= 28; day++) add(`${String(day).padStart(2, '0')}.12.2025`);
+
+    const results = JSON.parse(context.islemArama_('Ada', '2026').text).results;
+
+    assert.equal(results.length, 16);
+    assert.equal(results[0].sayfa, '28.01.2026');
+    assert.equal(metadataReads, 16);
+});

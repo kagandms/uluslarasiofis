@@ -130,6 +130,12 @@ test('parseStaffIntent matches deterministic Turkish commands for supported tool
     assert.equal(yoksisIntent?.tool, 'lookup_yoksis_audit');
     assert.ok(yoksisIntent?.args.query.includes('20260000001'));
 
+    for (const [message, query] of [
+        ['ITU-26-7K9M4X2 kodlu başvuruyu bul', 'ITU-26-7K9M4X2'],
+        ['itu7k9m4x2p numaralı öğrencinin başvurusu ne durumda', 'ITU-7K9M-4X2P'],
+        ['20260000001 numaralı başvuruyu bul', '20260000001']
+    ]) assert.deepEqual(parseStaffIntent(message), { tool: 'search_applications', args: { query } }, message);
+
     const appIntent = parseStaffIntent('20260000001 başvurusunu sorgula');
     assert.equal(appIntent?.tool, 'search_applications');
     assert.ok(appIntent?.args.query.includes('20260000001'));

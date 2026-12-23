@@ -10,7 +10,7 @@ const appsScriptSource = await readFile(resolve(testDirectory, '../apps_script.t
 
 test('Tebliğ search scans the newest sixteen date sheets and collects all matches', () => {
     assert.match(appsScriptSource, /var ARAMA_SAYFA_LIMITI = 16;/);
-    assert.match(appsScriptSource, /Math\.min\(tarih[^\n]+ARAMA_SAYFA_LIMITI\)/);
+    assert.match(appsScriptSource, /tarihliSayfalar\.length < ARAMA_SAYFA_LIMITI/);
     assert.doesNotMatch(appsScriptSource, /sonuclar\.length\s*>\s*0[\s\S]{0,120}break;/);
 });
 

@@ -1198,7 +1198,10 @@ test('staff application search matches partial ITU references and treats wildcar
             method: 'POST', cookie, body: { q, status: 'all' }
         }), environment);
         assert.equal(response.status, 200);
-        assert.deepEqual((await response.json()).items.map((item) => item.id), expected);
+        const { items } = await response.json();
+        assert.deepEqual(items.map((item) => item.id), expected);
+        // The Topi chat link opens the record by comparing this field with the clicked code.
+        assert.ok(items.every((item) => item.reference_number === 'ITU-2345-6789'));
     }
 });
 
