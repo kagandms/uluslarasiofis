@@ -1391,10 +1391,10 @@ test('online queue searches while typing and changes status immediately without 
     input.dispatchEvent(new document.defaultView.Event('input', { bubbles: true }));
     await new Promise(resolve => document.defaultView.setTimeout(resolve, 300));
     assert.equal(queries.length, 2);
-    assert.equal(queries.at(-1).q, 'ITU-ABCD');
+    assert.equal(queries.at(-1).q, 'ITU-ABCD-');
     input = root.querySelector('[name="q"]');
     assert.equal(document.activeElement, input);
-    assert.equal(input.value, 'ITU-ABCD');
+    assert.equal(input.value, 'ITU-ABCD-');
     const status = root.querySelector('[name="status"]');
     assert.equal(status.querySelector('[value="new"]'), null);
     assert.equal(status.querySelector('[value="completed"]'), null);
@@ -1420,7 +1420,7 @@ test('online queue searches while typing and changes status immediately without 
     status.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(queries.at(-1).status, 'resubmission_required');
-    assert.equal(queries.at(-1).q, 'ITU-ABCD');
+    assert.equal(queries.at(-1).q, 'ITU-ABCD-');
 });
 
 test('queue pagination retains results while loading and restores scroll position', async (context) => {

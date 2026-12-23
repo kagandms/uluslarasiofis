@@ -55,6 +55,20 @@ export function escapeLikeTerm(value) {
 }
 
 /**
+ * Builds the ITU code clause. A search that starts with ITU ignores dashes, so a code matches however it was typed.
+ * @param {string} column Code column.
+ * @param {string} rawQuery Typed search text.
+ * @param {string} pattern Literal LIKE pattern used for every other search.
+ * @returns {{ sql: string, binding: string }} SQL fragment and its bound pattern.
+ */
+export function buildReferenceSearchClause(column, rawQuery, pattern) {
+    const compact = String(rawQuery || '').replace(/[İı]/gu, 'I').replace(/[\s-]/gu, '');
+    return /^itu/i.test(compact)
+        ? { sql: `REPLACE(COALESCE(${column}, ''), '-', '') LIKE ? ESCAPE '\\'`, binding: escapeLikeTerm(compact) }
+        : { sql: `COALESCE(${column}, '') LIKE ? ESCAPE '\\'`, binding: pattern };
+}
+
+/**
  * Builds the folded SQLite WHERE fragment and bound LIKE parameters for first/last name matching.
  * - 0 tokens: returns `null` (no name clause added; literal code columns still run).
  * - 1 token: matches folded first name, folded last name, or folded full name in either order.

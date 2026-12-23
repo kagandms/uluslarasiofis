@@ -1,4 +1,5 @@
 import { PHYSICAL_RECEIPT_MESSAGES } from './i18n/physical-receipt-messages.js';
+import { attachReferenceFormatting } from '../shared/applicationReference.js';
 import { createMissingDocumentsBlock, hasMissingDocumentsPayload } from './applicationTracking.js';
 
 function appendText(parent,tag,value) {
@@ -35,6 +36,7 @@ function renderPanel(panel,state,submit) {
     const label=appendText(form,'label',messages.label);label.htmlFor='physical-tracking-reference';
     const input=panel.ownerDocument.createElement('input');input.id='physical-tracking-reference';input.name='tracking_reference';
     input.className='glass-input';input.dir='ltr';input.required=true;input.maxLength=64;input.value=state.reference;input.placeholder='ITU-YY-XXXXXXX';
+    attachReferenceFormatting(input);
     input.addEventListener('input',()=>{state.reference=input.value;});
     input.autocomplete='off';input.disabled=state.isBusy;label.append(input);
     const button=appendText(form,'button',messages.submit);button.type='submit';button.className='application-button application-button-primary';button.disabled=state.isBusy;

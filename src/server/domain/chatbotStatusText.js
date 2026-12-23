@@ -86,11 +86,11 @@ export const CHATBOT_STATUS_FIXED_TEXTS = Object.freeze({
         ar: 'طلبك قيد المعالجة. يرجى مراجعة صفحة «تتبّع طلبي» للاطلاع على التفاصيل الحالية.'
     }),
     multipleReferences: Object.freeze({
-        tr: 'Lütfen tek seferde yalnızca bir başvuru numarası (örneğin ITU-XXXX-XXXX) gönderin.',
-        en: 'Please send only one application reference number at a time (for example, ITU-XXXX-XXXX).',
-        ru: 'Пожалуйста, отправляйте за один раз только один номер заявки (например, ITU-XXXX-XXXX).',
-        tk: 'Bir gezekde diňe bir arza belgisini (mysal üçin, ITU-XXXX-XXXX) iberiň.',
-        ar: 'يرجى إرسال رقم مرجعي واحد فقط للطلب في كل مرة (مثال: ITU-XXXX-XXXX).'
+        tr: 'Lütfen tek seferde yalnızca bir başvuru numarası (örneğin ITU-YY-XXXXXXX / ITU-XXXX-XXXX) gönderin.',
+        en: 'Please send only one application reference number at a time (for example, ITU-YY-XXXXXXX / ITU-XXXX-XXXX).',
+        ru: 'Пожалуйста, отправляйте за один раз только один номер заявки (например, ITU-YY-XXXXXXX / ITU-XXXX-XXXX).',
+        tk: 'Bir gezekde diňe bir arza belgisini (mysal üçin, ITU-YY-XXXXXXX / ITU-XXXX-XXXX) iberiň.',
+        ar: 'يرجى إرسال رقم مرجعي واحد فقط للطلب في كل مرة (مثال: ITU-YY-XXXXXXX / ITU-XXXX-XXXX).'
     })
 });
 

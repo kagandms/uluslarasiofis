@@ -1193,7 +1193,7 @@ test('staff application search matches partial ITU references and treats wildcar
     const applicationId = await seedApplication(database);
     database.prepare("UPDATE applications SET reference_number='ITU-2345-6789' WHERE id=?").bind(applicationId).run();
     const cookie = await seedStaff(environment, database);
-    for (const [q, expected] of [['itu-2345', [applicationId]], ['2345-6789', [applicationId]], ['ITU-%', []]]) {
+    for (const [q, expected] of [['itu23456789', [applicationId]], ['ITU-23-456789', [applicationId]], ['itu-2345', [applicationId]], ['2345-6789', [applicationId]], ['ITU-%', []]]) {
         const response = await worker.fetch(request('/api/staff/applications/query', {
             method: 'POST', cookie, body: { q, status: 'all' }
         }), environment);

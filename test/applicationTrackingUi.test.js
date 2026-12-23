@@ -221,6 +221,27 @@ test('shared lookup routes physical ITU codes to physical tracking and displays 
     document.defaultView.close();
 });
 
+test('a new online code tries the in-person lookup first and then opens the online application', async () => {
+    for (const lookup of [async () => ({ found: false }), async () => { throw Object.assign(new Error('offline'), { status: 503 }); }]) {
+        const { document, root } = createTrackingRoot();
+        const attempts = [];
+        await initializeApplicationTracking(root, {
+            lookupPhysicalApplicationTracking: lookup,
+            async accessApplicationWithReference(credentials) { attempts.push(credentials.reference_number); },
+            async readCurrentApplicationTracking() { return createTrackingDto({ application: { status: 'under_review' } }); }
+        });
+        selectStatusOnly(document, root);
+        const input = root.querySelector('[name="reference_number"]');
+        input.value = 'itu26abcdefg';
+        input.dispatchEvent(new document.defaultView.Event('input', { bubbles: true }));
+        assert.equal(input.value, 'ITU-26-ABCDEFG');
+        root.querySelector('.tracking-lookup-form').dispatchEvent(new document.defaultView.Event('submit', { bubbles: true, cancelable: true }));
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        assert.deepEqual(attempts, ['ITU-26-ABCDEFG']);
+        document.defaultView.close();
+    }
+});
+
 test('owner resubmission view mounts controls only for server-eligible codes and preserves office message', async () => {
     const { document, root } = createTrackingRoot();
     const officeMessage = 'Please provide a clearer passport copy.';

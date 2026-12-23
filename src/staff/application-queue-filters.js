@@ -1,3 +1,4 @@
+import { attachReferenceFormatting } from '../shared/applicationReference.js';
 import {
     compareAcademicTermsAsc,
     compareAcademicTermsDesc,
@@ -303,6 +304,7 @@ export function createApplicationQueueFilters(document, options) {
     search.placeholder = options.searchPlaceholder || DEFAULT_SEARCH_PLACEHOLDER;
     search.maxLength = 120;
     search.id = `${options.idPrefix}-search`;
+    attachReferenceFormatting(search);
 
     const status = document.createElement('select');
     status.className = 'glass-input';

@@ -3,7 +3,7 @@
 // kesin eşleşme başvuru kaydıyla karşılaştırılarak yapılır.
 
 // Küçük harf "l" ile yazılmış "I" (ör. lTU) yaygın bir yazım hatasıdır; yalnızca ilk harf için hoşgörülür.
-const REFERENCE_PATTERN = /(?<![\p{L}\p{N}])[Iil]TU[\s-]?([2-9A-HJKMNP-Z]{4})[\s-]?([2-9A-HJKMNP-Z]{4})\b/giu;
+const REFERENCE_PATTERN = /(?<![\p{L}\p{N}])[İIıil]TU[\s-]?(?:(\d{2})[\s-]?([2-9A-HJKMNP-Z]{7})|([2-9A-HJKMNP-Z]{4})[\s-]?([2-9A-HJKMNP-Z]{4}))\b/giu;
 // Öğrenci numarası: 6-12 haneli, başka harf/rakama bitişik olmayan rakam dizisi.
 // "no", "no:", "numara", "numaram" gibi etiketlerin boşluksuz bitişik yazıldığı biçim de kabul edilir.
 const STUDENT_NUMBER_PATTERN = /(?<![\p{L}\p{N}])\d{6,12}(?![\p{L}\p{N}])|(?<=(?<![\p{L}\p{N}])(?:no|numara|numaram)[:.\-]?)\d{6,12}(?![\p{L}\p{N}])/giu;
@@ -25,7 +25,7 @@ function unique(values) {
 export function extractInquiryIdentifiers(message) {
     const text = typeof message === 'string' ? message : '';
     const referenceNumbers = unique(
-        [...text.matchAll(REFERENCE_PATTERN)].map((match) => `ITU-${match[1]}-${match[2]}`.toUpperCase())
+        [...text.matchAll(REFERENCE_PATTERN)].map((match) => `ITU-${match[1] ?? match[3]}-${match[2] ?? match[4]}`.toUpperCase())
     ).slice(0, MAX_CANDIDATES_PER_KIND);
     // Başvuru numarasının parçaları öğrenci/pasaport adayı sayılmasın.
     const withoutReferences = text.replace(REFERENCE_PATTERN, ' ');

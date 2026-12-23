@@ -1,8 +1,9 @@
 import { ApiError } from './errors.js';
 import { validatePhysicalIntake } from './physical-intake-policy.js';
+import { parseApplicationReference, REFERENCE_ALPHABET } from '../../shared/applicationReference.js';
 import { PHYSICAL_RECEIPT_TEMPLATE_VERSION } from '../../shared/physical-receipt-version.js';
 
-export const TRACKING_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+export const TRACKING_ALPHABET = REFERENCE_ALPHABET;
 export const RECEIPT_TEMPLATE_VERSION = PHYSICAL_RECEIPT_TEMPLATE_VERSION;
 export const RECEIPT_RETENTION_MS = 30 * 86400_000;
 
@@ -32,15 +33,10 @@ export function createTrackingReference(day) {
     return `ITU-${day.slice(2, 4)}-${suffix}`;
 }
 
-/** Accepts lower case and compact references; unexpected characters remain invalid. @param {unknown} value Reference. @returns {string|null} Canonical reference. */
+/** Accepts lower case, spaces and missing dashes; unexpected characters remain invalid. @param {unknown} value Reference. @returns {string|null} Canonical reference. */
 export function normalizeTrackingReference(value) {
-    if (typeof value !== 'string' || value.length > 64) return null;
-    const reference = value.trim().toUpperCase();
-    const pattern = new RegExp(`^ITU-([0-9]{2})-([${TRACKING_ALPHABET}]{7})$`);
-    const compact = new RegExp(`^ITU([0-9]{2})([${TRACKING_ALPHABET}]{7})$`);
-    if (pattern.test(reference)) return reference;
-    const match = reference.match(compact);
-    return match ? `ITU-${match[1]}-${match[2]}` : null;
+    const parsed = parseApplicationReference(value);
+    return parsed?.kind === 'dated' ? parsed.reference : null;
 }
 
 /** Validates operation UUIDs. @param {unknown} value UUID. @returns {string} Canonical UUID. @throws {ApiError} Invalid identity. */

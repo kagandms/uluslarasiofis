@@ -2,7 +2,7 @@ import { computeMissingDocumentReminder } from '../../../shared/missingDocumentR
 import { searchTokens } from '../../../shared/searchFold.js';
 import { hasFuzzyNameQuery, rankSimilarNameMatches } from '../../../shared/fuzzyNameMatch.js';
 import { buildReminderDueSqlPredicate, hasMissingDocumentCasesTable } from './missingDocumentsReader.js';
-import { buildNameSearchClause, escapeLikeTerm } from './search-fold-sql.js';
+import { buildNameSearchClause, buildReferenceSearchClause, escapeLikeTerm } from './search-fold-sql.js';
 import { compareAcademicTermsDesc } from '../../../shared/academicTerm.js';
 
 // Upper bound for the non-exact candidate scan; the scan reads only (id, name, updated_at) per staff search.
@@ -48,13 +48,14 @@ function buildWhere(query, nowMs) {
     }
     if (query.q) {
         const term = escapeLikeTerm(query.q);
+        const referenceClause = buildReferenceSearchClause('tracking_reference', query.q, term);
         // Keep literal LIKE on the 3 code columns; fold only name columns (at most 9 bindings total, well under D1's 100-param limit).
         const searchClauses = [
             "student_number LIKE ? ESCAPE '\\'",
-            "tracking_reference LIKE ? ESCAPE '\\'",
+            referenceClause.sql,
             "passport_number LIKE ? ESCAPE '\\'"
         ];
-        const searchBindings = [term, term, term];
+        const searchBindings = [term, referenceClause.binding, term];
         const nameClause = buildNameSearchClause({
             firstNameColumn: 'first_name',
             lastNameColumn: 'last_name',

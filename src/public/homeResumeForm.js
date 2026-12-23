@@ -1,6 +1,8 @@
+import { attachReferenceFormatting, formatApplicationReferenceInput, parseApplicationReference } from '../shared/applicationReference.js';
+
 /**
  * Binds the dedicated existing-application access form to the owner-session API.
- * @param {{root?: Document, api: {accessApplicationWithReference: Function}, navigate?: (path: string) => void, getMessage: (key: string) => string}} options Page document and application API.
+ * @param {{root?: Document, api: {accessApplicationWithReference: Function, lookupPhysicalApplicationTracking?: Function}, navigate?: (path: string) => void, getMessage: (key: string) => string}} options Page document and application API.
  * @returns {void} Handles owner access when the form is present.
  */
 export function initHomeResumeForm({ root = document, api, navigate, getMessage }) {
@@ -12,8 +14,11 @@ export function initHomeResumeForm({ root = document, api, navigate, getMessage 
     const feedback = form.querySelector('.resume-feedback');
     const goTo = navigate || ((path) => root.defaultView.location.assign(path));
 
+    attachReferenceFormatting(referenceInput);
+
     form.addEventListener('submit', async (event) => {
         event.preventDefault();
+        referenceInput.value = formatApplicationReferenceInput(referenceInput.value, { isComplete: true });
         const referenceNumber = referenceInput.value.trim();
         const studentNumber = studentNumberInput.value.trim();
         if (!referenceNumber || !studentNumber) return;
@@ -26,14 +31,26 @@ export function initHomeResumeForm({ root = document, api, navigate, getMessage 
             });
             goTo(application.status === 'draft' ? '/basvuru/' : '/basvurum/?view=current');
         } catch (error) {
-            submitButton.disabled = false;
             if (error?.status === 429 || error?.code === 'RATE_LIMITED') {
                 feedback.textContent = getMessage('trackingLookupRateLimited');
             } else if (error?.status === 401 || error?.status === 404 || error?.code === 'INVALID_CREDENTIALS' || error?.code === 'INVALID_ACCESS_CREDENTIALS') {
-                feedback.textContent = getMessage('accessInvalidCredentials');
+                feedback.textContent = getMessage(await isInPersonReference(api, referenceNumber)
+                    ? 'accessInPersonReference'
+                    : 'accessInvalidCredentials');
             } else {
                 feedback.textContent = getMessage('applicationLoadFailed');
             }
+            submitButton.disabled = false;
         }
     });
+}
+
+// An in-person receipt code has the same format but no online draft to resume, so the student is sent to tracking.
+async function isInPersonReference(api, referenceNumber) {
+    if (parseApplicationReference(referenceNumber)?.kind !== 'dated') return false;
+    try {
+        return (await api.lookupPhysicalApplicationTracking(referenceNumber)).found === true;
+    } catch {
+        return false;
+    }
 }

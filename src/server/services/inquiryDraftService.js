@@ -1,3 +1,4 @@
+import { parseApplicationReference } from '../../shared/applicationReference.js';
 import { extractInquiryIdentifiers } from '../../shared/inquiryIdentifiers.js';
 import { searchTokens } from '../../shared/searchFold.js';
 import { detectInquiryMessageLanguage } from '../domain/inquiryLanguage.js';
@@ -27,6 +28,17 @@ export function comparePhones(inquiryPhone, applicationPhone) {
     return a === b ? 'match' : 'mismatch';
 }
 
+// ITU-YY-XXXXXXX online başvuruda da elden teslimde de kullanılır; online kaydı olmayan kod aday sayılmaz ki
+// mesajdaki öğrenci/pasaport numarasıyla fiziksel kayıt yine bulunabilsin.
+async function dropInPersonReferences(repositories, identifiers) {
+    const referenceNumbers = [];
+    for (const reference of identifiers.referenceNumbers) {
+        const isDated = parseApplicationReference(reference)?.kind === 'dated';
+        if (!isDated || await repositories.applications.findByReferenceNumber(reference)) referenceNumbers.push(reference);
+    }
+    return { ...identifiers, referenceNumbers };
+}
+
 async function collectReferenceCandidates(repositories, identifiers) {
     const references = new Set(identifiers.referenceNumbers);
     for (const studentNumber of identifiers.studentNumbers) {
@@ -54,7 +66,8 @@ async function readStoredPhone(repositories, referenceNumber) {
 }
 
 // Mesajdaki numaralarla eşleştirme: online başvuru, gönderilmemiş taslak, fiziksel kayıt sırasıyla denenir.
-async function resolveByIdentifiers(repositories, database, inquiry, identifiers) {
+async function resolveByIdentifiers(repositories, database, inquiry, extracted) {
+    const identifiers = await dropInPersonReferences(repositories, extracted);
     const candidates = await collectReferenceCandidates(repositories, identifiers);
     const source = describeSource(identifiers);
     if (candidates.length > 1) return { match: { ambiguous: true }, applicationId: null, phoneMatch: 'unknown', source };
