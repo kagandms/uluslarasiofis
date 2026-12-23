@@ -83,20 +83,22 @@ test('after sending to migration only an open missing-documents case keeps the m
     assert.equal((await readMarks(database)).sent, null);
 });
 
-test('the page needs at most one extra query, and none when no row changed since submission', async () => {
+test('the page needs at most one query per extra, and none when no row changed since submission', async () => {
     const database = createDatabase();
     addApplication(database, 'untouched', { updatedAt: SUBMITTED_AT });
     const originalPrepare = database.prepare.bind(database);
     let uploadQueries = 0;
+    let reasonQueries = 0;
     database.prepare = (sql) => {
-        if (sql.includes('AS candidate')) uploadQueries += 1;
+        if (sql.includes('AS candidate') && sql.includes('document_revisions')) uploadQueries += 1;
+        else if (sql.includes('AS candidate')) reasonQueries += 1;
         return originalPrepare(sql);
     };
     await readMarks(database);
-    assert.equal(uploadQueries, 0);
+    assert.deepEqual([uploadQueries, reasonQueries], [0, 0]);
     for (const id of ['a', 'b', 'c']) addApplication(database, id);
     await readMarks(database);
-    assert.equal(uploadQueries, 1);
+    assert.deepEqual([uploadQueries, reasonQueries], [1, 1]);
 });
 
 test('the shared name cell shows the upload badge with its date beside the other badges', () => {

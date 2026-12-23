@@ -1,6 +1,7 @@
 import { formatApplicationTimestamp } from '../shared/application-timestamps.js';
 import { createRecordNoteButton, loadTableRecordNotes } from './record-note.js';
 import { formatDeadlineWithRemaining } from './yoksisExcelImport.js';
+import { formatUpdateWithReason } from './update-reason.js';
 import { formatIstanbulDateTime } from './missingDocumentDialog.js';
 
 const HEADERS = ['Öğrenci No', 'Ad Soyad', 'Başvuru Türü', 'Durum', 'Gönderim Tarihi', 'Son Güncelleme', ''];
@@ -354,7 +355,7 @@ function createRow(document, item, options, index, noteEntries) {
         createStudentNameWithMissingDocBadge(document, [item.first_name, item.last_name].filter(Boolean).join(' ') || '—', item),
         item.application_type === 'transition' ? 'Geçiş başvurusu' : item.application_type === 'renewal' ? 'Uzatma' : 'İlk başvuru',
         createStatusWithPreReviewBadge(document, options.statusLabel(item.status), item),
-        formatQueueDate(item.submitted_at), formatQueueDate(item.updated_at)];
+        formatQueueDate(item.submitted_at), formatUpdateWithReason(item)];
     values.forEach((value, valueIndex) => {
         const cell = document.createElement('td');
         const label = headers[valueIndex + columnOffset];

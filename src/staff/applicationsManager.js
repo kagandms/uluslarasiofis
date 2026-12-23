@@ -1,4 +1,5 @@
 import { formatApplicationTimestamp } from '../shared/application-timestamps.js';
+import { formatUpdateWithReason } from './update-reason.js';
 import { PDFJS_VERSION } from '../config/pdfjs-version.js';
 import { listRequiredDocumentAnswers } from '../shared/document-conditions.js';
 import { isPlausibleBirthDate } from '../shared/age.js';
@@ -344,7 +345,7 @@ function createQueueTable(document, items, onOpenDetail, onDownloadPdf, onDelete
                 isReasonCardOpen: preReviewCardOptions.openPreReviewCardId === item.id
             } : null),
             formatDate(item.submitted_at || item.created_at),
-            formatDate(item.updated_at)
+            formatUpdateWithReason(item)
         ];
         values.forEach((value, index) => {
             const cell = document.createElement('td');
@@ -884,7 +885,8 @@ function createApplicationSummary(document, application, state = {}, handlers = 
         ...readDocumentAnswerDetails(application),
         ['Parmak izi kodu', application.fingerprint_code],
         ['İletişim teyidi', application.contact_acknowledgement_accepted_current ? 'Onaylandı' : 'Onaylanmadı'],
-        ['Gönderim', formatDate(application.submitted_at)]
+        ['Gönderim', formatDate(application.submitted_at)],
+        ['Son güncelleme', formatUpdateWithReason(application)]
     ];
     section.className = 'staff-application-summary';
     section.append(createText(document, 'h4', '', 'Başvuru ve başvuran bilgileri'));

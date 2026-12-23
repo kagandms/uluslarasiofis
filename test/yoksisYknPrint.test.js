@@ -20,7 +20,7 @@ function createYkn(firstNineDigits) {
 const YKN_98 = createYkn('980000001');
 const YKN_99 = createYkn('990000002');
 
-function createPage(context, { dialogText = `YKN başarıyla alındı: ${YKN_98}`, rows, headers = ['Id', 'YKN', 'Adı', 'Soyadı', 'Belge No'] } = {}) {
+function createPage(context, { dialogText = `YKN başarıyla alındı: ${YKN_98}`, rows, headers = ['Id', 'YKN', 'Adı', 'Soyadı', 'Belge No'], chrome } = {}) {
     const studentRows = rows ?? [
         ['1', YKN_98, 'ÖRNEK', 'BİRİNCİ', 'X0000001'],
         ['2', YKN_99, 'DENEME', 'İKİNCİ', 'X0000002']
@@ -31,6 +31,7 @@ function createPage(context, { dialogText = `YKN başarıyla alındı: ${YKN_98}
         ${dialogText === null ? '' : `<div class="z-modal-mask"></div><div class="z-window z-window-highlighted"><div>Başarılı</div><span>${dialogText}</span><button>Tamam</button></div>`}
         </body></html>`, { runScripts: 'outside-only' });
     context.after(() => dom.window.close());
+    if (chrome) dom.window.chrome = chrome;
     dom.window.eval(identitySource);
     dom.window.eval(printSource);
     return dom.window;
@@ -76,6 +77,36 @@ test('printout is a single sheet with only name, surname, YKN and passport of th
     assert.equal(document.getElementById('ykn-print-sheet'), null);
     assert.equal(document.getElementById('ykn-print-style'), null);
 });
+
+function createStorage(studentData) {
+    let listener = null;
+    return {
+        chrome: { storage: { local: { get: (_keys, done) => done({ studentData }) }, onChanged: { addListener(handler) { listener = handler; } } } },
+        change: (newValue) => listener({ studentData: { newValue } }, 'local')
+    };
+}
+
+test('the student number from Apply is printed for the matching passport, also after the stored data is cleared', (context) => {
+    const storage = createStorage(undefined);
+    const window = createPage(context, { chrome: storage.chrome });
+    storage.change({ pasaportNo: 'x0000001', studentNumber: '26000000001' });
+    storage.change(undefined);
+    print(window);
+    assert.deepEqual(Object.entries(readRows(window.document)), [['Adı', 'ÖRNEK'], ['Soyadı', 'BİRİNCİ'],
+        ['Öğrenci No', '26000000001'], ['Pasaport No', 'X0000001'], ['YKN', YKN_98]]);
+});
+
+for (const [label, studentData] of [
+    ['Apply has no student number', { pasaportNo: 'X0000001', studentNumber: '' }],
+    ['the number belongs to another student', { pasaportNo: 'X0000002', studentNumber: '26000000002' }],
+    ['no student was transferred', undefined]
+]) {
+    test(`the student number row is left out when ${label}`, (context) => {
+        const window = createPage(context, { chrome: createStorage(studentData).chrome });
+        print(window);
+        assert.deepEqual(Object.keys(readRows(window.document)), ['Adı', 'Soyadı', 'Pasaport No', 'YKN']);
+    });
+}
 
 test('only logos that finished loading are placed on the sheet', (context) => {
     const window = createPage(context);

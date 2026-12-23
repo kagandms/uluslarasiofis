@@ -1934,6 +1934,21 @@ test('Apply selected radio label and disabled marital dropdown remain authoritat
     } finally { harness.close(); }
 });
 
+test('Apply student number is read from the side panel and stays empty when it is absent or unclear', async () => {
+    const panel = (value, label = 'OIS Öğrenci No') => `<label><span><span>icon</span><span><span>${value}</span>\n<span>${label}</span></span></span></label>`;
+    for (const [markup, expected] of [
+        [panel('26000000001') + panel('52435', 'OIS Öğrenci ID'), '26000000001'],
+        [panel('52435', 'OIS Öğrenci ID'), ''],
+        [panel(''), ''],
+        [panel('26000000001') + panel('26000000002'), '']
+    ]) {
+        const harness = createContentHarness(markup, 'https://apply.topkapi.edu.tr/panel/applications/edit/1');
+        try {
+            assert.equal((await harness.send({ action: 'copyData' })).data.studentNumber, expected);
+        } finally { harness.close(); }
+    }
+});
+
 test('Apply gender is read from the selected profile tab while its tab pane is inactive', async () => {
     const harness = createContentHarness('<div id="personal-info" class="tab-pane fade" style="display:none">' +
         '<div class="col-md-6"><label>Cinsiyet</label><select name="gender" aria-hidden="true">' +

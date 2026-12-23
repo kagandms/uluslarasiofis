@@ -93,14 +93,15 @@ export async function readCurrentApplicationTracking(request, environment) {
     const application = await repositories.applications.findById(session.application_id);
     if (!application) throw new ApiError(404, 'APPLICATION_NOT_FOUND', 'Başvuru bulunamadı.');
 
-    const [storedRequirements, studentMessages, migrationMissing] = await Promise.all([
+    const [storedRequirements, studentMessages, migrationMissing, updateReason] = await Promise.all([
         repositories.documents.listStudentRequirements(application.id),
         repositories.applicationNotes.listLatestStudentDocumentMessages(application.id),
         readPublicMigrationMissingDocuments(environment.DB, {
             recordKind: 'online',
             recordId: application.id,
             status: application.status
-        })
+        }),
+        repositories.applications.readUpdateReason(application)
     ]);
     const missingDocuments = await readOwnerMissingDocuments(environment.DB, {
         application,
@@ -113,7 +114,8 @@ export async function readCurrentApplicationTracking(request, environment) {
     return {
         application: { ...createTrackingApplicationDto(application, null, migrationMissing, missingDocuments),
             student_number: application.student_number,
-            reference_number: application.reference_number ?? null },
+            reference_number: application.reference_number ?? null,
+            update_reason: updateReason },
         documents: createDocumentTrackingView(application, requirementsWithMessages, createTrackingDocumentDto)
     };
 }

@@ -9,6 +9,7 @@ import { searchTokens } from '../../../shared/searchFold.js';
 import { extractPhoneSearchDigits, hasFuzzyNameQuery, rankSimilarNameMatches } from '../../../shared/fuzzyNameMatch.js';
 import { RISK_LEVELS } from '../../../shared/documentPreReviewRules.js';
 import { buildReminderDueSqlPredicate, hasMissingDocumentCasesTable } from './missingDocumentsReader.js';
+import { readApplicationUpdateReasons } from './applicationUpdateReasonReader.js';
 import { buildNameSearchClause } from './search-fold-sql.js';
 import { compareAcademicTermsDesc } from '../../../shared/academicTerm.js';
 
@@ -198,6 +199,14 @@ async function withPendingStudentUploads(database, rows) {
     const uploadedAtById = new Map((result.results ?? []).map((row) => [row.application_id, row.uploaded_at]));
     return rows.map((row) => (uploadedAtById.has(row.id)
         ? { ...row, student_document_uploaded_at: uploadedAtById.get(row.id) } : row));
+}
+
+/** Adds the staff list extras that need their own page-wide read: waiting student uploads and update reasons. */
+async function withStaffListExtras(database, rows) {
+    const [marked, reasons] = await Promise.all([
+        withPendingStudentUploads(database, rows), readApplicationUpdateReasons(database, rows)
+    ]);
+    return marked.map((row) => (reasons.has(row.id) ? { ...row, update_reason: reasons.get(row.id) } : row));
 }
 
 export function createApplicationRepository(database) {
@@ -572,7 +581,7 @@ export function createApplicationRepository(database) {
                 ? await readSimilarApplicationMatches(database, { baseWhere, baseValues, whereClause, queryValues, rawQuery })
                 : [];
             if (similarMatches.length === 0) {
-                return { totalItems: exactTotal, items: await withPendingStudentUploads(database, pageResult.results), preReviewProgress, termCounts };
+                return { totalItems: exactTotal, items: await withStaffListExtras(database, pageResult.results), preReviewProgress, termCounts };
             }
             const similarStart = Math.max(0, offset - exactTotal);
             const similarSlots = pageSize - pageResult.results.length;
@@ -580,7 +589,7 @@ export function createApplicationRepository(database) {
             const similarRows = similarIds.length > 0 ? await readApplicationRowsByIds(database, pageRowsSql, similarIds) : [];
             return {
                 totalItems: exactTotal + similarMatches.length,
-                items: await withPendingStudentUploads(database,
+                items: await withStaffListExtras(database,
                     [...pageResult.results, ...similarRows.map((row) => ({ ...row, search_match_type: 'similar' }))]),
                 preReviewProgress,
                 termCounts
@@ -606,6 +615,10 @@ export function createApplicationRepository(database) {
                   AND event_type = 'application.contact_responsibility_accepted'
             `).bind(eventId, applicationId).first();
             return existingEvent ? this.findById(applicationId) : null;
+        },
+        /** Reads why the application was last updated. @returns {Promise<string|null>} Reason code or null. */
+        async readUpdateReason(application) {
+            return (await readApplicationUpdateReasons(database, [application])).get(application.id) ?? null;
         },
         async findCurrentStatusById(applicationId) {
             return database.prepare(`

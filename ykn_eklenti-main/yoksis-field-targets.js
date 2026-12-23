@@ -1,5 +1,5 @@
 (() => {
-    const VERSION = '3.3.0';
+    const VERSION = '3.4.0';
     if (globalThis.YknFieldTargets?.version === VERSION) return;
     const LABEL_SELECTOR = 'label, td, th, span, div, dt, b, strong, legend';
     const TEXT_TYPES = new Set(['hidden', 'button', 'submit', 'reset', 'file', 'checkbox', 'radio']);

@@ -361,6 +361,9 @@ function createApplicationSummary(document, application, messages, locale) {
     section.className = 'tracking-summary';
     section.append(createTextElement(document, 'h2', '', messages.trackingApplicationDetails));
     details.className = 'tracking-details';
+    if (application.reference_number) {
+        appendDetail(document, details, messages.trackingLookupReferenceLabel, application.reference_number);
+    }
     appendDetail(document, details, messages.studentNumber, application.student_number || '');
     appendDetail(document, details, messages.applicationType, messages[`${application.application_type}Application`] || messages.trackingStatusUnknown);
     appendDetail(document, details, messages.trackingStatusLabel, readApplicationStatusLabel(messages, application.status));
@@ -375,7 +378,9 @@ function createApplicationSummary(document, application, messages, locale) {
     ];
     dates.forEach(([field, label]) => {
         const value = formatDate(application[field], locale);
-        if (value) appendDetail(document, details, messages[label], value);
+        if (!value) return;
+        const reason = field === 'updated_at' ? messages[`trackingUpdateReason_${application.update_reason}`] : '';
+        appendDetail(document, details, messages[label], reason ? `${value} (${reason})` : value);
     });
     section.append(details);
     return section;
