@@ -117,7 +117,8 @@ export const OFFICE_DOCUMENTS = [
         categoryLabel: 'Başvuru & Kayıt',
         description: '',
         fileName: 'ikamet_kimlik_basvurusu_icin_verilmesi_gereken_evraklar.pdf',
-        fileUrl: '/documents/ikamet_kimlik_basvurusu_icin_verilmesi_gereken_evraklar.pdf',
+        // Dosya değişince sürümü artır; yoksa service worker ilk açılışta eski listeyi verir.
+        fileUrl: '/documents/ikamet_kimlik_basvurusu_icin_verilmesi_gereken_evraklar.pdf?v=2',
         tags: ['ikamet', 'kimlik', 'göç idaresi', 'başvuru', 'evrak listesi', 'uets', 'öğrenci belgesi', 'kira sözleşmesi', 'kart bedeli', 'sigorta', 'parmak izi', 'checklist'],
         aliases: [
             'ikamet listesi',
