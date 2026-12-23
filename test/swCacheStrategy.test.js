@@ -284,6 +284,26 @@ test('non-immutable static assets still use Stale-While-Revalidate and excluded 
     }
 });
 
+test('office documents always come from the network and fall back to the cached copy only when offline', async () => {
+    const documentUrl = 'https://topkapiunigoc.com/documents/iban_dilekcesi.pdf';
+    let isOffline = false;
+    const harness = createSwHarness({
+        initialEntries: { [documentUrl]: createMockResponse({ body: 'old-form' }) },
+        fetchImpl: async () => {
+            if (isOffline) throw new TypeError('offline');
+            return createMockResponse({ body: 'new-form' });
+        }
+    });
+
+    const online = await harness.dispatchFetch(documentUrl);
+    assert.equal(online.response.body, 'new-form', 'A replaced form must be visible on the first request');
+
+    await new Promise((resolve) => setImmediate(resolve));
+    isOffline = true;
+    const offline = await harness.dispatchFetch(documentUrl);
+    assert.equal(offline.response.body, 'new-form');
+});
+
 test('all 6 HTML entry pages use lightweight favicons instead of /icon.png and set header_logo dimensions', () => {
     const htmlPages = [
         'index.html',

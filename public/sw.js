@@ -65,7 +65,8 @@ self.addEventListener('fetch', (event) => {
 
   // /src/ modülleri ve uygulama kodları için: Ağ Öncelikli (Network First) Stratejisi
   // Böylece kod güncellemeleri anında kullanıcının ekranına yansır, internet kesilirse önbelleğe döner.
-  if (url.pathname.startsWith('/src/')) {
+  // /documents/ formları adları değişmeden yenilenir; personel eski formu görmemeli ve yazdırmamalı.
+  if (url.pathname.startsWith('/src/') || url.pathname.startsWith('/documents/')) {
     event.respondWith(
       fetch(event.request)
         .then((networkResponse) => {
