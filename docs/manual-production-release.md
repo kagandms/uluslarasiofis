@@ -333,6 +333,24 @@ configuration). Validation status: the baseline records the reviewed source boun
 equality or rollback safety. Real mail delivery has not been tested yet, and no preflight has run for the candidate that
 carries this baseline.
 
+## 0054 baseline evidence
+
+Dated 23 December 2026. Source: the owner approved, in the session conversation, merging PR #126 into `production`
+(merge commit `9853d9b2e9353ea07f68b37acaf52d8293a7952f`), applying `migrations/0054_tebligat_events.sql` (SHA-256
+`305e75bfbdee062464dd79b3e3246fdbf8c20e24dafe96f4dac9e3966a2d1321`) to production D1 with
+`npm run db:migrate:production`, advancing the code-only baseline and running the full release workflow. This workflow
+never applies migrations. A Time Travel bookmark was recorded before the apply
+(`0000092a-00001456-0000514a-c6429492d62e223df080401609db7ef6`), and `wrangler d1 migrations list --remote --env production`
+listed only `0054_tebligat_events.sql` as pending. The migration only adds schema: the table `tebligat_events` with the
+indexes `idx_tebligat_events_record` and `idx_tebligat_events_one_delivery`. No existing row was read or changed. Read-only
+checks after the apply: the migrations list reports no pending migrations, the table and both indexes exist, the table has
+0 rows, and `PRAGMA foreign_key_check(tebligat_events)` returned no rows.
+
+The code-only baseline advanced to `9853d9b2e9353ea07f68b37acaf52d8293a7952f` (the reviewed source that contains
+`0054_tebligat_events.sql`). `wrangler.jsonc`, secrets, bindings, and cron triggers did not change.
+Validation status: the baseline records the reviewed source boundary only; it does not prove live artifact equality
+or rollback safety.
+
 ## Workers AI binding (chatbot)
 
 Dated 2026-11-23. The Workers AI binding (`AI`) is **not** created or updated by the release
