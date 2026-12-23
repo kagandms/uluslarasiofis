@@ -3,6 +3,7 @@ import {
     hasMissingDocumentCasesTable,
     hasMissingDocumentMessagesTable
 } from '../repositories/d1/missingDocumentsReader.js';
+import { hasTebligatEventsTable } from '../repositories/d1/tebligatEventsRepository.js';
 
 const PRINT_JOB_DELETE_CHUNK_SIZE = 50;
 
@@ -76,7 +77,8 @@ function buildPurgeStatements(database, {
     intakeIdSha256,
     now,
     hasMissingDocMessages = true,
-    hasMissingDocCases = true
+    hasMissingDocCases = true,
+    hasTebligatEvents = true
 }) {
     const existsGuard = 'EXISTS (SELECT 1 FROM physical_intakes WHERE id = ? AND (? IS NULL OR lock_version = ?))';
     const guardBindings = [intakeId, expectedVersion, expectedVersion];
@@ -166,6 +168,15 @@ function buildPurgeStatements(database, {
         );
     }
 
+    if (hasTebligatEvents) {
+        statements.push(
+            database.prepare(`
+                DELETE FROM tebligat_events
+                WHERE record_kind = 'physical' AND record_id = ? AND ${existsGuard}
+            `).bind(intakeId, ...guardBindings)
+        );
+    }
+
     const deleteIntakeIndex = statements.length;
     statements.push(
         database.prepare(`
@@ -246,9 +257,10 @@ export async function purgePhysicalIntakeById({
         : `physical-purge-${crypto.randomUUID()}`;
     const actorStaffId = typeof staff?.id === 'string' && staff.id.trim() ? staff.id.trim() : null;
 
-    const [hasMissingDocMessages, hasMissingDocCases] = await Promise.all([
+    const [hasMissingDocMessages, hasMissingDocCases, hasTebligatEvents] = await Promise.all([
         hasMissingDocumentMessagesTable(database),
-        hasMissingDocumentCasesTable(database)
+        hasMissingDocumentCasesTable(database),
+        hasTebligatEventsTable(database)
     ]);
     const { statements, deleteIntakeIndex } = buildPurgeStatements(database, {
         intakeId,
@@ -259,7 +271,8 @@ export async function purgePhysicalIntakeById({
         intakeIdSha256,
         now,
         hasMissingDocMessages,
-        hasMissingDocCases
+        hasMissingDocCases,
+        hasTebligatEvents
     });
 
     let results;

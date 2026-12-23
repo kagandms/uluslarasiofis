@@ -570,3 +570,43 @@ body.dark-mode .missing-doc-receive-confirm {
         margin-inline-end: 0;
     }
 }
+
+.staff-tebligat-events {
+    display: grid;
+    gap: 0.4rem;
+    margin: 0.75rem 0;
+    padding: 0.6rem 0.85rem;
+    border: 1px solid var(--card-border);
+    border-left: 4px solid #f59e0b;
+    border-radius: 10px;
+    font-size: 0.88rem;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.staff-tebligat-events[hidden] {
+    display: none;
+}
+
+.staff-tebligat-events p {
+    margin: 0;
+}
+
+.staff-tebligat-events-delivered {
+    color: var(--success, #15803d);
+}
+
+.staff-tebligat-events-error {
+    color: var(--danger, #dc2626);
+}
+
+.staff-tebligat-events-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.staff-tebligat-events > button {
+    justify-self: start;
+}

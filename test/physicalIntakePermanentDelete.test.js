@@ -174,6 +174,12 @@ test('full permanent purge removes every mapped DB row and R2 object, leaves onl
     const intakeId = registration.intake.id;
     const receiptId = registration.receipts[0].id;
     const trackingReference = registration.intake.tracking_reference;
+    for (const recordId of [intakeId, kept.id]) {
+        await database.prepare(`
+            INSERT INTO tebligat_events (id, record_kind, record_id, event_type, staff_id, created_at)
+            VALUES (?, 'physical', ?, 'printed', 'staff', '2026-12-23T08:00:00.000Z')
+        `).bind(crypto.randomUUID(), recordId).run();
+    }
 
     await database.prepare('UPDATE physical_intakes SET linked_application_id = ? WHERE id = ?')
         .bind(onlineAppId, intakeId).run();
@@ -324,6 +330,7 @@ test('full permanent purge removes every mapped DB row and R2 object, leaves onl
     assert.equal(allAudits.some((row) => row.safe_metadata_json.includes(kept.id)), true);
 
     assert.deepEqual((await database.prepare('PRAGMA foreign_key_check').all()).results, []);
+    assert.deepEqual(database.prepare('SELECT record_id FROM tebligat_events').all().results.map((row) => row.record_id), [kept.id]);
 });
 
 test('completed and processing-closed physical intake with current_pdf_id purges cleanly', async () => {

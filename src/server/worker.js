@@ -49,6 +49,7 @@ import { handleStaffWorkHours } from './routes/staffWorkHoursRoutes.js';
 import { handleStaffAssistant } from './routes/staffAssistantRoutes.js';
 import { handleStaffYoksisDocumentAudit } from './routes/staffYoksisDocumentAuditRoutes.js';
 import { handleStaffMissingDocuments } from './routes/staffMissingDocumentsRoutes.js';
+import { handleStaffTebligatEvents } from './routes/staffTebligatEventsRoutes.js';
 import { handleStaffRecordNotes } from './routes/staffRecordNoteRoutes.js';
 import { createPublicInquiry } from './routes/inquiryRoutes.js';
 import { handlePublicChat } from './routes/chatbotRoutes.js';
@@ -219,6 +220,7 @@ async function routeApi(request, environment, requestId, cache, executionContext
     if (pathname === '/api/staff/missing-documents' || pathname.startsWith('/api/staff/missing-documents/')) {
         return handleStaffMissingDocuments(request, environment, requestId);
     }
+    if (pathname === '/api/staff/tebligat-events') return handleStaffTebligatEvents(request, environment);
     if (pathname === '/api/staff/inquiries' || pathname.startsWith('/api/staff/inquiries/')) {
         return handleStaffInquiries(request, environment, requestId);
     }

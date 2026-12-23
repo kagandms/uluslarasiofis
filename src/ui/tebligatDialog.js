@@ -141,6 +141,18 @@ export function openTebligatDialog(document, record = {}, opener = null, options
     Object.assign(studentInfo.style, { margin: '0', fontSize: '.88rem', color: 'var(--text-secondary, #5c6c7c)' });
 
     form.append(title, studentInfo);
+    const printNotice = typeof options?.getPrintNotice === 'function' ? options.getPrintNotice() : '';
+    if (printNotice) {
+        const notice = document.createElement('p');
+        notice.className = 'tebligat-dialog-print-notice';
+        notice.setAttribute('role', 'status');
+        notice.textContent = printNotice;
+        Object.assign(notice.style, {
+            margin: '0', padding: '8px 10px', borderRadius: '8px', background: '#fef3c7',
+            border: '1px solid #f59e0b', color: '#92400e', fontSize: '.875rem', fontWeight: '600'
+        });
+        form.append(notice);
+    }
 
     const eIkametGroup = document.createElement('div');
     Object.assign(eIkametGroup.style, { display: 'grid', gap: '.35rem' });
@@ -444,6 +456,7 @@ export function openTebligatDialog(document, record = {}, opener = null, options
             }, document);
             isSubmitting = false;
             closeDialog();
+            void options?.onPrinted?.();
         } catch (error) {
             isSubmitting = false;
             submitButton.disabled = false;

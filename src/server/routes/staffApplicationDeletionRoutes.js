@@ -5,6 +5,7 @@ import {
     hasMissingDocumentCasesTable,
     hasMissingDocumentMessagesTable
 } from '../repositories/d1/missingDocumentsReader.js';
+import { hasTebligatEventsTable } from '../repositories/d1/tebligatEventsRepository.js';
 import { requireMethod, requireSameOrigin } from './shared.js';
 
 async function readConfirmedDeleteBody(request) {
@@ -88,9 +89,10 @@ export async function purgeApplicationById({ environment, applicationId, staff, 
     }
     const anonymizedId = await hashApplicationId(applicationId);
     const now = new Date().toISOString();
-    const [hasMissingDocMessages, hasMissingDocCases] = await Promise.all([
+    const [hasMissingDocMessages, hasMissingDocCases, hasTebligatEvents] = await Promise.all([
         hasMissingDocumentMessagesTable(database),
-        hasMissingDocumentCasesTable(database)
+        hasMissingDocumentCasesTable(database),
+        hasTebligatEventsTable(database)
     ]);
     const statements = [
         database.prepare(`DELETE FROM notification_outbox WHERE notification_id IN (SELECT id FROM notifications WHERE application_id=?)`).bind(applicationId),
@@ -106,6 +108,9 @@ export async function purgeApplicationById({ environment, applicationId, staff, 
             : []),
         ...(hasMissingDocCases
             ? [database.prepare(`DELETE FROM missing_document_cases WHERE record_kind = 'online' AND record_id = ?`).bind(applicationId)]
+            : []),
+        ...(hasTebligatEvents
+            ? [database.prepare(`DELETE FROM tebligat_events WHERE record_kind = 'online' AND record_id = ?`).bind(applicationId)]
             : []),
         database.prepare(`DELETE FROM document_scan_jobs WHERE file_id IN (SELECT files.id FROM document_revision_files AS files JOIN document_revisions AS revisions ON revisions.id=files.revision_id JOIN document_records AS records ON records.id=revisions.document_record_id WHERE records.application_id=?)`).bind(applicationId),
         database.prepare(`DELETE FROM upload_intents WHERE revision_file_id IN (SELECT files.id FROM document_revision_files AS files JOIN document_revisions AS revisions ON revisions.id=files.revision_id JOIN document_records AS records ON records.id=revisions.document_record_id WHERE records.application_id=?)`).bind(applicationId),
