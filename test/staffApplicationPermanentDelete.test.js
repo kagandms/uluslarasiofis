@@ -187,6 +187,11 @@ test('permanent delete removes all database rows and R2 objects and leaves only 
         VALUES (?, ?, 'absent', NULL, 'op-1', 'admin-1', ?)
     `).bind(applicationId, applicationId, now).run();
 
+    await database.prepare(`
+        INSERT INTO tebligat_events (id, record_kind, record_id, event_type, staff_id, created_at)
+        VALUES (?, 'online', ?, 'printed', 'admin-1', ?)
+    `).bind(crypto.randomUUID(), applicationId, now).run();
+
     assert.equal(storedObjects.size, 2);
 
     const response = await worker.fetch(createRequest(`/api/staff/applications/${applicationId}/delete`, {
@@ -206,6 +211,7 @@ test('permanent delete removes all database rows and R2 objects and leaves only 
     assert.equal(database.prepare('SELECT COUNT(*) AS c FROM application_deletions WHERE application_id=?').bind(applicationId).first().c, 0);
     assert.equal(database.prepare('SELECT COUNT(*) AS c FROM application_sessions WHERE application_id=?').bind(applicationId).first().c, 0);
     assert.equal(database.prepare('SELECT COUNT(*) AS c FROM document_records WHERE application_id=?').bind(applicationId).first().c, 0);
+    assert.equal(database.prepare('SELECT COUNT(*) AS c FROM tebligat_events').first().c, 0);
     assert.equal(database.prepare('SELECT COUNT(*) AS c FROM document_revisions').first().c, 0);
     assert.equal(database.prepare('SELECT COUNT(*) AS c FROM document_revision_files').first().c, 0);
     assert.equal(database.prepare('SELECT COUNT(*) AS c FROM upload_intents').first().c, 0);

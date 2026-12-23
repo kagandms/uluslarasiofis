@@ -115,8 +115,7 @@ function termOf(database, table, id) {
 
 test('migration 0053 is the 53rd migration and adds the term columns, indexes and CHECK', async () => {
     const files = migrationFiles();
-    assert.equal(files.length, 53);
-    assert.equal(files.at(-1), '0053_academic_term_entitlement.sql');
+    assert.equal(files[52], '0053_academic_term_entitlement.sql');
 
     const database = createDatabase();
     for (const table of ['applications', 'physical_intakes']) {
@@ -138,7 +137,7 @@ test('migration 0053 is the 53rd migration and adds the term columns, indexes an
 test('migration 0053 backfills both tables on Istanbul boundaries (Jan 10/11, Jun 30/Jul 1)', () => {
     const database = new TestD1Database();
     const files = migrationFiles();
-    for (const file of files.slice(0, -1)) database.exec(readFileSync(new URL(file, MIGRATIONS_URL), 'utf8'));
+    for (const file of files.slice(0, 52)) database.exec(readFileSync(new URL(file, MIGRATIONS_URL), 'utf8'));
     database.prepare(`
         INSERT INTO staff_users (id, username, normalized_username, password_hash, display_name, role)
         VALUES ('staff', 'staff', 'staff', 'test-hash', 'Sentetik Personel', 'reviewer')
@@ -179,7 +178,7 @@ test('migration 0053 backfills both tables on Istanbul boundaries (Jan 10/11, Ju
         ) VALUES ('p-bad', 'BF-BAD', 'Sentetik', 'Fiziksel', 'PASS-BAD', 'initial', 'not-a-date', 'x', 'staff', 'under_review')
     `).run();
 
-    database.exec(readFileSync(new URL(files.at(-1), MIGRATIONS_URL), 'utf8'));
+    database.exec(readFileSync(new URL(files[52], MIGRATIONS_URL), 'utf8'));
 
     for (const entry of cases) {
         assert.equal(termOf(database, 'applications', `a-${entry.key}`), entry.term, `application ${entry.key}`);

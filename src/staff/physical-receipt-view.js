@@ -1,6 +1,7 @@
 import { bindPhysicalUppercaseInput } from './physical-uppercase-input.js';
 import { canPrintTebligat } from '../shared/tebligatPage.js';
 import { openTebligatDialog } from '../ui/tebligatDialog.js';
+import { createTebligatEventsPanel } from './tebligatEvents.js';
 
 function appendText(parent,tag,value) {
     const node=parent.ownerDocument.createElement(tag); node.textContent=value; parent.append(node); return node;
@@ -88,7 +89,11 @@ export function renderPhysicalReceiptControls(panel,state,handlers) {
     if (state.isEditingMetadata) renderMetadataEdit(panel,state,handlers);
     if (intake.deleted_at) return;
     const showTebligat = canPrintTebligat(intake.status);
-    if (!intake.tracking_reference && !showTebligat) return;
+    const tebligatEvents = createTebligatEventsPanel(panel.ownerDocument, { recordKind: 'physical', recordId: intake.id });
+    if (!intake.tracking_reference && !showTebligat) {
+        panel.append(tebligatEvents.element);
+        return;
+    }
     const actions=panel.ownerDocument.createElement('div'); actions.className='physical-receipt-actions';
     actions.style.flexWrap='wrap';
     if (intake.tracking_reference) {
@@ -103,11 +108,11 @@ export function renderPhysicalReceiptControls(panel,state,handlers) {
                 passportNumber:intake.passport_number,
                 birthDate:intake.date_of_birth || '',
                 migrationGoDate:intake.updated_at || ''
-            },tebligat);
+            },tebligat,tebligatEvents.dialogOptions);
         });
         tebligat.className='btn btn-primary physical-receipt-tebligat';
         tebligat.dataset.action='print-tebligat';
         Object.assign(tebligat.style,{minHeight:'36px',padding:'6px 12px',fontSize:'.875rem',width:'auto'});
     }
-    panel.append(actions);
+    panel.append(actions, tebligatEvents.element);
 }

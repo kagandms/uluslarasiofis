@@ -11,6 +11,7 @@ import { listSentToMigrationApplications, runMigrationBulkExport } from './migra
 import { readDocumentAccessMessage } from './documentAccessMessages.js';
 import { createApplicationPdfDownloadControl } from '../ui/applicationPdfDownloadControl.js';
 import { openTebligatDialog } from '../ui/tebligatDialog.js';
+import { createTebligatEventsPanel } from './tebligatEvents.js';
 import { canPrintTebligat } from '../shared/tebligatPage.js';
 import {
     ACADEMIC_TERM_ALL,
@@ -901,6 +902,7 @@ function createApplicationSummary(document, application, state = {}, handlers = 
         applicationPdfReady: 'Kapak PDF’i indirildi. Yazdırabilir veya cihazınızda saklayabilirsiniz.',
         applicationPdfFailed: 'PDF oluşturulamadı. Lütfen yeniden deneyin.'
     }, 'staff-application-pdf-control'));
+    const tebligatEvents = createTebligatEventsPanel(document, { recordKind: 'online', recordId: application.id });
     if (canPrintTebligat(application.status)) {
         const tebligatButton = document.createElement('button');
         tebligatButton.type = 'button';
@@ -914,9 +916,12 @@ function createApplicationSummary(document, application, state = {}, handlers = 
                 passportNumber: application.passport_number,
                 birthDate: application.date_of_birth,
                 migrationGoDate: application.updated_at
-            }, tebligatButton, handlers.onReadEIkametNo
-                ? { readEIkametNo: (signal) => handlers.onReadEIkametNo(application.id, signal) }
-                : undefined);
+            }, tebligatButton, {
+                ...tebligatEvents.dialogOptions,
+                ...(handlers.onReadEIkametNo
+                    ? { readEIkametNo: (signal) => handlers.onReadEIkametNo(application.id, signal) }
+                    : {})
+            });
         });
         pdfActions.append(tebligatButton);
     }
@@ -929,7 +934,7 @@ function createApplicationSummary(document, application, state = {}, handlers = 
         missingDocButton.addEventListener('click', () => handlers.onOpenMissingDocuments(application, missingDocButton));
         pdfActions.append(missingDocButton);
     }
-    section.append(pdfActions);
+    section.append(pdfActions, tebligatEvents.element);
     const queueItem = state.result?.items?.find((item) => item?.id === application.id) || null;
     const missingDocBanner = createMissingDocumentDetailBanner(
         document,
