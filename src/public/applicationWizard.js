@@ -10,6 +10,7 @@ import { isValidPhoneNumber } from '../shared/phoneNumber.js';
 import { calculateGssRegistrationDeadline, calculateUnder18, readIstanbulDate, requiresResidenceApplicationDate } from '../shared/age.js';
 import { CURRENT_ACADEMIC_YEAR_START_DATE } from '../shared/academic-calendar.js';
 import { createMultiPageDocumentPdf } from './multiFileDocument.js';
+import { attachResidenceFormNotice } from './residenceFormNotice.js';
 import { createDocumentCard, createDocumentPreviewLink, openRequirementDocumentComposer, updateDocumentUploadProgress } from './documentUploadCard.js';
 import { createApplicationPdfDownloadControl } from '../ui/applicationPdfDownloadControl.js';
 import { createApplicationRatingSection } from './applicationRating.js';
@@ -2100,6 +2101,12 @@ async function runUploadTask(code, task, state, api, root, { isRetry = false } =
         task.errorKey = 'reselectFile';
         updateDocumentCard(root, state, code);
         return;
+    }
+    if (!task.noticeKeys) {
+        task.noticeKeys = [];
+        void attachResidenceFormNotice(code, task, () => {
+            if (state.uploads[code] === task && state.step === 2) updateDocumentCard(root, state, code);
+        }, { loadPdfJs: state.loadPdfJs || undefined }).catch(() => {});
     }
     task.state = 'preparing';
     task.progress = 0;

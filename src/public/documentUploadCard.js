@@ -219,6 +219,12 @@ export function populateDocumentCard(card, requirement, state, options = {}) {
     actions.className = 'application-document-actions';
     actions.append(status);
 
+    for (const key of task?.noticeKeys || []) {
+        const notice = createTranslatedElement(document, 'p', key, messages[key]);
+        notice.className = 'document-upload-notice';
+        notice.setAttribute('role', 'alert');
+        actions.append(notice);
+    }
     if (requirement.filename) appendFilename(document, actions, `${messages.currentFile}: ${requirement.filename}`);
     const previewLink = requirement.filename && requirement.upload_status === 'finalized'
         ? createDocumentPreviewLink(document, requirement.code, messages)

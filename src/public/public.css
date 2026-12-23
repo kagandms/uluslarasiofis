@@ -278,6 +278,7 @@ a { color: inherit; }
 .document-upload-status, .application-document-filename { margin: 0; color: #586170; font-size: 0.9rem; overflow-wrap: anywhere; word-break: break-word; }
 .document-upload-status.is-success { color: #166534; font-weight: 700; }
 .document-upload-status.is-error { color: #b42318; font-weight: 700; }
+.application-document-actions > p.document-upload-notice { margin: 0; padding: 0.6rem 0.75rem; border: 1px solid #f59e0b; border-radius: 10px; background: #fef3c7; color: #7c2d12; font-weight: 700; line-height: 1.45; }
 .application-upload-control { position: relative; display: grid; gap: 0.45rem; width: 100%; max-width: 100%; color: var(--public-burgundy); font-weight: 700; }
 .application-upload-control > .application-button { width: 100%; }
 .application-upload-sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

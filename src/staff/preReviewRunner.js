@@ -1,3 +1,4 @@
+import { readResidenceFormDate, RESIDENCE_FORM_CODE } from '../shared/residenceFormCheck.js';
 import { evaluateApplicationPreReview, evaluateDocumentPreReview } from '../shared/documentPreReviewRules.js';
 import { DETECTION_CONFIDENCE_THRESHOLD, detectDocumentKind } from '../shared/documentKindDetector.js';
 import { buildPdfJsDocumentOptions } from '../shared/pdfjs-options.js';
@@ -334,6 +335,8 @@ async function inspectPdf({ doc, bytes, sha256, pdfjsLib, createCanvas, applicat
             if (page1Check.flags.length === 0) extractedText = firstPageText;
         }
         const docInput = { code: doc.code, sha256, pageCount, blankPageCount, metadataText, extractedText };
+        const formDate = doc.code === RESIDENCE_FORM_CODE ? readResidenceFormDate(text) : null;
+        if (formDate) docInput.formDate = formDate;
         applyDetectedKind(docInput, doc.filename || '');
         return {
             docInput,

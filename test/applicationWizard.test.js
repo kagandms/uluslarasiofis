@@ -710,6 +710,32 @@ test('applicant can add ordered page photos and upload them as one PDF for a doc
     document.defaultView.close();
 });
 
+test('an incomplete residence form still uploads and its card tells the student', async () => {
+    const { document, root, state, api } = await createFingerprintWizard('registered', 'FP-A/42');
+    const requirement = {
+        code: 'residence_application_form', required: true, label_key: 'documentResidenceApplicationForm',
+        description_key: 'documentResidenceApplicationFormHelp', accepted_media_types: ['application/pdf', 'image/jpeg'],
+        max_byte_size: 1024, revision_number: null, revision_status: null, upload_status: null,
+        scan_status: null, cleanup_status: null, filename: null
+    };
+    let uploads = 0;
+    api.readCurrentStudentDocumentRequirements = async () => ({ requirements: [requirement] });
+    api.createStudentDocumentUploadIntent = async () => { uploads += 1; return { upload: { intent_id: 'intent-form' } }; };
+    api.putStudentDocumentDirect = async () => {};
+    api.finalizeStudentDocumentUpload = async () => ({ code: requirement.code, revision_number: 1 });
+    await submitWizard(root);
+    const input = root.querySelector('[data-document-code="residence_application_form"] input[type="file"]');
+    const file = new document.defaultView.File([new Uint8Array([255, 216, 255])], 'form.jpg', { type: 'image/jpeg' });
+    Object.defineProperty(input, 'files', { value: [file] });
+    input.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+    for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(uploads, 1);
+    assert.equal(state.uploads[requirement.code].state, 'complete');
+    assert.match(root.querySelector('.document-upload-notice').textContent, /4 sayfanın tamamını/u);
+    document.defaultView.close();
+});
+
 test('required documents block Continue until the current server revision is finalized', async () => {
     const { document, root, state, api } = await createFingerprintWizard('registered', 'FP-A/42');
     api.readCurrentStudentDocumentRequirements = async () => ({ requirements: [{

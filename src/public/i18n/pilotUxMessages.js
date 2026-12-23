@@ -1,5 +1,8 @@
 export const PILOT_UX_MESSAGES = Object.freeze({
     tr: Object.freeze({
+        residenceFormPagesMissing: 'Formunuz eksik görünüyor: 4 sayfanın tamamını tek dosyada yükleyin. Eksik formla başvurunuz gecikir.',
+        residenceFormExpired: 'e-İkamet formunuzun üzerinden 30 günden fazla geçmiş. e-İkamet sitesinden yeni başvuru yapıp yeni formu yükleyin.',
+        residenceFormNearDeadline: 'e-İkamet formunuzun 30 günlük süresi dolmak üzere. Başvurunuzu bugün gönderin.',
         publicReturnHome: 'Ana sayfaya dön', publicHomeNavigationBlocked: 'Bekleyen belge yüklemesi tamamlanmadan ana sayfaya dönemezsiniz.',
         accessDeviceExplanation: 'Başvuru numaranız ve öğrenci numaranızla taslağınızı başka cihazdan düzenleyebilir ve belge yükleyebilirsiniz. Başvurunuz gönderildiyse genel bilgiler değiştirilemez; ofisin yeniden istediği belgeleri yükleyebilirsiniz.',
         trackingOwnerAccessLink: 'Güvenli başvuru girişine git', staffIdleHelp: '60 dakika işlem yapılmazsa yeniden giriş gerekir. Beni hatırla bu güvenlik süresini kaldırmaz.',
@@ -18,6 +21,9 @@ export const PILOT_UX_MESSAGES = Object.freeze({
         replacementScanStatusWaiting: 'Yüklendi — ofis tarafından incelenecektir'
     }),
     en: Object.freeze({
+        residenceFormPagesMissing: 'Your form looks incomplete: upload all 4 pages in one file. An incomplete form delays your application.',
+        residenceFormExpired: 'More than 30 days have passed since your e-ikamet form was issued. Make a new application on the e-ikamet website and upload the new form.',
+        residenceFormNearDeadline: 'The 30-day period of your e-ikamet form is about to end. Send your application today.',
         publicReturnHome: 'Return to home page', publicHomeNavigationBlocked: 'Wait for the document upload to finish before leaving this page.',
         accessDeviceExplanation: 'Use your application number and student number to edit a draft and upload documents from another device. After submission, general information cannot be changed; you can upload documents the office requests again.',
         trackingOwnerAccessLink: 'Open secure application access', staffIdleHelp: 'After 60 minutes without activity, you must sign in again. Remember me does not remove this security limit.',
@@ -35,6 +41,9 @@ export const PILOT_UX_MESSAGES = Object.freeze({
         replacementScanStatusWaiting: 'Uploaded — will be reviewed by the office'
     }),
     ru: Object.freeze({
+        residenceFormPagesMissing: 'Форма, похоже, неполная: загрузите все 4 страницы одним файлом. Неполная форма задержит вашу заявку.',
+        residenceFormExpired: 'С даты вашей формы e-ikamet прошло более 30 дней. Подайте новую заявку на сайте e-ikamet и загрузите новую форму.',
+        residenceFormNearDeadline: '30-дневный срок вашей формы e-ikamet скоро истекает. Отправьте заявку сегодня.',
         publicReturnHome: 'Вернуться на главную', publicHomeNavigationBlocked: 'Дождитесь завершения загрузки документа, прежде чем покинуть страницу.',
         accessDeviceExplanation: 'Используйте номер заявки и номер студента, чтобы редактировать черновик и загружать документы с другого устройства. После отправки общие сведения изменить нельзя; можно загрузить документы, повторно запрошенные офисом.',
         trackingOwnerAccessLink: 'Перейти к защищённому входу в заявку', staffIdleHelp: 'После 60 минут бездействия потребуется войти снова. «Запомнить меня» не отменяет это ограничение.',
@@ -52,6 +61,9 @@ export const PILOT_UX_MESSAGES = Object.freeze({
         replacementScanStatusWaiting: 'Загружено — будет проверено офисом'
     }),
     tk: Object.freeze({
+        residenceFormPagesMissing: 'Formaňyz doly däl ýaly: 4 sahypanyň hemmesini bir faýlda ýükläň. Doly däl forma arzaňyzy gijikdirer.',
+        residenceFormExpired: 'e-ikamet formaňyzyň üstünden 30 günden köp wagt geçdi. e-ikamet saýtynda täze arza beriň we täze formany ýükläň.',
+        residenceFormNearDeadline: 'e-ikamet formaňyzyň 30 günlük möhleti gutaryp barýar. Arzaňyzy şu gün iberiň.',
         publicReturnHome: 'Baş sahypa dolan', publicHomeNavigationBlocked: 'Sahypadan çykmazdan ozal resminamanyň ýüklenmeginiň tamamlanmagyna garaşyň.',
         accessDeviceExplanation: 'Arza belgiňiz we talyp belgiňiz bilen başga enjamdan taslamany üýtgedip, resminama ýükläp bilersiňiz. Arza iberilenden soň umumy maglumat üýtgedilmeýär; edaranyň gaýtadan soran resminamalaryny ýükläp bilersiňiz.',
         trackingOwnerAccessLink: 'Howpsuz arza girişine geç', staffIdleHelp: '60 minut hereketsizlikden soň täzeden girmek gerek. “Meni ýatda sakla” bu howpsuzlyk çägini aýyrmaýar.',
@@ -69,6 +81,9 @@ export const PILOT_UX_MESSAGES = Object.freeze({
         replacementScanStatusWaiting: 'Ýüklendi — ofis tarapyndan barlanar'
     }),
     ar: Object.freeze({
+        residenceFormPagesMissing: 'يبدو أن الاستمارة ناقصة: ارفع الصفحات الأربع كلها في ملف واحد. الاستمارة الناقصة تؤخر طلبك.',
+        residenceFormExpired: 'مضى أكثر من 30 يومًا على استمارة e-ikamet الخاصة بك. قدّم طلبًا جديدًا على موقع e-ikamet وارفع الاستمارة الجديدة.',
+        residenceFormNearDeadline: 'توشك مهلة الثلاثين يومًا لاستمارة e-ikamet على الانتهاء. أرسل طلبك اليوم.',
         publicReturnHome: 'العودة إلى الصفحة الرئيسية', publicHomeNavigationBlocked: 'انتظر اكتمال رفع المستند قبل مغادرة الصفحة.',
         accessDeviceExplanation: 'استخدم رقم الطلب ورقم الطالب لتعديل المسودة ورفع المستندات من جهاز آخر. بعد الإرسال لا يمكن تعديل المعلومات العامة؛ ويمكنك رفع المستندات التي يطلب المكتب إعادة تقديمها.',
         trackingOwnerAccessLink: 'فتح الوصول الآمن إلى الطلب', staffIdleHelp: 'بعد 60 دقيقة من عدم النشاط، يجب تسجيل الدخول مجدداً. خيار تذكرني لا يلغي هذا الحد الأمني.',
