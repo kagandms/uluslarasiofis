@@ -1,3 +1,5 @@
+import { extractInquiryIdentifiers } from '../../shared/inquiryIdentifiers.js';
+
 /**
  * Deterministic Turkish intent, duration, count, and staff-person parsing
  * for the staff Topi assistant. Runs before any model call.
@@ -444,7 +446,7 @@ const YOKSIS_QUERY_REMOVE_PATTERN = new RegExp(
 );
 
 const APPLICATION_QUERY_REMOVE_PATTERN = new RegExp(
-    `(?:^|[^\\p{L}])(?:ba[sş]vuru[\\p{L}\\p{N}]*|[oö][gğ]renci\\s+no[\\p{L}\\p{N}]*|[oö][gğ]renci[\\p{L}\\p{N}]*|sorgula[\\p{L}\\p{N}]*(?:\\s+m[ıiİuü])?|ara(?:y[iı]n)?(?:\\s+m[ıiİuü])?|bul(?:un)?(?:\\s+m[ıiİuü])?|bak[\\p{L}\\p{N}]*(?:\\s+m[ıiİuü])?|durum[\\p{L}\\p{N}]*|nedir|var\\s+m[iı]|i[cç]in|${POLITE_QUERY_FILLER_SOURCE})(?=$|[^\\p{L}])`,
+    `(?:^|[^\\p{L}])(?:ba[sş]vuru[\\p{L}\\p{N}]*|[oö][gğ]renci\\s+no[\\p{L}\\p{N}]*|[oö][gğ]renci[\\p{L}\\p{N}]*|sorgula[\\p{L}\\p{N}]*(?:\\s+m[ıiİuü])?|ara(?:y[iı]n)?(?:\\s+m[ıiİuü])?|bul(?:un)?(?:\\s+m[ıiİuü])?|bak[\\p{L}\\p{N}]*(?:\\s+m[ıiİuü])?|durum[\\p{L}\\p{N}]*|kodlu|numaral[ıi]|nedir|var\\s+m[iı]|i[cç]in|${POLITE_QUERY_FILLER_SOURCE})(?=$|[^\\p{L}])`,
     'giu'
 );
 
@@ -593,10 +595,11 @@ export function parseStaffIntent(message) {
 
     // 7. Application search.
     if (APPLICATION_TRIGGER_PATTERN.test(normalized)) {
-        const query = cleanQueryTokens(
-            trimmed,
-            APPLICATION_QUERY_REMOVE_PATTERN
-        );
+        // A full ITU code identifies the application on its own; the words around it would only spoil the search.
+        const { referenceNumbers } = extractInquiryIdentifiers(trimmed);
+        const query = referenceNumbers.length === 1
+            ? referenceNumbers[0]
+            : cleanQueryTokens(trimmed, APPLICATION_QUERY_REMOVE_PATTERN);
         if (query.length >= 1) {
             return { tool: 'search_applications', args: { query } };
         }

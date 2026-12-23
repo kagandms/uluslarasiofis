@@ -56,6 +56,20 @@ const QUEUE_ITEM = {
     assigned_staff: { staff_id: 'staff-001', display_name: 'Reviewer One' }
 };
 
+test('clicking a code in the Topi chat opens that application, not just the filtered list', async (context) => {
+    const { document, root } = createStaffDom();
+    installDocument(context, document);
+    const opened = [];
+    initWorkspaceNavigation();
+    initializeStaffApplicationsManager(root, {
+        queryApplications: async () => createQueuePayload([{ ...QUEUE_ITEM, reference_number: 'ITU-26-7K9M4X2' }]),
+        readApplicationDetail: async (id) => { opened.push(id); throw new Error('detail not needed'); }
+    });
+    document.dispatchEvent(new document.defaultView.CustomEvent('staff-chat:open-reference', { detail: { referenceNumber: 'ITU-26-7K9M4X2' } }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(opened, ['app-001']);
+});
+
 test('eligible submitted applications expose the GöçNet transfer action', async (context) => {
     const { document, root } = createStaffDom();
     installDocument(context, document);

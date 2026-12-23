@@ -173,3 +173,21 @@ test('reopening the passport cropper destroys its instance and clears the rotati
     assert.equal(document.querySelector('span').textContent, '0°');
     closePassportCropper();
 });
+
+test('a failed teblig refresh shows when the saved copy was fetched instead of calling it current', async context => {
+    const dom = new JSDOM('<button id="tebligat-search-toggle"></button><div id="tebligat-search-body"></div><input id="tebligat-search-input"><select id="tebligat-year-select"><option>2026</option></select><div id="tebligat-search-results"></div><button id="btn-sync-cloud"></button><div id="cache-status-text"></div>', { url: 'https://portal.test' });
+    context.after(() => dom.window.close());
+    installGlobal(context, 'window', dom.window);
+    installGlobal(context, 'document', dom.window.document);
+    installGlobal(context, 'localStorage', dom.window.localStorage);
+    localStorage.setItem('tebligat_excel_cache_v2', JSON.stringify([{ sayfa: '14.10.2026', isim: 'CACHE', no: '1' }]));
+    localStorage.setItem('tebligat_last_sync_time_v2', String(Date.parse('2026-12-23T06:05:00Z')));
+    installGlobal(context, 'fetch', async () => ({ ok: false, json: async () => ({}) }));
+    initTebligatSearch();
+    const status = document.getElementById('cache-status-text');
+    assert.match(status.textContent, /^Bulut verisi: kayıtlı kopya \(1 kayıt, son güncelleme: 23\.12\.2026 09:05\)$/);
+    document.getElementById('btn-sync-cloud').click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(status.textContent, /^Yenilenemedi\. Bulut verisi: kayıtlı kopya/);
+    assert.doesNotMatch(status.textContent, /Güncel \(/);
+});

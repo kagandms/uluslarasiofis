@@ -735,17 +735,21 @@ function islemArama_(q, year) {
     var ss = getWorkbook_();
     // Yil filtresi kaynakta uygulanir; yili yazili 2025/2024 sekmeleri okunmaz.
     // Yilsiz "dd.mm" sekmeler mevcut yil olarak kabul edilir.
-    var tarihliSayfalar = ss.getSheets().filter(function(sheet) {
-      var sheetName = sheet.getName();
-      var yearMatch = sheetName.match(YIL_DESENI);
-      return !isDailyResidenceSheet_(sheet) && TARIH_DESENI.test(sheetName) && (!yearMatch || yearMatch[1] === year);
-    }).reverse();
+    // Ikamet sayfasi kontrolu her sayfa icin Google'a ayri istek attigindan, yalnizca
+    // taranacak sayfalarda ve 16 sayfa bulunana kadar yapilir.
+    var tumSayfalar = ss.getSheets();
+    var tarihliSayfalar = [];
+    for (var t = tumSayfalar.length - 1; t >= 0 && tarihliSayfalar.length < ARAMA_SAYFA_LIMITI; t--) {
+      var adayAdi = tumSayfalar[t].getName();
+      var yearMatch = adayAdi.match(YIL_DESENI);
+      if (!TARIH_DESENI.test(adayAdi) || (yearMatch && yearMatch[1] !== year)) continue;
+      if (!isDailyResidenceSheet_(tumSayfalar[t])) tarihliSayfalar.push(tumSayfalar[t]);
+    }
 
     // Tum dosyadaki TextFinder taramasi buyuk tablolarda web uygulamasini zaman asimina sokuyordu.
     // En yeni 16 sayfada yalnizca gerekli uc sutun okunur ve pencere icindeki
     // tum eslesmeler toplanir.
-    var taranacakSayfaSayisi = Math.min(tarihliSayfalar.length, ARAMA_SAYFA_LIMITI);
-    for (var s = 0; s < taranacakSayfaSayisi; s++) {
+    for (var s = 0; s < tarihliSayfalar.length; s++) {
       var sheet = tarihliSayfalar[s];
       var sayfaAdi = sheet.getName();
       
@@ -804,7 +808,7 @@ function islemGetAll_(e) {
       var sheetName = sheet.getName();
       
       // Sadece tarihli sayfalari al
-      if (isDailyResidenceSheet_(sheet) || !TARIH_DESENI.test(sheetName)) continue;
+      if (!TARIH_DESENI.test(sheetName) || isDailyResidenceSheet_(sheet)) continue;
       
       var lastRow = sheet.getLastRow();
       if (lastRow <= 1) continue;

@@ -522,6 +522,23 @@ export function unmarkTebligatRecord(record, { storage = resolveStorage(), fetch
     });
 }
 
+function readLastSyncTime() {
+    return Number.parseInt(resolveStorage()?.getItem(TEBLIGAT_CACHE_SYNC_KEY) || '0', 10);
+}
+
+/**
+ * Describes the saved copy by when it was fetched, without claiming it is current.
+ * @param {number} count Saved record count.
+ * @param {number} syncedAt Last successful sync as epoch milliseconds, or 0.
+ * @returns {string} Turkish status text.
+ */
+export function describeSavedTebligatCopy(count, syncedAt) {
+    const when = syncedAt > 0
+        ? new Intl.DateTimeFormat('tr-TR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Istanbul' }).format(syncedAt)
+        : 'bilinmiyor';
+    return `Bulut verisi: kayıtlı kopya (${count} kayıt, son güncelleme: ${when})`;
+}
+
 export function initTebligatSearch() {
     const toggleBtn = document.getElementById('tebligat-search-toggle');
     const searchBody = document.getElementById('tebligat-search-body');
@@ -565,7 +582,7 @@ export function initTebligatSearch() {
     let cachedCount = loadCacheIntoMemory();
     if (cacheStatusText) {
         if (cachedCount > 0) {
-            cacheStatusText.innerHTML = `Bulut verisi: <span style="color: var(--success); font-weight: bold;">Güncel (${cachedCount} Kayıt)</span>`;
+            cacheStatusText.textContent = describeSavedTebligatCopy(cachedCount, readLastSyncTime());
         } else {
             cacheStatusText.innerHTML = `Bulut verisi: <span style="color: var(--text-secondary);">Henüz güncellenmedi.</span>`;
         }
@@ -635,7 +652,7 @@ export function initTebligatSearch() {
             if (cacheStatusText) {
                 const currentCount = inMemoryCache.length;
                 if (currentCount > 0) {
-                    cacheStatusText.innerHTML = `Bulut verisi: <span style="color: var(--success); font-weight: bold;">Güncel (${currentCount} Kayıt)</span>`;
+                    cacheStatusText.textContent = `Yenilenemedi. ${describeSavedTebligatCopy(currentCount, readLastSyncTime())}`;
                 } else {
                     cacheStatusText.textContent = isTimeout
                         ? 'Senkronizasyon zaman sınırını aştı. Yerel kayıtlar kullanılabilir.'

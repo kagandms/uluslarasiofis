@@ -87,6 +87,14 @@ body.dark-mode .staff-fuzzy-match-badge {
     font-size: 0.88rem;
 }
 
+/* Teslim tarihi ve personel adı taşıyan uzun etiket telefonda satıra bölünür; yoksa sayfa yana kayar. */
+.staff-missing-doc-detail-banner .staff-missing-doc-badge {
+    max-width: 100%;
+    border-radius: 12px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
 .staff-missing-doc-detail-receive {
     display: flex;
     flex-wrap: wrap;
