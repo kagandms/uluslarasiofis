@@ -142,5 +142,17 @@ export const OFFICE_DOCUMENTS = [
         tags: ['indirim dilekçesi', 'tömer', 'indirim', 'mütevelli heyet', 'ücret', 'dilekçe', 'tömer ücreti'],
         aliases: ['indirim', 'indirim dilekçesi', 'tömer indirim', 'tömer indirim dilekçesi'],
         badge: 'PDF • Dilekçe'
+    },
+    {
+        id: 'iban-dilekcesi',
+        title: 'IBAN Dilekçesi',
+        category: 'dilekce',
+        categoryLabel: 'Dilekçeler',
+        description: '',
+        fileName: 'iban_dilekcesi.pdf',
+        fileUrl: '/documents/iban_dilekcesi.pdf',
+        tags: ['iban', 'iade', 'fazla ödeme', 'para iadesi', 'genel sekreterlik', 'dilekçe'],
+        aliases: ['iban', 'iban dilekçesi', 'iban formu', 'iade dilekçesi', 'para iadesi dilekçesi'],
+        badge: 'PDF • Dilekçe'
     }
 ];
