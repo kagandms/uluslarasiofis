@@ -12,19 +12,30 @@ import {
     constantTimeCompare
 } from '../src/server/auth/applicationAccessCode.js';
 
-test('application reference complies with format ITU-XXXX-XXXX and unconfusable alphabet', () => {
+test('application reference complies with format ITU-YY-XXXXXXX and unconfusable alphabet', () => {
     const references = new Set();
     for (let i = 0; i < 100; i++) {
         const ref = generateApplicationReference();
-        assert.match(ref, /^ITU-[2-9A-HJKMNP-Z]{4}-[2-9A-HJKMNP-Z]{4}$/);
+        assert.match(ref, /^ITU-[0-9]{2}-[2-9A-HJKMNP-Z]{7}$/);
         assert.ok(isValidApplicationReference(ref));
         assert.equal(isValidApplicationReference('invalid-format'), false);
         assert.equal(isValidApplicationReference('ITU-0000-1111'), false); // 0 and 1 excluded from charset
         assert.equal(isValidApplicationReference('ITU-IIII-LLLL'), false); // I and L excluded from charset
         references.add(ref);
     }
-    // High entropy check - 100 distinct generated references must all be unique (31^8 ≈ 8.53e11, 39.63 bits)
+    // High entropy check - 100 distinct generated references must all be unique (31^7 ≈ 2.75e10 per year)
     assert.equal(references.size, 100);
+});
+
+test('the year in a new reference is the Istanbul calendar year', () => {
+    assert.match(generateApplicationReference(new Date('2026-12-31T20:59:59Z')), /^ITU-26-/);
+    assert.match(generateApplicationReference(new Date('2026-12-31T21:00:00Z')), /^ITU-27-/);
+});
+
+test('older ITU-XXXX-XXXX references stay valid and dashes do not matter', () => {
+    assert.equal(isValidApplicationReference('ITU-7K9M-4X2P'), true);
+    assert.equal(normalizeApplicationReference('itu7k9m4x2p'), 'ITU-7K9M-4X2P');
+    assert.equal(normalizeApplicationReference('ITU-267K-9M4X2'), 'ITU-26-7K9M4X2');
 });
 
 test('normalizeApplicationReference trims and uppercases input', () => {

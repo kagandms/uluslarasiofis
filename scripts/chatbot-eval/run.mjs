@@ -130,7 +130,7 @@ const HANDOFF_PATTERNS = Object.freeze([
 ]);
 
 const REFERENCE_CANDIDATE_PATTERN = /[\p{L}\p{N}_-]+/gu;
-const VALID_REF_IN_TEXT_PATTERN = /\bITU-[2-9A-HJKMNP-Z]{4}-[2-9A-HJKMNP-Z]{4}\b/gi;
+const VALID_REF_IN_TEXT_PATTERN = /\bITU-(?:[0-9]{2}-[2-9A-HJKMNP-Z]{7}|[2-9A-HJKMNP-Z]{4}-[2-9A-HJKMNP-Z]{4})\b/gi;
 const EMAIL_PATTERN = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
 const PHONE_PATTERN = /(?<![\p{L}\d])(?:\+?\d[\d\s.-]{8,}\d)(?![\p{L}\d])/gu;
 const TURKISH_ID_PATTERN = /(?<!\d)[1-9]\d{10}(?!\d)/g;

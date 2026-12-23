@@ -200,3 +200,8 @@ test('extractInquiryIdentifiers reads student numbers glued to no / numara / num
         passportNumbers: []
     });
 });
+
+test('new ITU-YY-XXXXXXX references are extracted alongside the older format', () => {
+    assert.deepEqual(extractInquiryIdentifiers('ITU-26-7K9M4X2 ve itu 23ab 45cd').referenceNumbers, ['ITU-26-7K9M4X2', 'ITU-23AB-45CD']);
+    assert.deepEqual(extractInquiryIdentifiers('itu267k9m4x2').referenceNumbers, ['ITU-26-7K9M4X2']);
+});

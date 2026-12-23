@@ -1,3 +1,4 @@
+import { attachReferenceFormatting, parseApplicationReference } from '../shared/applicationReference.js';
 import { getRequirementDocumentLabels } from '../shared/missingDocumentMessage.js';
 import { formatApplicationTimestamp, hasIntlDateLocale } from '../shared/application-timestamps.js';
 import { PUBLIC_MESSAGES, SESSION3_MESSAGES } from './i18n/messages.js';
@@ -280,7 +281,8 @@ function createLookupForm(document, state, messages, submitLookup) {
     input.autocomplete = 'off';
     input.value = state.referenceNumber;
     input.id = 'tracking-application-reference';
-    input.placeholder = 'ITU-XXXX-XXXX / ITU-YY-XXXXXXX';
+    input.placeholder = 'ITU-26-XXXXXXX';
+    attachReferenceFormatting(input);
     input.dir = 'ltr';
     input.setAttribute('aria-label', messages.trackingLookupReferenceLabel);
     input.addEventListener('input', () => {
@@ -617,14 +619,21 @@ export async function initializeApplicationTracking(root, api) {
         state.kind = 'lookupLoading';
         render();
         try {
-            if (isPhysicalReference(submittedReference)) {
-                const result = await api.lookupPhysicalApplicationTracking(submittedReference);
-                state.payload = result.found ? result : null;
-                state.kind = result.found ? 'physicalReady' : 'notFound';
+            // Both record kinds use ITU-YY-XXXXXXX. The in-person lookup goes first because a miss there is free, while a
+            // failed online access counts towards the wrong-attempt limit.
+            const inPerson = await findInPersonRecord(api, submittedReference);
+            if (inPerson.record) {
+                state.payload = inPerson.record;
+                state.kind = 'physicalReady';
                 render();
                 return;
             }
-            await api.accessApplicationWithReference({ reference_number: submittedReference, student_number: submittedStudentNumber });
+            try {
+                await api.accessApplicationWithReference({ reference_number: submittedReference, student_number: submittedStudentNumber });
+            } catch (error) {
+                // With the in-person lookup down, "wrong number" could be untrue for an in-person code.
+                throw inPerson.error && lookupFailureKind(error) === 'invalidCredentials' ? inPerson.error : error;
+            }
             await attachMatchingOwnerSession(state, api, submittedReference, render);
             state.studentNumber = '';
             render();
@@ -653,8 +662,14 @@ export async function initializeApplicationTracking(root, api) {
     return { get kind() { return state.kind; } };
 }
 
-function isPhysicalReference(referenceNumber) {
-    return /^ITU-?\d{2}-?[2-9A-HJKMNP-Z]{7}$/i.test(referenceNumber);
+async function findInPersonRecord(api, referenceNumber) {
+    if (parseApplicationReference(referenceNumber)?.kind !== 'dated') return { record: null, error: null };
+    try {
+        const result = await api.lookupPhysicalApplicationTracking(referenceNumber);
+        return { record: result.found ? result : null, error: null };
+    } catch (error) {
+        return { record: null, error };
+    }
 }
 
 function renderPhysicalResult(root, payload, locale) {
@@ -746,7 +761,8 @@ function lookupFailureKind(error) {
 }
 
 function normalizeReferenceNumber(value) {
-    return typeof value === 'string' ? value.trim().toLocaleUpperCase('en-US') : '';
+    if (typeof value !== 'string') return '';
+    return parseApplicationReference(value)?.reference ?? value.trim().toLocaleUpperCase('en-US');
 }
 
 /** Reads only the fields required for an owner-authenticated application cover PDF. */

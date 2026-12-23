@@ -1138,7 +1138,7 @@ test('unknown and draft-only references return the identical fixed not-found tex
     for (const language of ['tr', 'en']) {
         const unknownResponse = await worker.fetch(
             createChatRequest(validChatBody({
-                messages: [{ role: 'user', content: 'ITU-7K9M-4X2P' }],
+                messages: [{ role: 'user', content: 'ITU-26-7K9M4X2' }],
                 language
             }), { address: `198.51.100.${language === 'tr' ? 130 : 131}` }),
             environment,
@@ -1152,15 +1152,26 @@ test('unknown and draft-only references return the identical fixed not-found tex
             environment,
             {}
         );
+        const unknownLegacyResponse = await worker.fetch(
+            createChatRequest(validChatBody({
+                messages: [{ role: 'user', content: 'ITU-7K9M-4X2P' }],
+                language
+            }), { address: `198.51.100.${language === 'tr' ? 134 : 135}` }),
+            environment,
+            {}
+        );
         const unknownPayload = await unknownResponse.json();
         const draftPayload = await draftResponse.json();
+        const unknownLegacyPayload = await unknownLegacyResponse.json();
 
         assert.equal(unknownResponse.status, 200);
         assert.equal(draftResponse.status, 200);
-        assert.equal(unknownPayload.reply, getChatbotStatusFixedText('notFound', language));
+        // A draft must be indistinguishable from an unknown code of the same format.
+        assert.equal(unknownPayload.reply, getChatbotFixedText('physicalTrackingCode', language));
         assert.equal(draftPayload.reply, unknownPayload.reply);
-        assert.deepEqual(unknownPayload.actions, [{ type: 'inquiry' }]);
-        assert.deepEqual(draftPayload.actions, [{ type: 'inquiry' }]);
+        assert.deepEqual(draftPayload.actions, unknownPayload.actions);
+        assert.equal(unknownLegacyPayload.reply, getChatbotStatusFixedText('notFound', language));
+        assert.deepEqual(unknownLegacyPayload.actions, [{ type: 'inquiry' }]);
     }
 
     assert.equal(fakeAi.callCount, 0);
@@ -1243,7 +1254,6 @@ test('malformed references use the normal model path', async () => {
 
     const modelPathCases = [
         [{ role: 'user', content: 'ITU-0000-1111' }],
-        [{ role: 'user', content: 'ITU7K9M4X2P' }],
         [{ role: 'user', content: 'ITU-7K9M-4X2PX' }],
         [{ role: 'user', content: 'ITU-7K9M-4X2' }]
     ];

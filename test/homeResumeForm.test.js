@@ -74,3 +74,34 @@ test('dedicated resume form keeps invalid credentials feedback visible', async (
     assert.equal(form.querySelector('button').disabled, false);
     dom.window.close();
 });
+
+test('an in-person receipt code sends the student to tracking instead of reporting a wrong number', async () => {
+    for (const [lookup, expected] of [
+        [async () => ({ found: true }), 'accessInPersonReference'],
+        [async () => ({ found: false }), 'accessInvalidCredentials'],
+        [async () => { throw new Error('offline'); }, 'accessInvalidCredentials']
+    ]) {
+        const dom = new JSDOM(`<!doctype html><form id="resume-application-form">
+            <input name="resume_reference_number"><input name="resume_student_number">
+            <button type="submit">Continue</button><p class="resume-feedback"></p>
+        </form>`, { url: 'https://portal.test/' });
+        initHomeResumeForm({
+            root: dom.window.document,
+            api: {
+                async accessApplicationWithReference() { throw Object.assign(new Error('invalid'), { status: 401 }); },
+                lookupPhysicalApplicationTracking: lookup
+            },
+            navigate: () => assert.fail('must not navigate'),
+            getMessage: (key) => key
+        });
+        const form = dom.window.document.querySelector('form');
+        form.querySelector('[name="resume_reference_number"]').value = 'itu26abcdefg';
+        form.querySelector('[name="resume_student_number"]').value = 'STU-12345';
+        form.dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
+        await new Promise((resolveRequest) => setTimeout(resolveRequest, 5));
+        assert.equal(form.querySelector('.resume-feedback').textContent, expected);
+        assert.equal(form.querySelector('[name="resume_reference_number"]').value, 'ITU-26-ABCDEFG');
+        assert.equal(form.querySelector('button').disabled, false);
+        dom.window.close();
+    }
+});

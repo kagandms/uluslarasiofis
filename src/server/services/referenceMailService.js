@@ -7,7 +7,7 @@ const REQUEST_TIMEOUT_MS = 5_000;
 const RETRY_BATCH_SIZE = 20;
 const KNOWN_ERROR_CODES = new Set(['unauthorized', 'bad_request', 'quota', 'send_failed']);
 const EMAIL_PATTERN = /^[^\s@]{1,64}@[^\s@]{1,253}\.[^\s@]{2,63}$/;
-const REFERENCE_PATTERN = /^ITU-[2-9A-HJKMNP-Z]{4}-[2-9A-HJKMNP-Z]{4}$/;
+const REFERENCE_PATTERN = /^ITU-(?:[0-9]{2}-[2-9A-HJKMNP-Z]{7}|[2-9A-HJKMNP-Z]{4}-[2-9A-HJKMNP-Z]{4})$/;
 
 export const DAILY_TOTAL_MAIL_QUOTA = 100;
 export const DAILY_DRAFT_MAIL_QUOTA = 70;

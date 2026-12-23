@@ -10,7 +10,7 @@ import { extractPhoneSearchDigits, hasFuzzyNameQuery, rankSimilarNameMatches } f
 import { RISK_LEVELS } from '../../../shared/documentPreReviewRules.js';
 import { buildReminderDueSqlPredicate, hasMissingDocumentCasesTable } from './missingDocumentsReader.js';
 import { readApplicationUpdateReasons } from './applicationUpdateReasonReader.js';
-import { buildNameSearchClause } from './search-fold-sql.js';
+import { buildNameSearchClause, buildReferenceSearchClause } from './search-fold-sql.js';
 import { compareAcademicTermsDesc } from '../../../shared/academicTerm.js';
 
 const PRE_REVIEW_LEVEL_VALUES = Object.freeze(Object.values(RISK_LEVELS));
@@ -96,6 +96,16 @@ const staffCountCache = new WeakMap();
 
 // Upper bound for the non-exact candidate scan; the scan is a light (id, name, updated_at) read per staff search.
 const FUZZY_CANDIDATE_LIMIT = 2500;
+
+async function isPhysicalReference(database, reference) {
+    const row = await database.prepare(`
+        SELECT 1 AS found FROM physical_reference_reservations WHERE tracking_reference = ?
+        UNION ALL
+        SELECT 1 FROM physical_intakes WHERE tracking_reference = ?
+        LIMIT 1
+    `).bind(reference, reference).first();
+    return Boolean(row);
+}
 
 /**
  * Recovers the raw search text from a `%term%` LIKE pattern built by `escapeLikeTerm`.
@@ -286,7 +296,9 @@ export function createApplicationRepository(database) {
             const maxRetries = referenceNumber ? 1 : 5;
 
             for (let attempt = 0; attempt < maxRetries; attempt++) {
-                const finalReference = referenceNumber || generateApplicationReference();
+                const finalReference = referenceNumber || generateApplicationReference(new Date(createdAt));
+                // In-person receipts share this format; one code must never belong to two students.
+                if (!referenceNumber && await isPhysicalReference(database, finalReference)) continue;
                 const statements = [
                     database.prepare(`
                         INSERT INTO students (id, student_number, normalized_student_number)
@@ -327,6 +339,7 @@ export function createApplicationRepository(database) {
                     throw error;
                 }
             }
+            throw new Error('No unused application reference could be generated.');
         },
         async findByReferenceNumber(referenceNumber) {
             if (!referenceNumber) return null;
@@ -512,13 +525,14 @@ export function createApplicationRepository(database) {
             const rawQuery = searchPattern ? (rawSearchTerm ?? rawTermFromLikePattern(searchPattern)) : '';
             if (searchPattern) {
                 const tokens = Array.isArray(searchNameTokens) ? searchNameTokens : searchTokens(rawQuery);
+                const referenceClause = buildReferenceSearchClause('applications.reference_number', rawQuery, searchPattern);
                 // Keep literal LIKE on the 3 code columns; fold only name columns (at most 10 bindings total, well under D1's 100-param limit).
                 const searchClauses = [
-                    "COALESCE(applications.reference_number, '') LIKE ? ESCAPE '\\'",
+                    referenceClause.sql,
                     "students.student_number LIKE ? ESCAPE '\\'",
                     "COALESCE(applications.passport_number, '') LIKE ? ESCAPE '\\'"
                 ];
-                const searchBindings = [searchPattern, searchPattern, searchPattern];
+                const searchBindings = [referenceClause.binding, searchPattern, searchPattern];
                 const phoneDigits = extractPhoneSearchDigits(rawQuery);
                 if (phoneDigits) {
                     searchClauses.push("REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(applications.student_phone, ''), ' ', ''), '-', ''), '(', ''), ')', '') LIKE ? ESCAPE '\\'");

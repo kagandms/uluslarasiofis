@@ -12,7 +12,6 @@ import {
     isDocumentChangeOrEditQuestion,
     isInvalidReferenceOrStudentNumberAttempt,
     isMissingDocumentNoticeQuestion,
-    isPhysicalTrackingCodeAttempt,
     isStatusQuestionWithoutReference
 } from '../src/server/routes/chatbotRoutes.js';
 import worker from '../src/server/worker.js';
@@ -321,12 +320,7 @@ test('Topi item 2: dotted İTU and dotless ıtu references are normalized and re
     assert.equal(replies[2], replies[0]);
 });
 
-test('Topi item 3: physical ITU-YY tracking codes get an instant explanation in every language, with no model call', async () => {
-    assert.equal(isPhysicalTrackingCodeAttempt('ITU-26-ACTV8D8'), true);
-    assert.equal(isPhysicalTrackingCodeAttempt('İTU-26-ACTV8D8'), true);
-    assert.equal(isPhysicalTrackingCodeAttempt('ITU-A6ZG-HNVJ'), false);
-    assert.equal(isPhysicalTrackingCodeAttempt('Başvurum ne durumda?'), false);
-
+test('Topi item 3: ITU-YY codes without an online application get an instant explanation in every language, with no model call', async () => {
     for (const [index, language] of CHATBOT_LANGUAGES.entries()) {
         const { fakeAi, payload, response } = await postTopiChat(language, 'ITU-26-ACTV8D8', `198.51.152.${10 + index}`);
         assert.equal(response.status, 200, language);

@@ -17,8 +17,8 @@ const SEARCH_MAX_LENGTH = 80;
 const REVIEWED_STORAGE_KEY = 'staff_topi_chat_reviewed_v1';
 const REVIEWED_MAX_IDS = 1000;
 const OPEN_REFERENCE_EVENT = 'staff-chat:open-reference';
-const REFERENCE_SPLIT_PATTERN = /\b(ITU-[A-Z0-9]{4}-[A-Z0-9]{4})\b/gi;
-const REFERENCE_EXACT_PATTERN = /^ITU-[A-Z0-9]{4}-[A-Z0-9]{4}$/i;
+const REFERENCE_SPLIT_PATTERN = /\b(ITU-(?:\d{2}-[A-Z0-9]{7}|[A-Z0-9]{4}-[A-Z0-9]{4}))\b/gi;
+const REFERENCE_EXACT_PATTERN = /^ITU-(?:\d{2}-[A-Z0-9]{7}|[A-Z0-9]{4}-[A-Z0-9]{4})$/i;
 
 const FILTER_OPTIONS = Object.freeze([
     ['all', 'Tümü'],
@@ -188,7 +188,7 @@ function defaultDownloadFile(document, filename, content) {
 }
 
 /**
- * Mesaj metnini düz metin ve tıklanabilir ITU-XXXX-XXXX başvuru düğmeleri olarak ekler (innerHTML kullanılmaz).
+ * Mesaj metnini düz metin ve tıklanabilir ITU başvuru düğmeleri olarak ekler (innerHTML kullanılmaz).
  * @param {HTMLElement} container Hedef öğe.
  * @param {string} text Mesaj metni.
  * @param {(referenceNumber: string) => void} onOpenReference Başvuru açma geri çağrısı.

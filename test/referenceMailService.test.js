@@ -218,7 +218,7 @@ test('reference reminder mail sends plain text with reference and student number
 
   const okResult = await sendReferenceReminderMail(environment, {
     recipient: 'student@example.invalid',
-    referenceNumber: 'ITU-7K9M-4X2P',
+    referenceNumber: 'ITU-26-7K9M4X2',
     studentNumber: 'SYN-001',
     portalUrl: RESUME_PORTAL_URL,
     language: 'tr',
@@ -226,7 +226,7 @@ test('reference reminder mail sends plain text with reference and student number
   });
   assert.equal(okResult.status, 'sent');
   assert.equal(calls.length, 1);
-  assert.ok(calls[0].body.text.includes('ITU-7K9M-4X2P'));
+  assert.ok(calls[0].body.text.includes('ITU-26-7K9M4X2'));
   assert.ok(calls[0].body.text.includes('SYN-001'));
   assert.ok(calls[0].body.text.includes(RESUME_PORTAL_URL));
   assert.doesNotMatch(calls[0].body.text, ACCESS_CODE_PATTERN);

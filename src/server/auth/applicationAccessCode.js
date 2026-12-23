@@ -1,55 +1,37 @@
-const REFERENCE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
-const REFERENCE_PATTERN = /^ITU-[2-9A-HJKMNP-Z]{4}-[2-9A-HJKMNP-Z]{4}$/i;
+import { createTrackingReference, readIstanbulDay } from '../domain/physical-tracking-policy.js';
+import { parseApplicationReference } from '../../shared/applicationReference.js';
+
 const encoder = new TextEncoder();
 
 /**
- * Normalizes an application reference number.
+ * Normalizes an application reference number to its stored form; spaces and dashes may be missing or misplaced.
  * @param {string} reference Raw user input.
- * @returns {string} Normalized uppercase reference.
+ * @returns {string} Canonical reference, or the trimmed uppercase input when it is not a valid code.
  */
 export function normalizeApplicationReference(reference) {
     if (typeof reference !== 'string') return '';
-    return reference.trim().toUpperCase();
+    return parseApplicationReference(reference)?.reference ?? reference.trim().toUpperCase();
 }
 
 /**
- * Checks if a string conforms to the application reference format.
- * Format: ITU-XXXX-XXXX (where X is from unconfusable alphanumeric set).
+ * Checks if a string is a canonical application reference: `ITU-YY-XXXXXXX`, or the older `ITU-XXXX-XXXX`.
  * @param {string} reference Candidate string.
  * @returns {boolean} True if format matches.
  */
 export function isValidApplicationReference(reference) {
     if (typeof reference !== 'string') return false;
-    return REFERENCE_PATTERN.test(reference.trim());
+    return parseApplicationReference(reference)?.reference === reference.trim().toUpperCase();
 }
 
 /**
- * Generates a unique, non-guessable, format-compliant application reference.
- * Not derived from any personal data (student number, passport, etc.).
- * Exact entropy: 31^8 ≈ 8.5289 * 10^11 combinations (8 * log2(31) ≈ 39.63 bits).
- * Uses rejection sampling (byte < 248, 248 = 31 * 8) to ensure zero modulo bias.
- * @returns {string} Formatted reference, e.g. "ITU-7K9M-4X2P".
+ * Generates a non-guessable application reference in the same `ITU-YY-XXXXXXX` format as in-person receipts.
+ * Not derived from any personal data. 31^7 ≈ 2.75 * 10^10 combinations per year; callers check both record kinds
+ * for a collision, and access additionally needs the student number and is rate limited.
+ * @param {Date} [instant] Creation time; the year is the Istanbul calendar year.
+ * @returns {string} Formatted reference, e.g. "ITU-26-7K9M4X2".
  */
-export function generateApplicationReference() {
-    let part1 = '';
-    let part2 = '';
-    while (part1.length < 4 || part2.length < 4) {
-        const bytes = crypto.getRandomValues(new Uint8Array(16));
-        for (let i = 0; i < bytes.length; i++) {
-            const byte = bytes[i];
-            if (byte < 248) {
-                const char = REFERENCE_ALPHABET[byte % 31];
-                if (part1.length < 4) {
-                    part1 += char;
-                } else if (part2.length < 4) {
-                    part2 += char;
-                } else {
-                    break;
-                }
-            }
-        }
-    }
-    return `ITU-${part1}-${part2}`;
+export function generateApplicationReference(instant = new Date()) {
+    return createTrackingReference(readIstanbulDay(instant));
 }
 
 /**

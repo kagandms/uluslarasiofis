@@ -643,7 +643,7 @@ test('ITU reference numbers in messages become buttons, other markup stays text,
         turns: [{
             ...SAMPLE_DETAIL.turns[0],
             user_text: '<script>alert(1)</script> durum itu-ab12-cd34 nedir?',
-            assistant_text: 'Başvuru ITU-AB12-CD34 inceleniyor, ITU-ZZZZ-9999 ayrı.'
+            assistant_text: 'Başvuru ITU-AB12-CD34 inceleniyor, ITU-ZZZZ-9999 ayrı, ITU-26-7K9M4X2 yeni.'
         }]
     };
     const controller = mountChatLogManager(root, { fetcher: createFeatureFetcher(detail), storage: createMemoryStorage() });
@@ -656,7 +656,7 @@ test('ITU reference numbers in messages become buttons, other markup stays text,
     const userText = root.querySelector('.staff-chatlog-bubble-user .staff-chatlog-bubble-text');
     assert.ok(userText.textContent.includes('<script>alert(1)</script>'));
     const refs = [...root.querySelectorAll('button[data-chat-ref]')];
-    assert.deepEqual(refs.map((el) => el.dataset.chatRef), ['itu-ab12-cd34', 'ITU-AB12-CD34', 'ITU-ZZZZ-9999']);
+    assert.deepEqual(refs.map((el) => el.dataset.chatRef), ['itu-ab12-cd34', 'ITU-AB12-CD34', 'ITU-ZZZZ-9999', 'ITU-26-7K9M4X2']);
     assert.ok(refs.every((el) => el.type === 'button' && el.classList.contains('chat-log-ref-link')));
 
     const events = [];

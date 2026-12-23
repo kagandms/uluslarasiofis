@@ -161,6 +161,8 @@ function createReservationOperations(database) {
         reservation: id => database.prepare('SELECT * FROM physical_reference_reservations WHERE id=?').bind(id).first(),
         draftReservation: input => database.prepare('SELECT * FROM physical_reference_reservations WHERE draft_id=? AND session_hash=?')
             .bind(input.draftId, input.sessionHash).first(),
+        isOnlineReference: async reference => Boolean(await database.prepare('SELECT 1 AS found FROM applications WHERE reference_number=? LIMIT 1')
+            .bind(reference).first()),
         reserve: input => database.prepare(`INSERT INTO physical_reference_reservations
             (id,draft_id,tracking_reference,staff_id,session_hash,application_date,expires_at,created_at)
             SELECT ?,?,?,?,?,?,?,? WHERE (SELECT count(*) FROM physical_reference_reservations

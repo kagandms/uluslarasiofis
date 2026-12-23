@@ -20,7 +20,10 @@ export async function reservePhysicalReference(request, context) {
     if (existing) await context.receipts.retireDraft({ draftId, sessionHash: context.sessionHash, expectedId: existing.id, now: context.now });
     for (let attempt=0; attempt<5; attempt++) {
         try {
-            const reserved = await context.receipts.reserve({ id:crypto.randomUUID(), draftId, day, reference:createTrackingReference(day),
+            const reference = createTrackingReference(day);
+            // Online applications share this format; one code must never belong to two students.
+            if (await context.receipts.isOnlineReference(reference)) continue;
+            const reserved = await context.receipts.reserve({ id:crypto.randomUUID(), draftId, day, reference,
                 staffId:context.staff.id, sessionHash:context.sessionHash, now:context.now,
                 expiresAt:new Date(Date.parse(context.now)+3600_000).toISOString() });
             if (reserved) return reserved;

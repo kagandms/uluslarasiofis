@@ -1,5 +1,6 @@
 import { PUBLIC_MESSAGES, SESSION3_MESSAGES } from '../../public/i18n/messages.js';
 import { ACCOMMODATION_TYPES, DOCUMENT_ANSWER_OPTIONS } from '../../shared/document-conditions.js';
+import { parseApplicationReference } from '../../shared/applicationReference.js';
 import { isValidApplicationReference, normalizeApplicationReference } from '../auth/applicationAccessCode.js';
 import * as evidence from '../domain/chatbotEvidence.js';
 import { CHATBOT_LANGUAGES, CHATBOT_TOPICS, readKnowledge } from '../domain/chatbotKnowledge.js';
@@ -640,33 +641,6 @@ function buildDocumentReply(labels, language, facts = null) {
         : `${intro}\n\n${renderedList}\n\n${closing}`;
 }
 
-/**
- * Normalizes a typed reference token. JavaScript upper-cases the Turkish dotless `ı` to `I`
- * but leaves the dotted capital `İ` unchanged, so `İTU-…` would never match `ITU-…`.
- * @param {string} value Raw token (already trimmed of edge separators).
- * @returns {string} Uppercase ASCII-candidate reference.
- */
-function normalizeTypedReference(value) {
-    return normalizeApplicationReference(value.replace(/[İı]/gu, 'I'));
-}
-
-/**
- * Returns true when the message contains a physical (in-person receipt) tracking code `ITU-YY-…`.
- * These codes are not online `ITU-XXXX-XXXX` numbers, so they are answered deterministically.
- * @param {string} messageContent Raw user message text.
- * @returns {boolean} True when a token matches the physical tracking code shape.
- */
-export function isPhysicalTrackingCodeAttempt(messageContent) {
-    if (typeof messageContent !== 'string') return false;
-    const tokens = messageContent.match(REFERENCE_CANDIDATE_PATTERN) || [];
-    return tokens.some((token) => {
-        const candidate = normalizeTypedReference(token.replace(/^[_-]+|[_-]+$/g, ''));
-        return PHYSICAL_TRACKING_CODE_PATTERN.test(candidate);
-    });
-}
-
-const PHYSICAL_TRACKING_CODE_PATTERN = /^ITU-\d{2}-[A-Z0-9]+$/;
-
 function extractApplicationReferences(messageContent) {
     if (typeof messageContent !== 'string') return [];
     const matches = messageContent.match(REFERENCE_CANDIDATE_PATTERN);
@@ -675,8 +649,9 @@ function extractApplicationReferences(messageContent) {
     const seen = new Set();
     for (const token of matches) {
         const candidate = token.replace(/^[_-]+|[_-]+$/g, '');
-        if (!candidate) continue;
-        const normalized = normalizeTypedReference(candidate);
+        // Without a digit this is an ordinary word that merely starts with "itu".
+        if (!/\d/.test(candidate)) continue;
+        const normalized = normalizeApplicationReference(candidate);
         if (!isValidApplicationReference(normalized) || seen.has(normalized)) continue;
         seen.add(normalized);
         validReferences.push(normalized);
@@ -776,7 +751,7 @@ const STUDENT_NUMBER_STATUS_CONTEXT_PATTERNS = Object.freeze([
 
 /**
  * Returns true when the user says they forgot, lost, or cannot find their ITU application/reference number.
- * Messages that already contain a valid ITU-XXXX-XXXX reference never match.
+ * Messages that already contain a valid ITU reference never match.
  * @param {string} messageContent Raw user message text.
  * @returns {boolean} True when deterministic `forgot_reference` knowledge applies.
  */
@@ -1394,8 +1369,8 @@ export function isOtherPersonApplicationStatusRequest(messageContent) {
 }
 
 /**
- * Returns true when the user message looks like an application reference that does not match ITU-XXXX-XXXX,
- * or contains a student number instead of a valid ITU-XXXX-XXXX reference.
+ * Returns true when the user message looks like an application reference that matches no ITU code format,
+ * or contains a student number instead of a valid reference.
  * @param {string} messageContent Raw user message text.
  * @returns {boolean} True when format guidance (or escalation after 3 attempts) applies.
  */
@@ -1841,6 +1816,14 @@ export async function handlePublicChat(request, environment, requestId, executio
             // Başvuru durumu sorguları modeli ve günlük bütçeyi kullanmaz; herkese açık takip sayacıyla sınırlanır.
             await runFailClosedRateLimit(() => enforceRateLimit(repositories, request, APPLICATION_TRACKING_RATE_LIMIT));
             const trackingResult = await readPublicTrackingByReference(repositories, referencedApplications[0], environment.DB);
+            if (!trackingResult.found && parseApplicationReference(referencedApplications[0])?.kind === 'dated') {
+                // The same format is printed on in-person receipts, which the chat cannot look up.
+                outcome = 'knowledge';
+                return routeResult({
+                    reply: getChatbotFixedText('physicalTrackingCode', replyLanguage),
+                    actions: [{ type: 'link', href: '/basvurum/', label_key: 'chatbotOpenTracking' }]
+                });
+            }
             outcome = 'status_lookup';
             return routeResult({
                 reply: renderStatusSummary(trackingResult, validated.language),
@@ -1868,14 +1851,6 @@ export async function handlePublicChat(request, environment, requestId, executio
             return routeResult({
                 reply: getChatbotFixedText('guaranteeOrLegalRefusal', validated.language),
                 actions: [{ type: 'inquiry' }]
-            });
-        }
-        if (isPhysicalTrackingCodeAttempt(lastUserMessage)) {
-            // ITU-YY-… codes are physical receipt numbers, not online ITU-XXXX-XXXX references: answer instantly, no model call.
-            outcome = 'knowledge';
-            return routeResult({
-                reply: getChatbotFixedText('physicalTrackingCode', replyLanguage),
-                actions: [{ type: 'link', href: '/basvurum/', label_key: 'chatbotOpenTracking' }]
             });
         }
         if (isGreetingOnlyMessage(lastUserMessage)) {
