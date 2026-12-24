@@ -427,6 +427,12 @@ body.dark-mode #home-screen .home-action:focus-visible {
 .work-hours-person-footer strong { margin-inline-start: 0.25rem; color: var(--text-primary); }
 .work-hours-person-actions { display: flex; }
 .work-hours-export-btn { width: 100%; min-height: 40px; border-radius: 10px; font-size: 0.86rem; font-weight: 600; }
+.work-hours-info { border-top: 1px solid var(--card-border); padding-top: 0.6rem; font-size: 0.82rem; }
+.work-hours-info > summary { min-height: 32px; cursor: pointer; color: var(--staff-home-card-secondary); font-weight: 650; }
+.work-hours-info-shared { margin-top: 1rem; }
+.work-hours-info-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 0.6rem; padding-top: 0.5rem; }
+.work-hours-info-field { display: grid; gap: 0.25rem; min-width: 0; color: var(--staff-home-card-secondary); font-weight: 600; }
+.work-hours-info-field input { min-width: 0; padding: 0.55rem 0.65rem; border: 1px solid var(--input-border, var(--card-border)); border-radius: 10px; background: var(--input-bg, var(--staff-home-card-background)); color: var(--text-primary); font: inherit; }
 .work-hours-template-note { margin: 0.85rem 0 0; color: var(--staff-home-card-secondary); font-size: 0.84rem; }
 .work-hours-month-picker, .work-hours-date-picker { display: grid; gap: 0.4rem; color: var(--staff-home-card-secondary); font-size: 0.82rem; font-weight: 700; }
 .work-hours-date-picker input { min-width: 11rem; padding: 0.7rem 0.8rem; border: 1px solid color-mix(in srgb, var(--staff-home-card-foreground) 18%, var(--card-border)); border-radius: 12px; background: var(--staff-home-card-background); color: var(--text-primary); font: inherit; }

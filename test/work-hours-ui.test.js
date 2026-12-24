@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { JSDOM } from 'jsdom';
 import { initWorkHours } from '../src/staff/work-hours.js';
+import { readTimesheetForm, waitFor } from './helpers/timesheet-form.js';
 
 const WORK_HOURS_HTML = `
 <!DOCTYPE html>
@@ -20,43 +21,22 @@ const WORK_HOURS_HTML = `
 </html>
 `;
 
-function createMockXlsx(onBuild) {
-    return {
-        utils: {
-            aoa_to_sheet(rows) {
-                onBuild?.(rows);
-                return { '!ref': 'A1:C40' };
-            },
-            book_new() {
-                return { SheetNames: [], Sheets: {} };
-            },
-            book_append_sheet(workbook, worksheet, sheetName) {
-                workbook.SheetNames.push(sheetName);
-                workbook.Sheets[sheetName] = worksheet;
-            }
-        },
-        write() {
-            return new Uint8Array([0x50, 0x4b, 0x03, 0x04]);
-        }
-    };
-}
-
 function flushMicrotasks() {
     return new Promise((resolve) => setImmediate(resolve));
 }
 
-function createDom({ xlsx } = {}) {
+function createDom() {
     const dom = new JSDOM(WORK_HOURS_HTML, { url: 'https://portal.test/yetkili/' });
     const downloads = [];
 
-    if (xlsx !== undefined) {
-        dom.window.XLSX = xlsx;
-    }
-
-    dom.window.URL.createObjectURL = () => 'blob:https://portal.test/mock-timesheet';
+    let lastBlob = null;
+    dom.window.URL.createObjectURL = (blob) => {
+        lastBlob = blob;
+        return 'blob:https://portal.test/mock-timesheet';
+    };
     dom.window.URL.revokeObjectURL = () => {};
     dom.window.HTMLAnchorElement.prototype.click = function mockClick() {
-        downloads.push({ download: this.download, href: this.href });
+        downloads.push({ download: this.download, href: this.href, blob: lastBlob });
     };
 
     return { dom, downloads };
@@ -64,7 +44,7 @@ function createDom({ xlsx } = {}) {
 
 test('renders one enabled Puantaj Oluştur button per person, template note, and no bulk export button', async () => {
     const originalFetch = globalThis.fetch;
-    const { dom, downloads } = createDom({ xlsx: createMockXlsx() });
+    const { dom, downloads } = createDom();
 
     globalThis.fetch = async () => ({
         ok: true,
@@ -93,10 +73,11 @@ test('renders one enabled Puantaj Oluştur button per person, template note, and
         }
 
         assert.doesNotMatch(root.textContent, /Tümünü aktar/i);
-        assert.match(root.textContent, /okul şablonu henüz eklenmedi/i);
+        assert.match(root.textContent, /okulun şablonuyla iner/i);
 
         const asafButton = root.querySelector('[data-export-timesheet="asaf"]');
         asafButton.click();
+        await waitFor(() => downloads.length === 1);
 
         assert.equal(downloads.length, 1);
         assert.equal(downloads[0].download, 'Puantaj_2026-10_Asaf.xlsx');
@@ -111,34 +92,63 @@ test('renders one enabled Puantaj Oluştur button per person, template note, and
     }
 });
 
-test('shows error message and skips download when XLSX is unavailable', async () => {
+test('stores form details per person in this browser and fills each person\'s own form', async () => {
     const originalFetch = globalThis.fetch;
-    // null = explicitly unavailable: the lazy loader must not be used as a fallback.
-    const { dom, downloads } = createDom({ xlsx: null });
-
-    globalThis.fetch = async () => ({
-        ok: true,
-        async json() {
-            return {
-                selectedDate: '2026-11-27',
-                today: '2026-11-27',
-                people: [],
-                records: []
-            };
-        }
-    });
+    const { dom, downloads } = createDom();
+    const requests = [];
+    globalThis.fetch = async (url, options) => {
+        requests.push({ url, options });
+        return {
+            ok: true,
+            async json() {
+                return { selectedDate: '2026-12-24', today: '2026-12-24', people: [], records: [] };
+            }
+        };
+    };
 
     try {
-        initWorkHours(dom.window.document);
+        const { document } = dom.window;
+        initWorkHours(document);
         await flushMicrotasks();
+        const root = document.getElementById('staff-work-hours');
+        const status = root.querySelector('[data-work-hours-status]');
+        const field = (person, name) => root.querySelector(`[data-timesheet-person="${person}"][data-timesheet-field="${name}"]`);
+        const type = (person, name, value) => {
+            field(person, name).value = value;
+            field(person, name).dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+        };
 
-        const root = dom.window.document.getElementById('staff-work-hours');
+        assert.equal(field('asaf', 'unit').value, 'Uluslararası Ofis');
+        root.querySelector('[data-export-timesheet="asaf"]').click();
+        await waitFor(() => downloads.length === 1);
+        assert.match(status.textContent, /eksik kalan bilgiler: Adı Soyadı, Bölümü, Sınıfı, Daire Başkanı, Genel Sekreter/);
+
+        type('asaf', 'fullName', 'Örnek "Bir" <b>');
+        type('asaf', 'department', 'Örnek Bölüm');
+        type('asaf', 'classYear', '3. Sınıf');
+        type('eyup', 'fullName', 'Örnek İki');
+        type('', 'headName', 'Örnek Başkan');
+        type('', 'secretaryName', 'Örnek Sekreter');
+        root.querySelector('details[data-timesheet-info="asaf"]').open = true;
+
+        const dateInput = root.querySelector('[data-work-hours-date]');
+        dateInput.dispatchEvent(new dom.window.Event('change'));
+        await flushMicrotasks();
+        assert.equal(field('asaf', 'fullName').value, 'Örnek "Bir" <b>', 'values survive a re-render, escaped');
+        assert.equal(root.querySelector('details[data-timesheet-info="asaf"]').open, true);
+        assert.equal(root.querySelector('details[data-timesheet-info="eyup"]').open, false);
+
+        root.querySelector('[data-export-timesheet="asaf"]').click();
+        await waitFor(() => downloads.length === 2);
+        assert.doesNotMatch(status.textContent, /eksik kalan bilgiler/);
         root.querySelector('[data-export-timesheet="eyup"]').click();
-        await flushMicrotasks();
+        await waitFor(() => downloads.length === 3);
 
-        assert.equal(downloads.length, 0);
-        const status = root.querySelector('[data-work-hours-status]').textContent;
-        assert.match(status, /Excel kütüphanesi \(XLSX\) yüklenemedi/);
+        const read = async (index) => readTimesheetForm(new Uint8Array(await downloads[index].blob.arrayBuffer()));
+        const [asaf, eyup] = [await read(1), await read(2)];
+        assert.deepEqual(['E4', 'E6', 'E7', 'M17'].map(asaf.value), ['Örnek "Bir" <b>', 'Örnek Bölüm', '3. Sınıf', 'Örnek Başkan']);
+        assert.deepEqual(['E4', 'E6', 'M17'].map(eyup.value), ['Örnek İki', null, 'Örnek Başkan']);
+        assert.ok(requests.every(({ options }) => !options?.body), 'form details are never sent to the server');
     } finally {
         globalThis.fetch = originalFetch;
         dom.window.close();
@@ -147,12 +157,7 @@ test('shows error message and skips download when XLSX is unavailable', async ()
 
 test('uses the currently displayed month for download even while a date change is still loading', async () => {
     const originalFetch = globalThis.fetch;
-    let capturedRows = null;
-    const { dom, downloads } = createDom({
-        xlsx: createMockXlsx((rows) => {
-            capturedRows = rows;
-        })
-    });
+    const { dom, downloads } = createDom();
 
     let resolvePendingFetch;
     let callCount = 0;
@@ -191,10 +196,13 @@ test('uses the currently displayed month for download even while a date change i
 
         // While 2026-10-15 is still loading, click export on the currently displayed November month.
         root.querySelector('[data-export-timesheet="kagan_samet"]').click();
+        await waitFor(() => downloads.length === 1);
 
         assert.equal(downloads.length, 1);
         assert.equal(downloads[0].download, 'Puantaj_2026-11_Kağan-Samet.xlsx');
-        assert.equal(capturedRows[1][1], '2026-11');
+        const form = await readTimesheetForm(new Uint8Array(await downloads[0].blob.arrayBuffer()));
+        assert.equal(form.value('AN6'), 'Kasım');
+        assert.equal(form.value('AD11'), 8);
 
         resolvePendingFetch({
             ok: true,

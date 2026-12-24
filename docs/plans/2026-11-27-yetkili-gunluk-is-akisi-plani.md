@@ -176,6 +176,8 @@ Veritabanı kodları (`sent_to_migration`, `migration_approved`) değişmez.
 
 ### 6B — Okul şablonu (şablon geldiğinde)
 
+> **Durum (2026-12-24):** Uygulandı, sahip onayı ve yayın bekliyor (`agent/puantaj-okul-sablonu`). Boş form `src/staff/timesheet/timesheetTemplate.js` içinde, hücre haritası `templateMap.js` içindedir. Kişi bilgileri ve imza adları depoya veya sunucuya yazılmaz; yalnız kullanılan tarayıcıda saklanır. Saatler sayı olarak yazılır, kayıtsız gün boş kalır. Formda sütunu olmayan ayın 31'i yalnız o gün kayıt varsa eklenir. Açık soru: formun elle giriş kuralı tam sayı istiyor; buçuklu saatin kabulü okuldan teyit edilecek.
+
 - [ ] Gerekenler: boş şablonun **`.xlsx`** hali ve doldurulmuş bir örnek. Eski `.xls` ise önce `.xlsx` olarak kaydedilir.
 - Karar (2026-11-27, kullanıcı): her kişi için ayrı dosya ve ayrı düğme.
 - [ ] Netleştirilecekler: saat mi, işaret kodu mu; hafta sonu ve resmî tatil gösterimi; unvan, birim, imza gibi ek alanlar.

@@ -1,103 +1,100 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildTimesheet } from '../src/staff/timesheet/timesheetModel.js';
-import { sanitizeTextCell, writeTimesheet } from '../src/staff/timesheet/timesheetWriter.js';
+import { TIMESHEET_TEMPLATE_BASE64 } from '../src/staff/timesheet/timesheetTemplate.js';
+import { formatTimesheetFileName, writeTimesheet } from '../src/staff/timesheet/timesheetWriter.js';
+import { readTimesheetForm } from './helpers/timesheet-form.js';
 
-function createMockXlsx() {
-    const captured = { rows: null, sheetName: null, worksheet: null, writeOptions: null };
-    const XLSX = {
-        utils: {
-            aoa_to_sheet(rows) {
-                captured.rows = rows;
-                const sheet = { '!ref': 'A1:C40' };
-                captured.worksheet = sheet;
-                return sheet;
-            },
-            book_new() {
-                return { SheetNames: [], Sheets: {} };
-            },
-            book_append_sheet(workbook, worksheet, sheetName) {
-                captured.sheetName = sheetName;
-                workbook.SheetNames.push(sheetName);
-                workbook.Sheets[sheetName] = worksheet;
-            }
-        },
-        write(_workbook, options) {
-            captured.writeOptions = options;
-            return new Uint8Array([0x50, 0x4b, 0x03, 0x04]);
-        }
-    };
-    return { XLSX, captured };
+const person = { key: 'test', name: 'Örnek' };
+
+function build(month, minutesByDay = {}) {
+    return buildTimesheet({
+        month,
+        today: `${month}-28`,
+        person,
+        records: Object.entries(minutesByDay).map(([day, minutes]) => ({
+            staff_key: 'test', work_date: `${month}-${day.padStart(2, '0')}`, minutes
+        }))
+    });
 }
 
-test('writeTimesheet produces Turkish file name, half hours, totals, and keeps empty vs 0 distinct', () => {
-    const timesheet = buildTimesheet({
-        month: '2026-11',
-        today: '2026-11-27',
-        person: { key: 'kagan_samet', name: 'Kağan Samet' },
-        records: [
-            { staff_key: 'kagan_samet', work_date: '2026-11-02', minutes: 450 },
-            { staff_key: 'kagan_samet', work_date: '2026-11-03', minutes: 0 },
-            { staff_key: 'kagan_samet', work_date: '2026-11-04', minutes: 90 }
-        ]
+const blankTemplate = () => readTimesheetForm(new Uint8Array(Buffer.from(TIMESHEET_TEMPLATE_BASE64, 'base64')));
+
+test('fills personal details, period, hours and cached total into the university form', async () => {
+    const { fileName, bytes } = await writeTimesheet(build('2026-12', { 1: 390, 24: 0, 30: 300 }), {
+        info: { fullName: 'Örnek Öğrenci', unit: 'Örnek Birim', department: 'Örnek Bölüm', classYear: '3. Sınıf' },
+        signatories: { headName: 'Örnek Başkan', secretaryName: 'Örnek Sekreter' }
     });
+    const form = await readTimesheetForm(bytes);
 
-    const { XLSX, captured } = createMockXlsx();
-    const result = writeTimesheet(timesheet, { XLSX });
-
-    assert.equal(result.fileName, 'Puantaj_2026-11_Kağan-Samet.xlsx');
-    assert.ok(result.bytes instanceof Uint8Array);
-    assert.equal(captured.sheetName, 'Puantaj');
-    assert.deepEqual(captured.writeOptions, { bookType: 'xlsx', type: 'array' });
-
-    assert.deepEqual(captured.rows[0], ['Ad Soyad', 'Kağan Samet']);
-    assert.deepEqual(captured.rows[1], ['Ay', '2026-11']);
-    assert.deepEqual(captured.rows[3], ['Tarih', 'Gün', 'Saat']);
-
-    // 2026-11-01 (empty -> null)
-    assert.deepEqual(captured.rows[4], ['01.11.2026', 'Pazar', null]);
-    // 2026-11-02 (450 min -> 7.5 hours)
-    assert.deepEqual(captured.rows[5], ['02.11.2026', 'Pazartesi', 7.5]);
-    // 2026-11-03 (0 min -> 0 hours, distinct from empty)
-    assert.deepEqual(captured.rows[6], ['03.11.2026', 'Salı', 0]);
-    // 2026-11-04 (90 min -> 1.5 hours)
-    assert.deepEqual(captured.rows[7], ['04.11.2026', 'Çarşamba', 1.5]);
-
-    const totalRow = captured.rows.at(-1);
-    assert.deepEqual(totalRow, ['Toplam', '', 9]);
-});
-
-test('writeTimesheet neutralizes formula-like text cells', () => {
-    assert.equal(sanitizeTextCell('=SUM(A1:A2)'), "'=SUM(A1:A2)");
-    assert.equal(sanitizeTextCell('+1+1'), "'+1+1");
-    assert.equal(sanitizeTextCell('-cmd'), "'-cmd");
-    assert.equal(sanitizeTextCell('@SUM(1,2)'), "'@SUM(1,2)");
-    assert.equal(sanitizeTextCell('\t=1'), "'\t=1");
-    assert.equal(sanitizeTextCell('\r=1'), "'\r=1");
-    assert.equal(sanitizeTextCell('Kağan Samet'), 'Kağan Samet');
-
-    const timesheet = buildTimesheet({
-        month: '2026-11',
-        today: '2026-11-27',
-        person: { key: 'test', name: '=HYPERLINK("https://evil.example")' },
-        records: []
-    });
-    const { XLSX, captured } = createMockXlsx();
-    writeTimesheet(timesheet, { XLSX });
-
-    assert.equal(captured.rows[0][1], '\'=HYPERLINK("https://evil.example")');
-});
-
-test('writeTimesheet throws a clear error when XLSX is unavailable', () => {
-    const timesheet = buildTimesheet({
-        month: '2026-11',
-        today: '2026-11-27',
-        person: { key: 'asaf', name: 'Asaf' },
-        records: []
-    });
-
-    assert.throws(
-        () => writeTimesheet(timesheet, { XLSX: undefined }),
-        /Excel kütüphanesi \(XLSX\) yüklenemedi/
+    assert.equal(fileName, 'Puantaj_2026-12_Örnek-Öğrenci.xlsx');
+    assert.deepEqual(
+        ['E4', 'D17', 'E5', 'E6', 'E7', 'M17', 'AJ17', 'AN4', 'AN5', 'AN6'].map(form.value),
+        ['Örnek Öğrenci', 'Örnek Öğrenci', 'Örnek Birim', 'Örnek Bölüm', '3. Sınıf', 'Örnek Başkan', 'Örnek Sekreter', 2026, 'Güz', 'Aralık']
     );
+    assert.equal(form.value('E9'), 'S - 1.Ara.');
+    assert.equal(form.value('AH9'), 'Ç - 30.Ara.');
+    assert.equal(form.value('E11'), 6.5);
+    assert.equal(form.value('F11'), null, 'a day without a record stays blank');
+    assert.equal(form.value('AB11'), 0, 'a recorded zero stays zero');
+    assert.equal(form.value('AH11'), 5);
+    assert.equal(form.value('AK11'), 11.5);
+    assert.match(form.cells.get('AK11').formula, /SUM\(E11:AJ11\)/);
+});
+
+test('keeps every cell style, merge and rule of the form', async () => {
+    const [blank, filled] = [await blankTemplate(), await readTimesheetForm((await writeTimesheet(build('2026-12', { 31: 60 }))).bytes)];
+    assert.deepEqual([...filled.cells].map(([ref, cell]) => [ref, cell.style]), [...blank.cells].map(([ref, cell]) => [ref, cell.style]));
+    const afterData = (xml) => xml.slice(xml.indexOf('</sheetData>'));
+    assert.equal(afterData(filled.xml), afterData(blank.xml));
+    for (const name of Object.keys(blank.files).filter((file) => !file.endsWith('sheet1.xml'))) {
+        assert.equal(filled.files[name], blank.files[name], name);
+    }
+});
+
+test('labels the 31st only when that day has a record, and counts it', async () => {
+    const without = await readTimesheetForm((await writeTimesheet(build('2026-12', { 30: 300 }))).bytes);
+    assert.equal(without.value('AI9'), null);
+
+    const withRecord = await readTimesheetForm((await writeTimesheet(build('2026-12', { 30: 300, 31: 240 }))).bytes);
+    assert.equal(withRecord.value('AI9'), 'P - 31.Ara.');
+    assert.equal(withRecord.cells.get('AI9').formula, "'Ref1'!$R38");
+    assert.equal(withRecord.value('AI11'), 4);
+    assert.equal(withRecord.value('AK11'), 9);
+});
+
+test('February has no March labels; terms follow the month', async () => {
+    const february = await readTimesheetForm((await writeTimesheet(build('2026-02'))).bytes);
+    assert.equal(february.value('AF9'), 'Ct - 28.Şub.');
+    assert.deepEqual([february.value('AG9'), february.value('AH9'), february.value('AN5')], [null, null, 'Bahar']);
+    assert.equal(february.value('AK11'), null, 'an empty month keeps the total blank');
+
+    const leap = await readTimesheetForm((await writeTimesheet(build('2028-02'))).bytes);
+    assert.equal(leap.value('AG9'), 'S - 29.Şub.');
+    assert.equal(leap.value('AH9'), null);
+
+    const terms = {};
+    for (const month of ['01', '06', '07', '09']) terms[month] = (await readTimesheetForm((await writeTimesheet(build(`2026-${month}`))).bytes)).value('AN5');
+    assert.deepEqual(terms, { '01': 'Güz', '06': 'Bahar', '07': 'Yaz Okulu', '09': 'Güz' });
+});
+
+test('writes hostile text as literal inline strings and never as formulas or markup', async () => {
+    const value = '=HYPERLINK("https://evil.example") $& <b>&\u0001';
+    const form = await readTimesheetForm((await writeTimesheet(build('2026-12'), { info: { fullName: value } })).bytes);
+    assert.equal(form.value('E4'), value.replace('\u0001', ''));
+    assert.equal(form.cells.get('E4').formula, null);
+});
+
+test('the committed template carries no names, author metadata or printer settings', async () => {
+    const blank = await blankTemplate();
+    for (const cell of ['E4', 'E5', 'E6', 'E7', 'D17', 'M17', 'AJ17']) assert.equal(blank.value(cell), null, cell);
+    assert.match(blank.files['docProps/core.xml'], /<dc:creator><\/dc:creator>/);
+    assert.match(blank.files['docProps/core.xml'], /<cp:lastModifiedBy><\/cp:lastModifiedBy>/);
+    assert.doesNotMatch(Object.values(blank.files).join(''), /absPath|printerSettings|calcChain/);
+});
+
+test('rejects invalid data and builds safe file names', async () => {
+    await assert.rejects(writeTimesheet(null), /Geçersiz puantaj verisi/);
+    assert.equal(formatTimesheetFileName('2026-11', 'Kağan Samet'), 'Puantaj_2026-11_Kağan-Samet.xlsx');
+    assert.equal(formatTimesheetFileName('2026-11', '../a:b'), 'Puantaj_2026-11_..ab.xlsx');
 });

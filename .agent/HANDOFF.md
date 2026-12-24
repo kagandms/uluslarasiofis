@@ -20,6 +20,11 @@
    - `findActiveByStudentNumber` silinmiş kayıtları hariç tutar.
    - Gelen Sorular ekranında eşleşen kayıt için `"Başvuruyu aç"` kısayolu (`inquiryManager.js`, `main.js`).
 
+## 1c. Puantaj okul formu (2026-12-24, `agent/puantaj-okul-sablonu`, Draft PR)
+- "Puantaj Oluştur" fills the university form per person; code only, no migration. Personal form details stay in the browser (`timesheetInfo.js`); the committed template has no names or metadata.
+- Verification: 3312 tests, 3311 pass, 0 fail, 1 skipped; `npm run build:production` ok; export exercised in a real browser with synthetic data. Not run: dry-run, `ci:local`, Python tests, Microsoft Excel open check.
+- Next: owner review, merge commit, manual production release.
+
 ## 2. Tamamlananlar
 **Rule-based staff inbox reply drafts + Topi reference-number dialog (PR #100, merged and released 2026-12-11):**
 1. **Core rule engine & persistence:** `inquiryIdentifiers.js`, `inquiryTopics.js`, `inquiryLanguage.js`, `inquiryPersonLookupRepository.js`, `inquiryDraftService.js`, `inquiryReplyDraft.js`, `inquiryReplyTexts.js`, `migrations/0052_office_inquiry_reply_drafts.sql`.
