@@ -1,6 +1,14 @@
 import { buildTimesheet } from './timesheet/timesheetModel.js';
 import { writeTimesheet } from './timesheet/timesheetWriter.js';
-import { loadXlsx } from './vendorLoader.js';
+import {
+    PERSON_FIELDS,
+    SIGNATORY_FIELDS,
+    TIMESHEET_FIELD_MAX_LENGTH,
+    missingInfoLabels,
+    readPersonInfo,
+    readSignatories,
+    saveTimesheetField
+} from './timesheet/timesheetInfo.js';
 
 const HOURS_PEOPLE = [
     ['kagan_samet', 'Kağan Samet'], ['asaf', 'Asaf'], ['eyup', 'Eyüp'], ['oguz', 'Oğuz'], ['eray', 'Eray']
@@ -100,7 +108,14 @@ function updateReminder(document, payload) {
     reminder.hidden = allSavedForToday;
 }
 
+function renderInfoFields(personKey, fields, values) {
+    return fields.map(([field, label]) => `<label class="work-hours-info-field"><span>${label}</span><input type="text" autocomplete="off" maxlength="${TIMESHEET_FIELD_MAX_LENGTH}" data-timesheet-person="${personKey}" data-timesheet-field="${field}" value="${escapeHtml(values[field])}"></label>`).join('');
+}
+
 function renderMonth(root, payload) {
+    const view = root.ownerDocument.defaultView || globalThis;
+    const openInfo = new Set([...root.querySelectorAll('details[data-timesheet-info][open]')].map((item) => item.dataset.timesheetInfo));
+    const isOpen = (key) => (openInfo.has(key) ? ' open' : '');
     renderedPayloads.set(root, payload);
     const records = new Map(payload.records.map((record) => [`${record.work_date}:${record.staff_key}`, record.minutes]));
     const selectedDate = payload.selectedDate;
@@ -111,9 +126,9 @@ function renderMonth(root, payload) {
         const options = Array.from({ length: 49 }, (_, index) => index * 30)
             .map((minutes) => `<option value="${minutes}" ${value === minutes ? 'selected' : ''}>${minutes / 60} saat</option>`).join('');
         const total = payload.records.filter((record) => record.staff_key === key).reduce((sum, record) => sum + record.minutes, 0) / 60;
-        return `<article class="work-hours-person-card"><div class="work-hours-person-heading"><h4>${escapeHtml(name)}</h4><span class="work-hours-entry-state ${value === undefined ? 'is-empty' : 'is-saved'}">${value === undefined ? 'Henüz girilmedi' : 'Kaydedildi'}</span></div><label for="work-hours-${key}">${canEdit ? 'Bugünkü çalışma süresi' : 'Çalışma süresi'}</label><div class="work-hours-entry-controls"><select id="work-hours-${key}" data-person="${key}" ${canEdit ? '' : 'disabled'}>${options}</select><button class="btn btn-primary" type="button" data-save="${key}" ${canEdit ? '' : 'disabled'}>Kaydet</button></div><div class="work-hours-person-footer"><span>${formatDisplayDate(selectedDate)} <strong>${value === undefined ? '—' : `${value / 60} saat`}</strong></span><span>Aylık <strong>${total} saat</strong></span></div><div class="work-hours-person-actions"><button class="btn btn-outline work-hours-export-btn" type="button" data-export-timesheet="${key}">Puantaj Oluştur</button></div></article>`;
+        return `<article class="work-hours-person-card"><div class="work-hours-person-heading"><h4>${escapeHtml(name)}</h4><span class="work-hours-entry-state ${value === undefined ? 'is-empty' : 'is-saved'}">${value === undefined ? 'Henüz girilmedi' : 'Kaydedildi'}</span></div><label for="work-hours-${key}">${canEdit ? 'Bugünkü çalışma süresi' : 'Çalışma süresi'}</label><div class="work-hours-entry-controls"><select id="work-hours-${key}" data-person="${key}" ${canEdit ? '' : 'disabled'}>${options}</select><button class="btn btn-primary" type="button" data-save="${key}" ${canEdit ? '' : 'disabled'}>Kaydet</button></div><div class="work-hours-person-footer"><span>${formatDisplayDate(selectedDate)} <strong>${value === undefined ? '—' : `${value / 60} saat`}</strong></span><span>Aylık <strong>${total} saat</strong></span></div><div class="work-hours-person-actions"><button class="btn btn-outline work-hours-export-btn" type="button" data-export-timesheet="${key}">Puantaj Oluştur</button></div><details class="work-hours-info" data-timesheet-info="${key}"${isOpen(key)}><summary>Form bilgileri</summary><div class="work-hours-info-fields">${renderInfoFields(key, PERSON_FIELDS, readPersonInfo(view, key))}</div></details></article>`;
     }).join('');
-    root.querySelector('[data-work-hours-table]').innerHTML = `<div class="work-hours-people-grid">${peopleRows}</div><p class="work-hours-template-note">Geçici puantaj çıktısı: okul şablonu henüz eklenmedi.</p>`;
+    root.querySelector('[data-work-hours-table]').innerHTML = `<div class="work-hours-people-grid">${peopleRows}</div><details class="work-hours-info work-hours-info-shared" data-timesheet-info="signatories"${isOpen('signatories')}><summary>İmza alanındaki adlar (herkesin formu için)</summary><div class="work-hours-info-fields">${renderInfoFields('', SIGNATORY_FIELDS, readSignatories(view))}</div></details><p class="work-hours-template-note">Puantaj okulun şablonuyla iner. Form bilgileri yalnız bu tarayıcıda saklanır; her bilgisayarda bir kez girilir.</p>`;
     const notice = root.querySelector('[data-work-hours-holiday]');
     notice.hidden = canEdit;
     notice.textContent = 'Geçmiş tarih kayıtları görüntülenebilir, değiştirilemez.';
@@ -158,27 +173,25 @@ async function handleTimesheetExport(root, personKey) {
     const personEntry = HOURS_PEOPLE.find(([key]) => key === personKey);
     const personName = personEntry?.[1] || personKey;
     const view = root.ownerDocument?.defaultView || globalThis;
-    // view.XLSX === null means the library is explicitly unavailable: do not lazy-load it.
-    // writeTimesheet then throws the synchronous "XLSX yüklenemedi" error before any download.
-    const xlsxExplicitlyUnavailable = Object.hasOwn(view, 'XLSX') && view.XLSX === null;
-    let XLSX = view.XLSX;
 
     try {
-        if (!XLSX && !xlsxExplicitlyUnavailable) {
-            status.textContent = 'Excel kütüphanesi yükleniyor…';
-            XLSX = await loadXlsx(view);
-        }
+        status.textContent = 'Puantaj hazırlanıyor…';
+        const info = readPersonInfo(view, personKey);
+        const signatories = readSignatories(view);
         const timesheet = buildTimesheet({
             month: payload.selectedDate.slice(0, 7),
             today: payload.today,
             person: { key: personKey, name: personName },
             records: payload.records
         });
-        const { fileName, bytes } = writeTimesheet(timesheet, { XLSX });
+        const { fileName, bytes } = await writeTimesheet(timesheet, { info, signatories });
         triggerFileDownload(root.ownerDocument, fileName, bytes);
-        status.textContent = timesheet.missingDays > 0
-            ? `Uyarı: ${personName} için bu ayda ${timesheet.missingDays} hafta içi günü eksik. ${fileName} indirildi.`
-            : `${fileName} indirildi.`;
+        const missingInfo = missingInfoLabels(info, signatories);
+        status.textContent = [
+            timesheet.missingDays > 0 ? `Uyarı: ${personName} için bu ayda ${timesheet.missingDays} hafta içi günü eksik.` : '',
+            missingInfo.length > 0 ? `Formda boş veya eksik kalan bilgiler: ${missingInfo.join(', ')}.` : '',
+            `${fileName} indirildi.`
+        ].filter(Boolean).join(' ');
     } catch (error) {
         status.textContent = error.message || 'Puantaj dosyası oluşturulamadı.';
     }
@@ -223,6 +236,12 @@ export function initWorkHours(doc = document) {
     for (const id of ['btn-workspace-home', 'btn-go-home-global', 'staff-home-link']) {
         doc.getElementById(id)?.addEventListener('click', () => void refreshReminder(doc));
     }
+    root.addEventListener('input', (event) => {
+        const field = event.target.closest('[data-timesheet-field]');
+        if (!field) return;
+        const saved = saveTimesheetField(doc.defaultView || globalThis, field.dataset.timesheetPerson, field.dataset.timesheetField, field.value);
+        if (!saved) root.querySelector('[data-work-hours-status]').textContent = 'Form bilgisi bu tarayıcıda saklanamadı.';
+    });
     root.addEventListener('click', async (event) => {
         const exportButton = event.target.closest('[data-export-timesheet]');
         if (exportButton) {

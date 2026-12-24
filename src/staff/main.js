@@ -85,7 +85,7 @@ function schedulePdfReaderWarmUp() {
 document.addEventListener('workspace:view-changed', (event) => {
     const viewName = event.detail?.viewName;
     if (viewName === 'cover' || viewName === 'ykn') void loadCropper(window).catch(() => {});
-    if (viewName === 'yoksis-audit' || viewName === 'work-hours') void loadXlsx(window).catch(() => {});
+    if (viewName === 'yoksis-audit') void loadXlsx(window).catch(() => {});
     if (viewName === 'ykn' || viewName === 'applications' || viewName === 'documents') void warmUpPdfReader();
 });
 

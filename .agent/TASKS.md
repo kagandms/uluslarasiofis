@@ -12,3 +12,5 @@
 - [x] Rename the branch to `agent/inquiry-reply-drafts` before the first push; open a Draft PR into `production` (2026-12-11). Release uses the full path (migration 0052); owner only.
 - [x] (owner) Update stale `docs/README.md` line 13 wording (`reference-mail-setup.md` confirmed live in production, 2026-12-16).
 - [ ] Run the staff "Evrak tanıma ölçümü" (owner, needs staff login; date filter added on `agent/ofis-olcum-docs-evrak-pdf`), then tune detector rules for the weakest document types; consider in-browser OCR for text-less scans.
+- [x] Fill the university timesheet form from "Puantaj Oluştur" (plan task 6B, branch `agent/puantaj-okul-sablonu`, 2026-12-24).
+- [ ] (owner) Review, merge and release the timesheet form PR; confirm with the university that half hours are accepted.

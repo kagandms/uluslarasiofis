@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { JSDOM } from 'jsdom';
 import { PDFDocument } from 'pdf-lib';
-import { TextWriter, Uint8ArrayReader, ZipReader } from '@zip.js/zip.js';
 import { OFFICE_DOCUMENTS } from '../src/config/documents-config.js';
 import { deriveStaffPasswordHash } from '../src/server/auth/passwordHash.js';
 import { hashSessionToken } from '../src/server/auth/sessionToken.js';
@@ -13,6 +12,7 @@ import { initWorkHours } from '../src/staff/work-hours.js';
 import { applyAllMigrations } from './helpers/apply-migrations.js';
 import { TestD1Database } from './helpers/d1-test-binding.js';
 import { createFakeAiBinding } from './helpers/fakeAiBinding.js';
+import { readTimesheetForm, waitFor } from './helpers/timesheet-form.js';
 
 const SESSION_TOKEN = 'acceptance-b-staff-session-token-0123456789';
 const PASSWORD_HASH = await deriveStaffPasswordHash('Acceptance B test password 2026');
@@ -63,195 +63,6 @@ async function sendAssistant(environment, message) {
 
 function flushPromises() {
     return new Promise((resolve) => setTimeout(() => setImmediate(resolve), 10));
-}
-
-function escapeXml(value) {
-    return String(value)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&apos;');
-}
-
-function columnLetters(index) {
-    let n = index + 1;
-    let letters = '';
-    while (n > 0) {
-        const rem = (n - 1) % 26;
-        letters = String.fromCharCode(65 + rem) + letters;
-        n = Math.floor((n - 1) / 26);
-    }
-    return letters;
-}
-
-function crc32(bytes) {
-    let crc = 0xffffffff;
-    for (let i = 0; i < bytes.length; i += 1) {
-        crc ^= bytes[i];
-        for (let j = 0; j < 8; j += 1) {
-            crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
-        }
-    }
-    return (crc ^ 0xffffffff) >>> 0;
-}
-
-function buildStoredZip(entries) {
-    const encoder = new TextEncoder();
-    const localParts = [];
-    const centralParts = [];
-    let offset = 0;
-
-    for (const { name, content } of entries) {
-        const nameBytes = encoder.encode(name);
-        const dataBytes = typeof content === 'string' ? encoder.encode(content) : content;
-        const crc = crc32(dataBytes);
-
-        const localHeader = new Uint8Array(30 + nameBytes.length);
-        const lv = new DataView(localHeader.buffer);
-        lv.setUint32(0, 0x04034b50, true);
-        lv.setUint16(4, 20, true);
-        lv.setUint16(8, 0, true);
-        lv.setUint32(14, crc, true);
-        lv.setUint32(18, dataBytes.length, true);
-        lv.setUint32(22, dataBytes.length, true);
-        lv.setUint16(26, nameBytes.length, true);
-        localHeader.set(nameBytes, 30);
-
-        localParts.push(localHeader, dataBytes);
-
-        const centralHeader = new Uint8Array(46 + nameBytes.length);
-        const cv = new DataView(centralHeader.buffer);
-        cv.setUint32(0, 0x02014b50, true);
-        cv.setUint16(4, 20, true);
-        cv.setUint16(6, 20, true);
-        cv.setUint16(10, 0, true);
-        cv.setUint32(16, crc, true);
-        cv.setUint32(20, dataBytes.length, true);
-        cv.setUint32(24, dataBytes.length, true);
-        cv.setUint16(28, nameBytes.length, true);
-        cv.setUint32(42, offset, true);
-        centralHeader.set(nameBytes, 46);
-
-        centralParts.push(centralHeader);
-        offset += localHeader.length + dataBytes.length;
-    }
-
-    const centralSize = centralParts.reduce((sum, part) => sum + part.length, 0);
-    const eocd = new Uint8Array(22);
-    const ev = new DataView(eocd.buffer);
-    ev.setUint32(0, 0x06054b50, true);
-    ev.setUint16(8, entries.length, true);
-    ev.setUint16(10, entries.length, true);
-    ev.setUint32(12, centralSize, true);
-    ev.setUint32(16, offset, true);
-
-    const totalLength = offset + centralSize + eocd.length;
-    const output = new Uint8Array(totalLength);
-    let cursor = 0;
-    for (const part of [...localParts, ...centralParts, eocd]) {
-        output.set(part, cursor);
-        cursor += part.length;
-    }
-    return output;
-}
-
-function createRealXlsxAdapter() {
-    return {
-        utils: {
-            aoa_to_sheet(rows) {
-                return { '!rows': rows };
-            },
-            book_new() {
-                return { SheetNames: [], Sheets: {} };
-            },
-            book_append_sheet(workbook, worksheet, sheetName) {
-                workbook.SheetNames.push(sheetName);
-                workbook.Sheets[sheetName] = worksheet;
-            }
-        },
-        write(workbook) {
-            const firstSheetName = workbook.SheetNames[0] || 'Sheet1';
-            const rows = workbook.Sheets[firstSheetName]?.['!rows'] || [];
-            const rowXml = rows.map((row, rowIndex) => {
-                if (!Array.isArray(row) || row.length === 0) {
-                    return `<row r="${rowIndex + 1}"/>`;
-                }
-                const cells = row.map((value, colIndex) => {
-                    if (value === null || value === undefined || value === '') return '';
-                    const ref = `${columnLetters(colIndex)}${rowIndex + 1}`;
-                    if (typeof value === 'number' && Number.isFinite(value)) {
-                        return `<c r="${ref}" t="n"><v>${value}</v></c>`;
-                    }
-                    return `<c r="${ref}" t="inlineStr"><is><t>${escapeXml(value)}</t></is></c>`;
-                }).filter(Boolean).join('');
-                return `<row r="${rowIndex + 1}">${cells}</row>`;
-            }).join('');
-
-            const sheetXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rowXml}</sheetData></worksheet>`;
-            const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${escapeXml(firstSheetName)}" sheetId="1" r:id="rId1"/></sheets></workbook>`;
-            const workbookRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`;
-            const rootRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`;
-            const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`;
-
-            return buildStoredZip([
-                { name: '[Content_Types].xml', content: contentTypes },
-                { name: '_rels/.rels', content: rootRels },
-                { name: 'xl/workbook.xml', content: workbookXml },
-                { name: 'xl/_rels/workbook.xml.rels', content: workbookRels },
-                { name: 'xl/worksheets/sheet1.xml', content: sheetXml }
-            ]);
-        }
-    };
-}
-
-function columnIndexFromRef(cellRef) {
-    const match = /^([A-Z]+)(\d+)$/.exec(cellRef);
-    if (!match) return { col: 0, row: 0 };
-    let col = 0;
-    for (const ch of match[1]) {
-        col = col * 26 + (ch.charCodeAt(0) - 64);
-    }
-    return { col: col - 1, row: Number.parseInt(match[2], 10) - 1 };
-}
-
-async function readXlsxSheetRows(bytes, { defval = null, minCols = 3 } = {}) {
-    const reader = new ZipReader(new Uint8ArrayReader(bytes));
-    try {
-        const entries = await reader.getEntries();
-        const sheetEntry = entries.find((entry) => entry.filename === 'xl/worksheets/sheet1.xml');
-        assert.ok(sheetEntry, 'Generated .xlsx must contain xl/worksheets/sheet1.xml');
-        const xmlText = await sheetEntry.getData(new TextWriter());
-        const dom = new JSDOM(xmlText, { contentType: 'application/xml' });
-        try {
-            const doc = dom.window.document;
-            const rows = [];
-            for (const rowEl of doc.querySelectorAll('sheetData > row')) {
-                const rowIndex = Number.parseInt(rowEl.getAttribute('r') || '1', 10) - 1;
-                const rowArr = [];
-                for (const cellEl of rowEl.querySelectorAll('c')) {
-                    const { col } = columnIndexFromRef(cellEl.getAttribute('r') || 'A1');
-                    while (rowArr.length <= col) rowArr.push(defval);
-                    const type = cellEl.getAttribute('t');
-                    if (type === 'inlineStr') {
-                        rowArr[col] = cellEl.querySelector('is > t')?.textContent ?? '';
-                    } else {
-                        const vText = cellEl.querySelector('v')?.textContent;
-                        rowArr[col] = vText !== undefined && vText !== '' ? Number(vText) : defval;
-                    }
-                }
-                if (rowIndex >= 3) {
-                    while (rowArr.length < minCols) rowArr.push(defval);
-                }
-                rows[rowIndex] = rowArr;
-            }
-            return rows;
-        } finally {
-            dom.window.close();
-        }
-    } finally {
-        await reader.close();
-    }
 }
 
 test('B01 screenshot sentences resolve to the right document and 10 copies', async () => {
@@ -551,7 +362,6 @@ test('B06 timesheet exports separate per-person .xlsx with 30 days, half hours, 
         return url;
     };
     window.URL.revokeObjectURL = () => {};
-    window.XLSX = createRealXlsxAdapter();
 
     const previousFetch = globalThis.fetch;
     globalThis.fetch = async (url) => {
@@ -576,28 +386,25 @@ test('B06 timesheet exports separate per-person .xlsx with 30 days, half hours, 
     assert.equal(exportButtons.length, 5);
 
     doc.querySelector('[data-export-timesheet="kagan_samet"]').click();
+    await waitFor(() => downloads.length === 1);
     assert.equal(downloads.length, 1);
     assert.equal(downloads[0].fileName, 'Puantaj_2026-11_Kağan-Samet.xlsx');
 
     const kaganBytes = new Uint8Array(await blobsByUrl.get(downloads[0].href).arrayBuffer());
-    const rows = await readXlsxSheetRows(kaganBytes);
+    const form = await readTimesheetForm(kaganBytes);
 
-    assert.deepEqual(rows[0], ['Ad Soyad', 'Kağan Samet']);
-    assert.deepEqual(rows[1], ['Ay', '2026-11']);
-    assert.deepEqual(rows[3], ['Tarih', 'Gün', 'Saat']);
-
-    // 30-day month: rows 4..33 are Nov 1..Nov 30, row 34 is Toplam.
-    assert.equal(rows.length, 35);
-    assert.deepEqual(rows[4], ['01.11.2026', 'Pazar', null]);       // empty day -> null
-    assert.deepEqual(rows[5], ['02.11.2026', 'Pazartesi', 7.5]);   // 450 min -> 7.5 (Asaf's 8h excluded)
-    assert.deepEqual(rows[6], ['03.11.2026', 'Salı', 0]);          // 0 min -> 0 (distinct from null)
-    assert.notStrictEqual(rows[4][2], rows[6][2]);
-    assert.deepEqual(rows[7], ['04.11.2026', 'Çarşamba', 1.5]);    // 90 min -> 1.5
-    assert.deepEqual(rows[33], ['30.11.2026', 'Pazartesi', null]);
-    assert.deepEqual(rows[34], ['Toplam', null, 9]);
+    assert.deepEqual(['E4', 'AN4', 'AN5', 'AN6'].map(form.value), ['Kağan Samet', 2026, 'Güz', 'Kasım']);
+    assert.equal(form.value('E9'), 'Pz - 1.Kas.');
+    assert.equal(form.value('AH9'), 'Pt - 30.Kas.');
+    assert.equal(form.value('AI9'), null);
+    assert.equal(form.value('E11'), null);    // empty day -> blank
+    assert.equal(form.value('F11'), 7.5);     // 450 min -> 7.5 (Asaf's 8h excluded)
+    assert.equal(form.value('G11'), 0);       // 0 min -> 0 (distinct from blank)
+    assert.equal(form.value('H11'), 1.5);     // 90 min -> 1.5
+    assert.equal(form.value('AK11'), 9);
 });
 
-test('B07 supports past month, empty month, February, Turkish filenames, and clear error when XLSX is missing', async (context) => {
+test('B07 supports past month, empty month, February, and Turkish filenames', async (context) => {
     const { database, environment } = await createStaffFixture();
 
     await database.prepare(`
@@ -630,7 +437,6 @@ test('B07 supports past month, empty month, February, Turkish filenames, and cle
         return url;
     };
     window.URL.revokeObjectURL = () => {};
-    window.XLSX = createRealXlsxAdapter();
 
     const previousFetch = globalThis.fetch;
     globalThis.fetch = async (url) => {
@@ -653,14 +459,14 @@ test('B07 supports past month, empty month, February, Turkish filenames, and cle
     await flushPromises();
 
     doc.querySelector('[data-export-timesheet="eyup"]').click();
+    await waitFor(() => downloads.length === 1);
     assert.equal(downloads.length, 1);
     assert.equal(downloads[0].fileName, 'Puantaj_2026-02_Eyüp.xlsx');
     assert.match(statusEl.textContent, /19 hafta içi günü eksik/);
 
-    const febRows = await readXlsxSheetRows(new Uint8Array(await blobsByUrl.get(downloads[0].href).arrayBuffer()));
-    assert.equal(febRows.length, 33); // 4 header rows + 28 days + 1 total row
-    assert.deepEqual(febRows[31], ['28.02.2026', 'Cumartesi', null]);
-    assert.deepEqual(febRows[32], ['Toplam', null, 6.5]);
+    const february = await readTimesheetForm(new Uint8Array(await blobsByUrl.get(downloads[0].href).arrayBuffer()));
+    assert.deepEqual([february.value('AF9'), february.value('AG9')], ['Ct - 28.Şub.', null]);
+    assert.equal(february.value('AK11'), 6.5);
 
     // 2. Empty month + Turkish filename (Oğuz)
     dateInput.value = '2026-01-10';
@@ -668,17 +474,11 @@ test('B07 supports past month, empty month, February, Turkish filenames, and cle
     await flushPromises();
 
     doc.querySelector('[data-export-timesheet="oguz"]').click();
+    await waitFor(() => downloads.length === 2);
     assert.equal(downloads.length, 2);
     assert.equal(downloads[1].fileName, 'Puantaj_2026-01_Oğuz.xlsx');
 
-    const emptyJanRows = await readXlsxSheetRows(new Uint8Array(await blobsByUrl.get(downloads[1].href).arrayBuffer()));
-    assert.equal(emptyJanRows.length, 36); // 4 header rows + 31 days + 1 total row
-    assert.deepEqual(emptyJanRows[35], ['Toplam', null, 0]);
-
-    // 3. Explicitly unavailable XLSX (null) shows a clear Turkish error and does not trigger download
-    window.XLSX = null;
-    doc.querySelector('[data-export-timesheet="asaf"]').click();
-    await flushPromises();
-    assert.equal(downloads.length, 2);
-    assert.match(statusEl.textContent, /Excel kütüphanesi \(XLSX\) yüklenemedi/);
+    const january = await readTimesheetForm(new Uint8Array(await blobsByUrl.get(downloads[1].href).arrayBuffer()));
+    assert.equal(january.value('AN6'), 'Ocak');
+    assert.equal(january.value('AK11'), null);
 });

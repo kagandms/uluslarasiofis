@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import test from 'node:test';
 import { initWorkHours } from '../src/staff/work-hours.js';
+import { waitFor } from './helpers/timesheet-form.js';
 
 test('work-hours timesheet export revokes object URL asynchronously via setTimeout, not synchronously', async (context) => {
     const dom = new JSDOM(`
@@ -35,14 +36,6 @@ test('work-hours timesheet export revokes object URL asynchronously via setTimeo
         return scheduledTimers.length;
     };
     window.HTMLAnchorElement.prototype.click = () => {};
-    window.XLSX = {
-        utils: {
-            aoa_to_sheet: () => ({ '!ref': 'A1:C10' }),
-            book_new: () => ({ SheetNames: [], Sheets: {} }),
-            book_append_sheet: (wb, ws, name) => { wb.SheetNames.push(name); wb.Sheets[name] = ws; }
-        },
-        write: () => new Uint8Array([0x50, 0x4b, 0x03, 0x04])
-    };
 
     const previousFetch = globalThis.fetch;
     globalThis.fetch = async () => ({
@@ -62,6 +55,7 @@ test('work-hours timesheet export revokes object URL asynchronously via setTimeo
     await new Promise((resolve) => setImmediate(resolve));
 
     document.querySelector('[data-export-timesheet="asaf"]').click();
+    await waitFor(() => scheduledTimers.length === 1);
 
     assert.equal(createdUrls.length, 1);
     assert.deepEqual(revokedUrls, []);
