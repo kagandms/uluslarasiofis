@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import deque
 from collections.abc import Callable
 import logging
 import os
@@ -16,6 +17,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from ocr_client import OcrClient
+from ocr_engine import ENGINE_ID as OCR_ENGINE_ID
 from scanner_config import ScannerConfig, load_config
 from scanner_engine import EngineHealth, POLICY_VERSION, ScanVerdict, read_engine_health, scan_document
 from scanner_job import ScanJob, parse_job
@@ -25,6 +28,9 @@ LOGGER = logging.getLogger(__name__)
 STOP_EVENT = threading.Event()
 HEARTBEAT_INTERVAL_SECONDS = 60
 SIGNATURE_UPDATE_INTERVAL_SECONDS = 7200
+# OCR waits in memory only and runs when no scan is queued; the oldest entry is dropped when the backlog is full.
+MAX_PENDING_OCR = 20
+MAX_OCR_TEXT_CHARS = 40_000
 
 # Budget note for the owner: the Cloudflare free plan allows ~100k Worker requests/day;
 # idle polling every 10 s = 8,640 claim requests + ~1,440 heartbeats per day.
@@ -136,6 +142,7 @@ def run_once(
     *,
     send_heartbeat: bool = True,
     on_heartbeat: Callable[[], None] | None = None,
+    on_clean: Callable[[ScanJob, Download], None] | None = None,
 ) -> bool:
     """Heartbeat (when due) then claim at most one job; degraded engines never claim fresh work."""
     health = read_engine_health(config)
@@ -154,7 +161,24 @@ def run_once(
     evidence = execute_job(config, transport, job)
     transport.request(f'jobs/{job.id}/result', make_result(job, evidence), job.lease_token)
     LOGGER.info('scan_result_recorded outcome=%s code=%s', evidence.verdict.outcome, evidence.verdict.code)
+    if on_clean is not None and evidence.verdict.outcome == 'clean' and evidence.download is not None:
+        on_clean(job, evidence.download)
     return True
+
+
+def run_ocr(config: ScannerConfig, transport: ScannerTransport, ocr: OcrClient, job: ScanJob, download: Download) -> None:
+    """Read one already-clean document and send its text; failures are logged without content and never retried."""
+    try:
+        reading = ocr.read(download.content)
+        if reading is None:
+            LOGGER.warning('ocr_failed code=unreadable')
+            return
+        text, page_count = reading
+        transport.request(f'jobs/{job.id}/ocr', {'runner_id': config.runner_id, 'sha256': download.sha256,
+            'engine': OCR_ENGINE_ID, 'page_count': page_count, 'text': text[:MAX_OCR_TEXT_CHARS]})
+        LOGGER.info('ocr_recorded')
+    except Exception:
+        LOGGER.warning('ocr_failed code=not_recorded')
 
 
 def _select_poll_seconds(config: ScannerConfig, last_job_at: float | None, now: float) -> int:
@@ -170,6 +194,7 @@ def run_loop(
     *,
     clock: Callable[[], float] | None = None,
     stop_event: threading.Event | None = None,
+    ocr: OcrClient | None = None,
 ) -> None:
     """Poll durable jobs at concurrency one; network loss leaves authority in D1 until retry."""
     now_fn = time.monotonic if clock is None else clock
@@ -177,6 +202,7 @@ def run_loop(
     next_update: float | None = None
     last_heartbeat: float | None = None
     last_job_at: float | None = None
+    pending_ocr: deque[tuple[ScanJob, Download]] = deque(maxlen=MAX_PENDING_OCR)
 
     def mark_heartbeat() -> None:
         nonlocal last_heartbeat
@@ -201,9 +227,13 @@ def run_loop(
                 transport,
                 send_heartbeat=heartbeat_due,
                 on_heartbeat=mark_heartbeat,
+                **({'on_clean': lambda job, download: pending_ocr.append((job, download))} if ocr is not None else {}),
             )
             if has_job:
                 last_job_at = now_fn()
+                continue
+            if ocr is not None and pending_ocr:
+                run_ocr(config, transport, ocr, *pending_ocr.popleft())
                 continue
             event.wait(_select_poll_seconds(config, last_job_at, now_fn()))
         except Exception:
@@ -232,7 +262,12 @@ def run_selected_action(config: ScannerConfig, options: argparse.Namespace) -> i
     if options.once:
         run_once(config, transport)
         return 0
-    run_loop(config, transport)
+    ocr = OcrClient(config.ocr_python, config.state_directory / 'ocr-models') if config.ocr_python else None
+    try:
+        run_loop(config, transport, ocr=ocr)
+    finally:
+        if ocr is not None:
+            ocr.close()
     return 0
 
 

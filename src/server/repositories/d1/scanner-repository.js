@@ -292,6 +292,28 @@ async function readStatus(database, { includeApplicantDetails = true } = {}) {
     };
 }
 
+/** @param {D1Database} database Binding. @param {object} input Runner evidence. @returns {Promise<object|null>} Current clean file scanned by this runner. */
+function findCleanDocument(database, { jobId, runnerId, sha256 }) {
+    return database.prepare(`SELECT jobs.file_id,requirements.code,applications.application_type
+        FROM document_scan_jobs AS jobs
+        JOIN document_revision_files AS files ON files.id=jobs.file_id
+        JOIN document_revisions AS revisions ON revisions.id=files.revision_id
+        JOIN document_records AS records ON records.id=revisions.document_record_id
+        JOIN document_requirements AS requirements ON requirements.id=records.requirement_id
+        JOIN applications ON applications.id=records.application_id
+        WHERE jobs.id=? AND jobs.runner_id=? AND jobs.content_sha256=? AND jobs.status='complete' AND jobs.outcome='clean'
+          AND files.scan_status='clean' AND files.cleanup_status='none' AND revisions.is_current=1`)
+        .bind(jobId, runnerId, sha256).first();
+}
+
+/** @param {D1Database} database Binding. @param {object} input Facts without document text. @returns {Promise<void>} Latest facts per file. */
+async function saveOcrFacts(database, { fileId, engine, hasText, detectedKind, flagCodes, now }) {
+    await database.prepare(`INSERT INTO document_ocr_facts(file_id,engine,has_text,detected_kind,flag_codes_json,created_at)
+        VALUES (?,?,?,?,?,?) ON CONFLICT(file_id) DO UPDATE SET engine=excluded.engine,has_text=excluded.has_text,
+        detected_kind=excluded.detected_kind,flag_codes_json=excluded.flag_codes_json,created_at=excluded.created_at`)
+        .bind(fileId, engine, hasText ? 1 : 0, detectedKind, JSON.stringify(flagCodes), now).run();
+}
+
 /** Creates durable scanner operations. @param {D1Database} database D1 binding. @returns {object} Scanner repository. */
 export function createScannerRepository(database) {
     return Object.freeze({
@@ -304,6 +326,8 @@ export function createScannerRepository(database) {
             WHERE id=? AND status='leased' AND lease_token_hash=? AND lease_until>? AND ${CURRENT_JOB}`)
             .bind(jobId, tokenHash, now).first(),
         bindContent: (input) => bindContent(database,input),
+        findCleanDocument: (input) => findCleanDocument(database,input),
+        saveOcrFacts: (input) => saveOcrFacts(database,input),
         heartbeat: (input) => recordHeartbeat(database,input),
         readStatus: (options) => readStatus(database, options)
     });

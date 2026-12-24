@@ -18,3 +18,5 @@
 - [x] Timesheet people, month editing, print and bulk export (branch `agent/puantaj-yonetimi`, 2026-12-24).
 - [x] Merge the timesheet management PR (#133), set the `STAFF_ROSTER_PIN` secret and apply migration `0055` (2026-12-24).
 - [ ] (owner) Approve the production release of the timesheet management change.
+- [x] Local OCR on the office PC, off by default (branch `agent/yerel-ocr`, `docs/office-local-ocr.md`, 2026-12-24).
+- [ ] (owner) Run `scripts/scanner/setup-ocr.ps1` on the office PC (never run on Windows yet), then decide on the release with migration `0056`.
