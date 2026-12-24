@@ -25,10 +25,10 @@
 - Verification: 3312 tests, 3311 pass, 0 fail, 1 skipped; `npm run build:production` ok; export exercised in a real browser with synthetic data. Not run: dry-run, `ci:local`, Python tests, Microsoft Excel open check.
 - Merged as PR #132 and released on 2026-12-24.
 
-## 1d. Puantaj yönetimi (2026-12-24, `agent/puantaj-yonetimi`, Draft PR)
+## 1d. Puantaj yönetimi (2026-12-24, merged as PR #133)
 - Timesheet people, form details and signatories move to D1 (migration `0055`); months are editable: future days `planned`, past days `corrected` (PIN + audit row), weekends refused by the server. Adding/removing people needs the PIN. Print view, print all and ZIP added.
 - Verification: 3357 tests, 3356 pass, 0 fail, 1 skipped; `npm run build:production` ok; `ci:local` ok (55 migrations); flows exercised in a browser against the local Worker with synthetic data; owner checked the print window. Not run: production dry-run, remote D1.
-- Release needs the full path, not the fast path: owner sets the `STAFF_ROSTER_PIN` secret, applies `0055`, then baseline/evidence update, `preflight`, `publish`. Compare the `staff_work_hours` row count before and after `0055` (the table is rebuilt).
+- Secret `STAFF_ROSTER_PIN` set and migration `0055` applied on 2026-12-24 (evidence in `docs/manual-production-release.md`). Next: `preflight`, evidence review, then owner-approved `publish`.
 - Known limits: staff share one login, so the audit shows no individual and the PIN lock (5 wrong per 15 min) is shared; planned hours are not corrected automatically; form details typed into a browser before are not imported.
 
 ## 2. Tamamlananlar

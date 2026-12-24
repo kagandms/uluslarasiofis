@@ -351,6 +351,29 @@ The code-only baseline advanced to `9853d9b2e9353ea07f68b37acaf52d8293a7952f` (t
 Validation status: the baseline records the reviewed source boundary only; it does not prove live artifact equality
 or rollback safety.
 
+## 0055 baseline evidence
+
+Dated 24 December 2026. Source: the owner approved, in the session conversation, merging PR #133 into `production`
+(merge commit `67761741f4c2fc0ec035bb8ab4404e49579492a7`), applying `migrations/0055_staff_timesheet_management.sql` (SHA-256
+`91cc63888de8b6b913355afde118e2c82de4a81926e13540e3f6361c135beba7`) to production D1 with
+`npm run db:migrate:production`, advancing the code-only baseline and running `preflight`. This workflow never applies
+migrations. A Time Travel bookmark was recorded before the apply
+(`0000092d-000027fc-0000514b-57c5493d62ff1eefc26f6780de0d2013`), and `wrangler d1 migrations list --remote --env production`
+listed only `0055_staff_timesheet_management.sql` as pending. The migration rebuilds `staff_work_hours` with a `source`
+column, copies every row, and adds the tables `staff_timesheet_people`, `staff_timesheet_settings` and
+`staff_work_hour_changes`. Read-only checks before and after the apply: the table has 96 rows in both, and the row count,
+total minutes, first and last work date, distinct ids and timestamp bounds per person are identical; all 96 rows have
+`source = 'recorded'`. The migrations list reports no pending migrations, the replacement table is gone, both indexes exist
+and `PRAGMA foreign_key_check(staff_work_hours)` returned no rows.
+
+The owner also added the runtime secret `STAFF_ROSTER_PIN` to the live `goc` Worker. Its value was entered by the owner and
+is not recorded anywhere. The reviewed secret-name list in `scripts/ci/runtime-secret-metadata.mjs` contains this name.
+
+The code-only baseline advanced to `67761741f4c2fc0ec035bb8ab4404e49579492a7` (the reviewed source that contains
+`0055_staff_timesheet_management.sql` and the secret name). `wrangler.jsonc` and cron triggers did not change.
+Validation status: the baseline records the reviewed source boundary only; it does not prove live artifact equality
+or rollback safety.
+
 ## Workers AI binding (chatbot)
 
 Dated 2026-11-23. The Workers AI binding (`AI`) is **not** created or updated by the release
