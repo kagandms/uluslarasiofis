@@ -20,3 +20,4 @@
 - [ ] (owner) Approve the production release of the timesheet management change.
 - [x] Local OCR on the office PC, off by default (branch `agent/yerel-ocr`, `docs/office-local-ocr.md`, 2026-12-24).
 - [ ] (owner) Run `scripts/scanner/setup-ocr.ps1` on the office PC (never run on Windows yet), then decide on the release with migration `0056`.
+- [x] Name, passport date and registration number selection rules adapted to office OCR text, same branch (2026-12-24). The browser extension keeps its own parser copy, unchanged.
