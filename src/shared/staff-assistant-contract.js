@@ -17,7 +17,10 @@ export const STAFF_ASSISTANT_VIEWS = Object.freeze([
     'yoksis-audit'
 ]);
 
-/** @type {readonly string[]} */
+/**
+ * Initial staff keys only. The live list is in the database and the server checks it.
+ * @type {readonly string[]}
+ */
 export const STAFF_ASSISTANT_PEOPLE = Object.freeze([
     'kagan_samet',
     'asaf',
@@ -49,10 +52,10 @@ const MAX_HISTORY_ITEMS = 6;
 const MAX_RESULTS_ITEMS = 5;
 const MAX_DOCUMENT_CHOICE_ITEMS = 3;
 const PASSPORT_NO_PATTERN = /^[A-Z0-9]{5,20}$/;
+const PERSON_KEY_PATTERN = /^[a-z0-9_]{1,40}$/;
 const DOCUMENT_ID_PATTERN = /^[a-z0-9-]{1,80}$/;
 
 const VIEW_SET = new Set(STAFF_ASSISTANT_VIEWS);
-const PEOPLE_SET = new Set(STAFF_ASSISTANT_PEOPLE);
 const STATE_SET = new Set(STAFF_ASSISTANT_STATES);
 
 const REQUEST_KEYS = new Set(['message', 'history']);
@@ -398,7 +401,7 @@ export function validateStaffAssistantAction(value) {
     case 'workHours.propose': {
         if (
             !isString(value.person)
-            || !PEOPLE_SET.has(value.person)
+            || !PERSON_KEY_PATTERN.test(value.person)
             || !Number.isInteger(value.minutes)
             || value.minutes < 0
             || value.minutes > 1440

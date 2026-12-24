@@ -40,3 +40,19 @@ export async function waitFor(condition) {
     }
     assert.fail('Timed out waiting for the timesheet export');
 }
+
+/** Opens the "Puantaj Oluştur" dialog of one person and returns it. */
+export function openTimesheetDialog(doc, personKey) {
+    doc.querySelector(`[data-export-timesheet="${personKey}"]`).click();
+    return doc.querySelector('dialog.work-hours-dialog');
+}
+
+/** Presses one of the dialog's own buttons: print, edit, excel or zip; `close` is the X in the header. */
+export function pressDialog(dialog, action) {
+    dialog.querySelector(action === 'close' ? '[data-dialog-close]' : `[data-dialog-action="${action}"]`).click();
+}
+
+/** Fixes the clock on a Tuesday, because nothing can be entered on a real Saturday or Sunday. */
+export function useWeekday(context) {
+    context.mock.method(Date, 'now', () => Date.parse('2026-11-24T09:00:00.000Z'));
+}

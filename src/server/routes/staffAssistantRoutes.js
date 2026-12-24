@@ -182,7 +182,8 @@ export async function handleStaffAssistant(request, environment, requestId) {
         const toolResult = await runStaffAssistantTool(selected.tool, selected.args, {
             environment,
             request,
-            staff
+            staff,
+            message: validatedRequest.message
         });
 
         const candidateResponse = {

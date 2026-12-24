@@ -3,14 +3,12 @@ import {
     DAY_HEADER_ROW,
     DAY_HOURS_ROW,
     LABELLED_DAY_COUNT,
-    MONTH_NAMES,
     TEMPLATE_CELLS,
     TEMPLATE_SHEET_PATH,
-    academicTerm,
     dayColumn,
-    dayHeaderFormula,
-    dayHeaderLabel
+    dayHeaderFormula
 } from './templateMap.js';
+import { buildFormData } from './timesheetFormData.js';
 
 const TEMPLATE_ERROR = 'Puantaj şablonu açılamadı. Sayfayı yenileyip tekrar deneyin.';
 const SPARE_COLUMN_WIDTH = '<col min="35" max="35" width="3.453125"';
@@ -60,58 +58,44 @@ function setNumber(xml, reference, value) {
     return replaceCell(xml, reference, (attributes) => `<c ${attributes}><v>${value}</v></c>`);
 }
 
-function fillDays(xml, timesheet) {
+function fillDays(xml, days) {
     let result = xml;
-    for (let day = 1; day <= Math.max(LABELLED_DAY_COUNT, timesheet.days.length); day += 1) {
-        const entry = timesheet.days[day - 1];
+    for (const { day, exists, label, hours } of days) {
         const column = dayColumn(day);
         const header = `${column}${DAY_HEADER_ROW}`;
-        const hasMinutes = entry && entry.minutes !== null && entry.minutes !== undefined;
 
-        if (!entry) {
+        if (!exists) {
             // February: the form would otherwise label the spare columns with March dates.
             result = replaceCell(result, header, (attributes) => `<c ${attributes}/>`);
             continue;
         }
-        // The form has no label for the 31st; it is added only when that day has a record.
-        if (day > LABELLED_DAY_COUNT && !hasMinutes) continue;
+        if (label === null) continue;
         if (day > LABELLED_DAY_COUNT) result = result.replace(SPARE_COLUMN_WIDTH, DAY_COLUMN_WIDTH);
 
         result = replaceCell(result, header, (attributes) => (
-            `<c ${attributes} t="str"><f>${dayHeaderFormula(day)}</f><v>${dayHeaderLabel(entry.date)}</v></c>`
+            `<c ${attributes} t="str"><f>${dayHeaderFormula(day)}</f><v>${label}</v></c>`
         ));
-        if (hasMinutes) result = setNumber(result, `${column}${DAY_HOURS_ROW}`, entry.minutes / 60);
+        if (hours !== null) result = setNumber(result, `${column}${DAY_HOURS_ROW}`, hours);
     }
     return result;
 }
 
-function fillTotal(xml, totalMinutes) {
+function fillTotal(xml, totalHours) {
     // Keep the form's own formula and cache its result for previews that do not recalculate.
     return xml.replace(
         new RegExp(`<c r="${TEMPLATE_CELLS.total}" s="(\\d+)" t="str">(<f>.*?</f>)<v/></c>`),
-        (match, style, formula) => (totalMinutes > 0
-            ? `<c r="${TEMPLATE_CELLS.total}" s="${style}">${formula}<v>${totalMinutes / 60}</v></c>`
-            : match)
+        (match, style, formula) => (totalHours === null
+            ? match
+            : `<c r="${TEMPLATE_CELLS.total}" s="${style}">${formula}<v>${totalHours}</v></c>`)
     );
 }
 
-export function fillTemplateSheet(xml, timesheet, { info = {}, signatories = {} } = {}) {
-    const [year, monthNumber] = timesheet.month.split('-').map(Number);
-    const fullName = info.fullName?.trim() || timesheet.person.name;
-    const texts = [
-        [TEMPLATE_CELLS.fullName, fullName],
-        [TEMPLATE_CELLS.studentSignatureName, fullName],
-        [TEMPLATE_CELLS.unit, info.unit],
-        [TEMPLATE_CELLS.department, info.department],
-        [TEMPLATE_CELLS.classYear, info.classYear],
-        [TEMPLATE_CELLS.headName, signatories.headName],
-        [TEMPLATE_CELLS.secretaryName, signatories.secretaryName],
-        [TEMPLATE_CELLS.term, academicTerm(monthNumber)],
-        [TEMPLATE_CELLS.month, MONTH_NAMES[monthNumber - 1]]
-    ];
-    let result = texts.reduce((sheet, [reference, value]) => setText(sheet, reference, value), xml);
-    result = setNumber(result, TEMPLATE_CELLS.year, year);
-    return fillTotal(fillDays(result, timesheet), timesheet.totalMinutes);
+export function fillTemplateSheet(xml, timesheet, details) {
+    const form = buildFormData(timesheet, details);
+    let result = Object.entries(form.texts)
+        .reduce((sheet, [field, value]) => setText(sheet, TEMPLATE_CELLS[field], value), xml);
+    result = setNumber(result, TEMPLATE_CELLS.year, form.year);
+    return fillTotal(fillDays(result, form.days), form.totalHours);
 }
 
 function decodeBase64(value) {

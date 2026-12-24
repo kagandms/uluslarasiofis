@@ -120,7 +120,7 @@ async function routeApi(request, environment, requestId, cache, executionContext
         await requireStaff(request, environment);
         return readCloudflareUsage({ environment, cache });
     }
-    if (pathname === '/api/staff/work-hours') return handleStaffWorkHours(request, environment, requestId);
+    if (pathname === '/api/staff/work-hours' || pathname.startsWith('/api/staff/work-hours/')) return handleStaffWorkHours(request, environment, requestId);
     if (pathname === '/api/staff/assistant') return handleStaffAssistant(request, environment, requestId);
     if (pathname.startsWith('/api/staff/yoksis-document-audit/')) {
         return handleStaffYoksisDocumentAudit(request, environment, requestId);

@@ -16,7 +16,7 @@ const config=JSON.parse(readFileSync(new URL('../wrangler.jsonc',import.meta.url
 const names=['APPS_SCRIPT_API_KEY','APPS_SCRIPT_URL','AZURE_VISION_ENDPOINT','AZURE_VISION_KEY','D1_ANALYTICS_API_TOKEN','GOOGLE_VISION_API_KEY',
     'PRINTER_SECRET','PRINT_R2_ACCESS_KEY_ID','PRINT_R2_SECRET_ACCESS_KEY','R2_ACCESS_KEY_ID','R2_ACCOUNT_ID',
     'R2_SECRET_ACCESS_KEY','REFERENCE_MAIL_ENDPOINT','REFERENCE_MAIL_TOKEN','SCANNER_SECRET','STAFF_BOOTSTRAP_TOKEN',
-    'TELEGRAM_BOT_TOKEN','TELEGRAM_WEBHOOK_SECRET'];
+    'STAFF_ROSTER_PIN',    'TELEGRAM_BOT_TOKEN','TELEGRAM_WEBHOOK_SECRET'];
 const settings={compatibility_date:config.compatibility_date,compatibility_flags:[],bindings:[
     {name:'ASSETS',type:'assets'},{name:'DB',type:'d1',database_id:'synthetic'},
     {name:'DOCUMENTS',type:'r2_bucket',bucket_name:'synthetic-documents'},

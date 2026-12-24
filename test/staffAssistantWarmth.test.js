@@ -115,7 +115,9 @@ async function seedStudentApplication(database) {
     `).run();
 }
 
-test('staff Topi uses a respectful, collegial tone while keeping confirmation and non-disclosure rules in system prompt', async () => {
+test('staff Topi uses a respectful, collegial tone while keeping confirmation and non-disclosure rules in system prompt', async (context) => {
+    // Work hours can only be proposed on a weekday.
+    context.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-23T10:00:00.000Z') });
     const { database, fakeAi, environment } = await createStaffFixture({
         aiScript: {
             tool_calls: [{ name: 'navigate', arguments: { view: 'applications' } }]

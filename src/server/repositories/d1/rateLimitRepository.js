@@ -1,7 +1,7 @@
 /**
  * Creates the short-lived hashed-key public request limiter repository.
  * @param {D1Database} database Cloudflare D1 binding.
- * @returns {{consume(input: object): Promise<object|null>, peek(input: object): Promise<{request_count: number, window_started_at: number}|null>}} Rate limit persistence operations.
+ * @returns {{consume(input: object): Promise<object|null>, peek(input: object): Promise<{request_count: number, window_started_at: number}|null>, release(input: object): Promise<void>}} Rate limit persistence operations.
  */
 export function createRateLimitRepository(database) {
     return Object.freeze({
@@ -51,6 +51,23 @@ export function createRateLimitRepository(database) {
                 WHERE endpoint = ? AND request_key_hash = ? AND window_started_at > ?
             `).bind(endpoint, requestKeyHash, nowSeconds - windowSeconds).first();
             return row ?? null;
+        },
+        /**
+         * Gives back one consumed slot, for limits that count only failed attempts.
+         * @param {{endpoint: string, requestKeyHash: string}} input Counter key.
+         * @returns {Promise<void>} Resolves after the counter is lowered.
+         */
+        async release({ endpoint, requestKeyHash }) {
+            // The table requires a positive count, so the last slot removes the row.
+            await database.batch([
+                database.prepare(`
+                    DELETE FROM public_rate_limits WHERE endpoint = ? AND request_key_hash = ? AND request_count = 1
+                `).bind(endpoint, requestKeyHash),
+                database.prepare(`
+                    UPDATE public_rate_limits SET request_count = request_count - 1
+                    WHERE endpoint = ? AND request_key_hash = ? AND request_count > 1
+                `).bind(endpoint, requestKeyHash)
+            ]);
         }
     });
 }
