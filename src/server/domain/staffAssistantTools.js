@@ -7,19 +7,20 @@ import { OFFICE_DOCUMENTS } from '../../config/documents-config.js';
 import { searchTokens } from '../../shared/searchFold.js';
 import {
     STAFF_ASSISTANT_MAX_COPIES,
-    STAFF_ASSISTANT_PEOPLE,
     STAFF_ASSISTANT_VIEWS
 } from '../../shared/staff-assistant-contract.js';
 import { requireStaff } from '../auth/staffAuth.js';
 import { createD1Repositories } from '../repositories/d1/index.js';
 import { createStaffAssistantRepository } from '../repositories/d1/staffAssistantRepository.js';
+import { createStaffTimesheetRepository } from '../repositories/d1/staffTimesheetRepository.js';
 import { ApiError } from './errors.js';
+import { isWeekend, todayInIstanbul } from './staffTimesheet.js';
 import {
     cleanDocumentPrintQuery,
     editDistanceAtMostOne,
+    findPeopleInText,
     normalizeTurkishText,
-    parseCount,
-    resolvePerson
+    parseCount
 } from './staffAssistantIntent.js';
 
 const APPLICATION_SEARCH_ROLES = Object.freeze(['reviewer', 'admin']);
@@ -34,14 +35,6 @@ const YOKSIS_STATUS_CATEGORIES = Object.freeze([
     'unreadable',
     'other'
 ]);
-
-const PEOPLE_DISPLAY_NAMES = Object.freeze({
-    kagan_samet: 'Kağan Samet',
-    asaf: 'Asaf',
-    eyup: 'Eyüp',
-    oguz: 'Oğuz',
-    eray: 'Eray'
-});
 
 const VIEW_LABELS = Object.freeze({
     applications: 'Başvurular',
@@ -94,7 +87,7 @@ export const STAFF_ASSISTANT_TOOLS = Object.freeze([
         parameters: Object.freeze({
             type: 'object',
             properties: Object.freeze({
-                person: Object.freeze({ type: 'string', description: 'Personel anahtarı veya adı (kagan_samet, asaf, eyup, oguz, eray).' }),
+                person: Object.freeze({ type: 'string', description: 'Mesajda geçen personel adı.' }),
                 hours: Object.freeze({ type: 'number', description: 'Saat cinsinden çalışma süresi (ör. 6.5).' }),
                 minutes: Object.freeze({ type: 'number', description: 'Dakika cinsinden çalışma süresi (0..1440, 30 katı).' }),
                 dateText: Object.freeze({ type: 'string', description: 'İstenen tarih ifadesi; yalnızca bugün desteklenir.' })
@@ -447,6 +440,11 @@ function formatHoursLabel(minutes) {
     return `${formatted} saat`;
 }
 
+function resolveWorkHoursPeople(personText, people) {
+    const exactMatch = people.find(({ key }) => key === personText);
+    return exactMatch ? [exactMatch] : findPeopleInText(personText, people);
+}
+
 async function runProposeWorkHours(args, context) {
     await resolveStaffForTool(context);
 
@@ -460,20 +458,23 @@ async function runProposeWorkHours(args, context) {
         }
     }
 
-    let personKey = null;
-    if (args.person) {
-        if (STAFF_ASSISTANT_PEOPLE.includes(args.person)) {
-            personKey = args.person;
-        } else {
-            const resolved = resolvePerson(args.person);
-            if (typeof resolved === 'string') {
-                personKey = resolved;
-            }
-        }
-    }
-    if (!personKey) {
+    if (isWeekend(todayInIstanbul())) {
         return {
-            reply: 'Hangi ekip arkadaşımız için çalışma saati hazırlayayım? Seçenekler: Kağan Samet, Asaf, Eyüp, Oğuz, Eray.',
+            reply: 'Bugün hafta sonu; hafta sonuna çalışma saati girilemiyor.',
+            state: 'confused'
+        };
+    }
+
+    const people = await createStaffTimesheetRepository(context.environment.DB).listPeople();
+    const matchedPeople = resolveWorkHoursPeople(args.person || context.message, people);
+    const person = matchedPeople.length === 1 ? matchedPeople[0] : null;
+    if (!person?.active) {
+        const options = people.filter(({ active }) => active).map(({ name }) => name).join(', ');
+        let question = 'Hangi ekip arkadaşımız için çalışma saati hazırlayayım?';
+        if (person) question = `${person.name} artık çalışan listesinde değil. ${question}`;
+        else if (matchedPeople.length > 1) question = `Birden fazla personel adı geçiyor. ${question}`;
+        return {
+            reply: options ? `${question} Seçenekler: ${options}.` : 'Çalışan listesinde şu anda kimse yok.',
             state: 'confused'
         };
     }
@@ -507,13 +508,13 @@ async function runProposeWorkHours(args, context) {
         };
     }
 
-    const label = `${formatHoursLabel(roundedMinutes)} · ${PEOPLE_DISPLAY_NAMES[personKey]} · bugün`;
+    const label = `${formatHoursLabel(roundedMinutes)} · ${person.name} · bugün`;
     return {
         reply: `${label} için çalışma saati önerisini hazırladım. Kaydetmek için lütfen onaylayın.`,
         state: 'understood',
         action: {
             type: 'workHours.propose',
-            person: personKey,
+            person: person.key,
             minutes: roundedMinutes,
             label
         }
@@ -792,7 +793,7 @@ async function runNavigate(args, context) {
  * Executes one validated staff assistant tool with per-tool role enforcement.
  * @param {string} name Tool name from `STAFF_ASSISTANT_TOOLS`.
  * @param {object} args Raw tool arguments.
- * @param {{ environment: object, request: Request, staff?: object }} context Execution context.
+ * @param {{ environment: object, request: Request, staff?: object, message?: string }} context Execution context.
  * @returns {Promise<{ reply?: string, state?: string, action?: object, results?: object, ask?: string }>} Deterministic tool result.
  */
 export async function runStaffAssistantTool(name, args, context) {

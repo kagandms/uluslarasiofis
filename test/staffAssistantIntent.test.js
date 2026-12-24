@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
     cleanDocumentPrintQuery,
+    findPeopleInText,
     isRedLineStaffMessage,
     parseCount,
     parseHoursText,
-    parseStaffIntent,
-    resolvePerson
+    parseStaffIntent
 } from '../src/server/domain/staffAssistantIntent.js';
 
 test('parseHoursText parses decimals, Turkish words, mixed hours/minutes, and raw out-of-range numbers', () => {
@@ -35,20 +35,36 @@ test('parseCount parses digits, negative/large numbers, and Turkish number words
     assert.equal(parseCount('taksit dilekçesi çıkar'), null);
 });
 
-test('resolvePerson resolves known staff names with Turkish suffixes and handles unknown or ambiguous input', () => {
-    assert.equal(resolvePerson('Kağan için'), 'kagan_samet');
-    assert.equal(resolvePerson('Kağan Samet için bugüne 6,5 saat'), 'kagan_samet');
-    assert.equal(resolvePerson('Samet 4 saat'), 'kagan_samet');
-    assert.equal(resolvePerson("Asaf'a 5 saat"), 'asaf');
-    assert.equal(resolvePerson('Eyüp için 3 saat'), 'eyup');
-    assert.equal(resolvePerson("Oğuz'a 7 saat"), 'oguz');
-    assert.equal(resolvePerson('Eray bugün 8 saat'), 'eray');
-    assert.equal(resolvePerson('Ali'), null);
-    assert.equal(resolvePerson('Ali için 5 saat'), null);
+test('findPeopleInText matches database names with Turkish suffixes and handles unknown or ambiguous input', () => {
+    const people = [
+        { key: 'kagan_samet', name: 'Kağan Samet', active: true },
+        { key: 'asaf', name: 'Asaf', active: true },
+        { key: 'eyup', name: 'Eyüp', active: true },
+        { key: 'oguz', name: 'Oğuz', active: false },
+        { key: 'isik_su', name: 'Işık-Su', active: true }
+    ];
+    const find = (text, list = people) => findPeopleInText(text, list).map(({ key }) => key);
+    assert.deepEqual(find('Kağan için'), ['kagan_samet']);
+    assert.deepEqual(find('Kağan Samet için bugüne 6,5 saat'), ['kagan_samet']);
+    assert.deepEqual(find('Samet 4 saat'), ['kagan_samet']);
+    assert.deepEqual(find("Asaf'a 5 saat"), ['asaf']);
+    assert.deepEqual(find('Eyüp için 3 saat'), ['eyup']);
+    assert.deepEqual(find("Oğuz'a 7 saat"), ['oguz']);
+    assert.deepEqual(find("IŞIK'a 7 saat"), ['isik_su']);
+    assert.deepEqual(find('Ali için 5 saat'), []);
+    assert.deepEqual(find('Kağan ve Asaf için 5 saat'), ['kagan_samet', 'asaf']);
+    assert.deepEqual(find(undefined), []);
 
-    const ambiguous = resolvePerson('Kağan ve Asaf için 5 saat');
-    assert.equal(typeof ambiguous, 'object');
-    assert.ok(ambiguous && typeof ambiguous.ask === 'string' && ambiguous.ask.length > 0);
+    const similar = [
+        { key: 'ali', name: 'Ali', active: true },
+        { key: 'ali_can', name: 'Ali Can', active: true },
+        { key: 'ali_cem', name: 'Ali Cem', active: true }
+    ];
+    assert.deepEqual(find('Ali 5 saat', similar), ['ali']);
+    assert.deepEqual(find('Ali Can 5 saat', similar), ['ali_can']);
+    assert.deepEqual(find('Ali 5 saat', similar.slice(1)), ['ali_can', 'ali_cem']);
+    const removedNamesake = [{ ...similar[0], active: false }, similar[1]];
+    assert.deepEqual(find('Ali 5 saat', removedNamesake), ['ali_can']);
 });
 
 test('parseStaffIntent matches deterministic Turkish commands for supported tools', () => {
@@ -63,7 +79,6 @@ test('parseStaffIntent matches deterministic Turkish commands for supported tool
 
     const workHoursIntent = parseStaffIntent('Kağan için bugüne 6,5 saat');
     assert.equal(workHoursIntent?.tool, 'propose_work_hours');
-    assert.equal(workHoursIntent?.args.person, 'kagan_samet');
     assert.equal(workHoursIntent?.args.hours, 6.5);
     assert.equal(workHoursIntent?.args.dateText, undefined);
 
@@ -158,13 +173,11 @@ test('parseStaffIntent matches deterministic Turkish commands for supported tool
 
     const workHoursSaveIntent = parseStaffIntent("Asaf'a bugün 6 saat kaydet");
     assert.equal(workHoursSaveIntent?.tool, 'propose_work_hours');
-    assert.equal(workHoursSaveIntent?.args.person, 'asaf');
     assert.equal(workHoursSaveIntent?.args.hours, 6);
     assert.equal(workHoursSaveIntent?.args.dateText, undefined);
 
     const workHoursShortSave = parseStaffIntent("Asaf'a 6 saat kaydet");
     assert.equal(workHoursShortSave?.tool, 'propose_work_hours');
-    assert.equal(workHoursShortSave?.args.person, 'asaf');
     assert.equal(workHoursShortSave?.args.hours, 6);
 
     const archiveNav = parseStaffIntent('Arşive git');

@@ -12,7 +12,7 @@ import { initWorkHours } from '../src/staff/work-hours.js';
 import { applyAllMigrations } from './helpers/apply-migrations.js';
 import { TestD1Database } from './helpers/d1-test-binding.js';
 import { createFakeAiBinding } from './helpers/fakeAiBinding.js';
-import { readTimesheetForm, waitFor } from './helpers/timesheet-form.js';
+import { openTimesheetDialog, pressDialog, readTimesheetForm, waitFor } from './helpers/timesheet-form.js';
 
 const SESSION_TOKEN = 'acceptance-b-staff-session-token-0123456789';
 const PASSWORD_HASH = await deriveStaffPasswordHash('Acceptance B test password 2026');
@@ -287,7 +287,11 @@ test('B04 rejects 0, 51, -3 copies and accepts 1 and 50 copies', async () => {
     }
 });
 
-test('B05 non-print requests do not route to printing and delete/approve requests are refused', async () => {
+test('B05 non-print requests do not route to printing and delete/approve requests are refused', async (context) => {
+    // A Tuesday at noon in Istanbul: the server refuses work hours on a real Saturday or Sunday.
+    context.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-24T09:00:00.000Z') });
+    context.after(() => context.mock.timers.reset());
+
     const { environment } = await createStaffFixture({
         aiScript: { response: 'Bu isteği yerine getiremem.' }
     });
@@ -381,11 +385,11 @@ test('B06 timesheet exports separate per-person .xlsx with 30 days, half hours, 
     dateInput.dispatchEvent(new window.Event('change', { bubbles: true }));
     await flushPromises();
 
-    // Separate export button per person; no bulk export-all button.
-    const exportButtons = doc.querySelectorAll('[data-export-timesheet]');
-    assert.equal(exportButtons.length, 5);
+    // One button per active person; the person who left has no records in this month.
+    const exportButtons = [...doc.querySelectorAll('[data-export-timesheet]')];
+    assert.deepEqual(exportButtons.map((button) => button.dataset.exportTimesheet).sort(), ['asaf', 'eray', 'eyup', 'kagan_samet']);
 
-    doc.querySelector('[data-export-timesheet="kagan_samet"]').click();
+    pressDialog(openTimesheetDialog(doc, 'kagan_samet'), 'excel');
     await waitFor(() => downloads.length === 1);
     assert.equal(downloads.length, 1);
     assert.equal(downloads[0].fileName, 'Puantaj_2026-11_Kağan-Samet.xlsx');
@@ -451,32 +455,35 @@ test('B07 supports past month, empty month, February, and Turkish filenames', as
     await flushPromises();
 
     const dateInput = doc.querySelector('[data-work-hours-date]');
-    const statusEl = doc.querySelector('[data-work-hours-status]');
 
     // 1. Past month + February (2026-02 has 28 days) + Turkish filename (Eyüp)
     dateInput.value = '2026-02-15';
     dateInput.dispatchEvent(new window.Event('change', { bubbles: true }));
     await flushPromises();
 
-    doc.querySelector('[data-export-timesheet="eyup"]').click();
+    const dialog = openTimesheetDialog(doc, 'eyup');
+    pressDialog(dialog, 'excel');
     await waitFor(() => downloads.length === 1);
     assert.equal(downloads.length, 1);
     assert.equal(downloads[0].fileName, 'Puantaj_2026-02_Eyüp.xlsx');
-    assert.match(statusEl.textContent, /19 hafta içi günü eksik/);
+    assert.match(dialog.textContent, /19 hafta içi günü eksik/);
 
     const february = await readTimesheetForm(new Uint8Array(await blobsByUrl.get(downloads[0].href).arrayBuffer()));
     assert.deepEqual([february.value('AF9'), february.value('AG9')], ['Ct - 28.Şub.', null]);
     assert.equal(february.value('AK11'), 6.5);
 
-    // 2. Empty month + Turkish filename (Oğuz)
+    pressDialog(dialog, 'close');
+
+    // 2. Empty month + multi-word Turkish filename; somebody who left is not listed without records.
     dateInput.value = '2026-01-10';
     dateInput.dispatchEvent(new window.Event('change', { bubbles: true }));
     await flushPromises();
 
-    doc.querySelector('[data-export-timesheet="oguz"]').click();
+    assert.equal(doc.querySelector('[data-export-timesheet="oguz"]'), null);
+    pressDialog(openTimesheetDialog(doc, 'kagan_samet'), 'excel');
     await waitFor(() => downloads.length === 2);
     assert.equal(downloads.length, 2);
-    assert.equal(downloads[1].fileName, 'Puantaj_2026-01_Oğuz.xlsx');
+    assert.equal(downloads[1].fileName, 'Puantaj_2026-01_Kağan-Samet.xlsx');
 
     const january = await readTimesheetForm(new Uint8Array(await blobsByUrl.get(downloads[1].href).arrayBuffer()));
     assert.equal(january.value('AN6'), 'Ocak');

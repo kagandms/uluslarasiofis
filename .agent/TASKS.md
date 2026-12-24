@@ -13,4 +13,7 @@
 - [x] (owner) Update stale `docs/README.md` line 13 wording (`reference-mail-setup.md` confirmed live in production, 2026-12-16).
 - [ ] Run the staff "Evrak tanıma ölçümü" (owner, needs staff login; date filter added on `agent/ofis-olcum-docs-evrak-pdf`), then tune detector rules for the weakest document types; consider in-browser OCR for text-less scans.
 - [x] Fill the university timesheet form from "Puantaj Oluştur" (plan task 6B, branch `agent/puantaj-okul-sablonu`, 2026-12-24).
-- [ ] (owner) Review, merge and release the timesheet form PR; confirm with the university that half hours are accepted.
+- [x] Review, merge and release the timesheet form (PR #132, 2026-12-24).
+- [ ] (owner) Confirm with the university that half hours are accepted on the timesheet form.
+- [x] Timesheet people, month editing, print and bulk export (branch `agent/puantaj-yonetimi`, 2026-12-24).
+- [ ] (owner) Review and merge the timesheet management PR, set the `STAFF_ROSTER_PIN` secret, approve migration `0055` and the release.

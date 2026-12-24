@@ -327,9 +327,9 @@ test('work-hours throttles visibilitychange refreshes within 60s and deduplicate
 });
 
 test('work-hours skips visibilitychange fetch once all people are saved for today, but re-checks on Istanbul date rollover', async (t) => {
-    const clock = createFakeClock(t, Date.parse('2026-11-27T20:50:00.000Z')); // 23:50 Istanbul (2026-11-27)
+    const clock = createFakeClock(t, Date.parse('2026-11-26T20:50:00.000Z')); // 23:50 Istanbul (2026-11-26)
     const getCalls = [];
-    let currentDay = '2026-11-27';
+    let currentDay = '2026-11-26';
     let allSaved = true;
 
     const fakeFetch = async (url) => {
@@ -358,14 +358,14 @@ test('work-hours skips visibilitychange fetch once all people are saved for toda
     assert.equal(document.querySelector('[data-work-hours-reminder]').hidden, true);
 
     // Even after 5 minutes (well past 60s cooldown), visibilitychange skips fetch because all 5 people are saved for today.
-    clock.advance(5 * 60_000); // 23:55 Istanbul (still 2026-11-27)
+    clock.advance(5 * 60_000); // 23:55 Istanbul (still 2026-11-26)
     document.dispatchEvent(new window.Event('visibilitychange'));
     await flushMicrotasks();
     assert.equal(getCalls.length, 1);
 
-    // After Istanbul midnight rollover (00:05 Istanbul -> 2026-11-28), visibilitychange MUST re-check!
-    clock.advance(10 * 60_000); // 00:05 Istanbul (2026-11-28)
-    currentDay = '2026-11-28';
+    // After Istanbul midnight rollover (00:05 Istanbul -> 2026-11-27), visibilitychange MUST re-check!
+    clock.advance(10 * 60_000); // 00:05 Istanbul (2026-11-27)
+    currentDay = '2026-11-27';
     allSaved = false;
     document.dispatchEvent(new window.Event('visibilitychange'));
     await flushMicrotasks();

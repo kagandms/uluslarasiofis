@@ -539,7 +539,8 @@ test('staffAssistantTools.js contains no raw SQL or D1 prepare calls', () => {
     assert.equal(source.includes('FROM '), false);
 });
 
-test('propose_work_hours validates 30-min steps, 0..1440 range, today-only rule, person, and never writes to DB', async () => {
+test('propose_work_hours validates 30-min steps, 0..1440 range, today-only rule, person, and never writes to DB', async (context) => {
+    context.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-23T10:00:00.000Z') });
     const { database, environment } = await createFixture();
 
     const validResp = await worker.fetch(createAssistantRequest({ message: 'Kağan için bugüne 6,5 saat' }), environment, {});
@@ -585,8 +586,43 @@ test('propose_work_hours validates 30-min steps, 0..1440 range, today-only rule,
     assert.equal(unknownPersonPayload.action, undefined);
     assert.match(unknownPersonPayload.reply, /Kağan Samet/u);
 
+    assert.doesNotMatch(unknownPersonPayload.reply, /Oğuz/u);
+
+    const removedPersonResp = await worker.fetch(createAssistantRequest({ message: "Oğuz'a bugün 5 saat" }), environment, {});
+    const removedPersonPayload = validateStaffAssistantResponse(await removedPersonResp.json());
+    assert.equal(removedPersonPayload.action, undefined);
+    assert.match(removedPersonPayload.reply, /Oğuz artık çalışan listesinde değil/u);
+
+    const ambiguousResp = await worker.fetch(createAssistantRequest({ message: 'Kağan ve Asaf için bugün 5 saat' }), environment, {});
+    const ambiguousPayload = validateStaffAssistantResponse(await ambiguousResp.json());
+    assert.equal(ambiguousPayload.action, undefined);
+    assert.match(ambiguousPayload.reply, /Birden fazla/u);
+
+    // A person added later is accepted without a model call.
+    await database.prepare(`INSERT INTO staff_timesheet_people (staff_key, name, sort_order, created_at, updated_at)
+        VALUES ('deniz', 'Deniz', 6, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')`).run();
+    const newPersonResp = await worker.fetch(createAssistantRequest({ message: 'Deniz için bugün 5 saat' }), environment, {});
+    const newPersonPayload = validateStaffAssistantResponse(await newPersonResp.json());
+    assert.deepEqual(newPersonPayload.action, {
+        type: 'workHours.propose', person: 'deniz', minutes: 300, label: '5 saat · Deniz · bugün'
+    });
+
     // Must never write directly to staff_work_hours.
     assert.equal(database.prepare('SELECT COUNT(*) AS count FROM staff_work_hours').first().count, 0);
+});
+
+test('propose_work_hours prepares nothing on a weekend', async (context) => {
+    for (const day of ['2026-12-26', '2026-12-27']) {
+        context.mock.timers.reset();
+        context.mock.timers.enable({ apis: ['Date'], now: Date.parse(`${day}T10:00:00.000Z`) });
+        const { environment, fakeAi } = await createFixture();
+        const response = await worker.fetch(createAssistantRequest({ message: 'Asaf için bugün 6 saat' }), environment, {});
+        const payload = validateStaffAssistantResponse(await response.json());
+        assert.equal(response.status, 200);
+        assert.equal(payload.action, undefined);
+        assert.match(payload.reply, /hafta sonuna çalışma saati girilemiyor/u);
+        assert.equal(fakeAi.callCount, 0);
+    }
 });
 
 test('propose_documents_print validates documents-config allowlist, copy limits 1..50, and ambiguity', async () => {

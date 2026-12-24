@@ -98,14 +98,34 @@ test('work hours reject invalid values, unknown people and cross-origin writes',
 
 test('work hours reject invalid selected dates before querying history', async () => {
     const { environment } = await createFixture();
-    for (const date of ['2026-02-30', '2026-13-01', 'not-a-date']) {
+    for (const date of ['2026-02-30', '2026-13-01', '2026-10-00', 'not-a-date']) {
         const response = await worker.fetch(createRequest(`/api/staff/work-hours?date=${date}`), environment, {});
         assert.equal(response.status, 400);
     }
 });
 
-test('zero hours can be saved for a weekend day', async () => {
-    await withFixedDate('2026-10-24T10:00:00.000Z', async () => {
+test('no hours can be saved on a weekend, judged by the Istanbul day', async () => {
+    // Friday 21:30 UTC is already Saturday in Istanbul; Sunday 21:30 UTC is already Monday.
+    for (const [instant, status] of [
+        ['2026-10-23T20:30:00.000Z', 200], ['2026-10-23T21:30:00.000Z', 400], ['2026-10-24T10:00:00.000Z', 400],
+        ['2026-10-25T20:30:00.000Z', 400], ['2026-10-25T21:30:00.000Z', 200]
+    ]) {
+        await withFixedDate(instant, async () => {
+            const { database, environment } = await createFixture();
+            for (const minutes of [0, 60]) {
+                const response = await worker.fetch(createRequest('/api/staff/work-hours', {
+                    method: 'POST', body: { person: 'asaf', minutes }
+                }), environment, {});
+                assert.equal(response.status, status, instant);
+                if (status === 400) assert.equal((await response.json()).error.code, 'WEEKEND_NOT_ALLOWED');
+            }
+            assert.equal(database.prepare('SELECT COUNT(*) AS count FROM staff_work_hours').first().count, status === 200 ? 1 : 0);
+        });
+    }
+});
+
+test('zero hours can be saved for a weekday', async () => {
+    await withFixedDate('2026-10-23T10:00:00.000Z', async () => {
         const { database, environment } = await createFixture();
         const response = await worker.fetch(createRequest('/api/staff/work-hours', {
             method: 'POST', body: { person: 'asaf', minutes: 0 }

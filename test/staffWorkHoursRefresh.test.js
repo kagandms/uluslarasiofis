@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { JSDOM } from 'jsdom';
 import { initWorkHours } from '../src/staff/work-hours.js';
+import { useWeekday } from './helpers/timesheet-form.js';
 
 async function flushPromises() {
     await new Promise((resolveTick) => setTimeout(resolveTick, 10));
@@ -58,6 +59,7 @@ function setupWorkHoursDom(context, fakeFetch) {
 }
 
 test('initWorkHours reloads currently selected date on staff-work-hours:changed event', async (context) => {
+    useWeekday(context);
     const getUrls = [];
     let currentRecords = [];
 

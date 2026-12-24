@@ -1,7 +1,7 @@
-// Personal form details stay in this browser only: the repository is public and they are not sent to the server.
-const STORAGE_KEY = 'staff-timesheet-info-v1';
+// Form details live in the staff database. Earlier versions kept them in this browser under this key.
+const LEGACY_STORAGE_KEY = 'staff-timesheet-info-v1';
 export const TIMESHEET_FIELD_MAX_LENGTH = 120;
-const DEFAULT_UNIT = 'Uluslararası Ofis';
+export const DEFAULT_UNIT = 'Uluslararası Ofis';
 
 export const PERSON_FIELDS = Object.freeze([
     ['fullName', 'Adı Soyadı'],
@@ -15,46 +15,17 @@ export const SIGNATORY_FIELDS = Object.freeze([
     ['secretaryName', 'Genel Sekreter']
 ]);
 
-function readStore(view) {
-    try {
-        const parsed = JSON.parse(view.localStorage.getItem(STORAGE_KEY) || '{}');
-        return parsed && typeof parsed === 'object' ? parsed : {};
-    } catch {
-        return {};
-    }
-}
-
-function pickFields(source, fields) {
+/** Returns only the known fields, always as strings. */
+export function pickFields(source, fields) {
     return Object.fromEntries(fields.map(([key]) => [key, typeof source?.[key] === 'string' ? source[key] : '']));
 }
 
-export function readPersonInfo(view, personKey) {
-    const stored = readStore(view).people?.[personKey];
-    const info = pickFields(stored, PERSON_FIELDS);
-    if (typeof stored?.unit !== 'string') info.unit = DEFAULT_UNIT;
-    return info;
-}
-
-export function readSignatories(view) {
-    return pickFields(readStore(view).signatories, SIGNATORY_FIELDS);
-}
-
-/** Saves one field; an empty personKey addresses the shared signatories. Returns false if storage is unavailable. */
-export function saveTimesheetField(view, personKey, field, value) {
-    const allowed = personKey ? PERSON_FIELDS : SIGNATORY_FIELDS;
-    if (!allowed.some(([key]) => key === field)) return false;
-    const store = readStore(view);
-    const text = String(value ?? '').slice(0, TIMESHEET_FIELD_MAX_LENGTH);
-    if (personKey) {
-        store.people = { ...store.people, [personKey]: { ...store.people?.[personKey], [field]: text } };
-    } else {
-        store.signatories = { ...store.signatories, [field]: text };
-    }
+/** Deletes the personal details that earlier versions left in this browser. */
+export function removeLegacyTimesheetStorage(view) {
     try {
-        view.localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
-        return true;
+        view.localStorage.removeItem(LEGACY_STORAGE_KEY);
     } catch {
-        return false;
+        // Storage is blocked in this browser, so nothing was kept there either.
     }
 }
 

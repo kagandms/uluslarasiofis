@@ -1,17 +1,11 @@
 import { extractInquiryIdentifiers } from '../../shared/inquiryIdentifiers.js';
 
 /**
- * Deterministic Turkish intent, duration, count, and staff-person parsing
+ * Deterministic Turkish intent, duration, count, and staff-name parsing
  * for the staff Topi assistant. Runs before any model call.
  */
 
-const PERSON_MATCHERS = Object.freeze([
-    { key: 'kagan_samet', pattern: /(?:^|[^\p{L}])(?:kagan(?:\s+samet)?|samet)(?:['’]?(?:a|e|i|u|in|un|la|le|da|de|dan|den|ya|ye|yi|yu|nin|nun))?(?=$|[^\p{L}])/u },
-    { key: 'asaf', pattern: /(?:^|[^\p{L}])asaf(?:['’]?(?:a|e|i|u|in|un|la|le|da|de|dan|den|ya|ye|yi|yu|nin|nun))?(?=$|[^\p{L}])/u },
-    { key: 'eyup', pattern: /(?:^|[^\p{L}])eyup(?:['’]?(?:a|e|i|u|in|un|la|le|da|de|dan|den|ya|ye|yi|yu|nin|nun))?(?=$|[^\p{L}])/u },
-    { key: 'oguz', pattern: /(?:^|[^\p{L}])oguz(?:['’]?(?:a|e|i|u|in|un|la|le|da|de|dan|den|ya|ye|yi|yu|nin|nun))?(?=$|[^\p{L}])/u },
-    { key: 'eray', pattern: /(?:^|[^\p{L}])eray(?:['’]?(?:a|e|i|u|in|un|la|le|da|de|dan|den|ya|ye|yi|yu|nin|nun))?(?=$|[^\p{L}])/u }
-]);
+const PERSON_NAME_SUFFIX = "(?:['’]?(?:a|e|i|u|in|un|la|le|da|de|dan|den|ya|ye|yi|yu|nin|nun))?";
 
 const TURKISH_UNITS = Object.freeze({
     sifir: 0,
@@ -377,31 +371,37 @@ export function parseCount(text) {
     return parseTurkishNumberWord(normalized.replace(/[?!.,;:()[\]"'’]+/g, ' '));
 }
 
+function matchPersonName(person, normalizedText) {
+    // Tokens hold letters and digits only, so they are safe inside the pattern.
+    const nameTokens = normalizeTurkishText(person.name).split(/[^\p{L}\p{N}]+/u).filter((token) => token.length > 1);
+    const tokens = [...new Set(nameTokens)];
+    const matchedTokens = tokens.filter((token) => new RegExp(
+        `(?:^|[^\\p{L}])${token}${PERSON_NAME_SUFFIX}(?=$|[^\\p{L}])`, 'u'
+    ).test(normalizedText));
+    return { person, matchedTokens, isFullName: matchedTokens.length === tokens.length };
+}
+
+function isBetterPersonMatch(candidate, other) {
+    if (!other.matchedTokens.every((token) => candidate.matchedTokens.includes(token))) return false;
+    if (candidate.person.active !== other.person.active) return candidate.person.active;
+    return candidate.matchedTokens.length > other.matchedTokens.length || (candidate.isFullName && !other.isFullName);
+}
+
 /**
- * Resolves a staff person key from Turkish text.
- * Returns the person key when uniquely matched, `{ ask }` when ambiguous, or `null` when unknown.
+ * Finds the staff people named in a Turkish text. Any part of the name may be used, with or without suffixes.
+ * A fuller or active match replaces a weaker one on the same words, so more than one result means ambiguity.
  * @param {string} text Raw text or message.
- * @returns {string|{ ask: string }|null} Person key, disambiguation prompt, or null.
+ * @param {ReadonlyArray<{key: string, name: string, active: boolean}>} people People from the database.
+ * @returns {Array<{key: string, name: string, active: boolean}>} Matching people.
  */
-export function resolvePerson(text) {
-    if (typeof text !== 'string') return null;
+export function findPeopleInText(text, people) {
+    if (typeof text !== 'string') return [];
     const normalized = normalizeTurkishText(text);
-    if (!normalized) return null;
-
-    const matched = [];
-    for (const entry of PERSON_MATCHERS) {
-        if (entry.pattern.test(normalized)) {
-            matched.push(entry.key);
-        }
-    }
-
-    if (matched.length === 1) return matched[0];
-    if (matched.length > 1) {
-        return {
-            ask: 'Birden fazla personel adı geçiyor. Hangi personel için çalışma saati gireyim? (Kağan Samet, Asaf, Eyüp, Oğuz, Eray)'
-        };
-    }
-    return null;
+    const matches = people.map((person) => matchPersonName(person, normalized))
+        .filter(({ matchedTokens }) => matchedTokens.length > 0);
+    return matches
+        .filter((match) => !matches.some((other) => other !== match && isBetterPersonMatch(other, match)))
+        .map(({ person }) => person);
 }
 
 function extractNonTodayDateText(normalized) {
@@ -570,13 +570,11 @@ export function parseStaffIntent(message) {
         return { tool: 'propose_documents_print', args };
     }
 
-    // 5. Work hours proposal.
+    // 5. Work hours proposal. The tool finds the person, because the people list is in the database.
     if (WORK_HOURS_TRIGGER_PATTERN.test(normalized)) {
-        const person = resolvePerson(trimmed);
         const hours = parseHoursText(trimmed);
         const dateText = extractNonTodayDateText(normalized);
         const args = {};
-        if (typeof person === 'string') args.person = person;
         if (hours !== null) args.hours = hours;
         if (dateText) args.dateText = dateText;
         return { tool: 'propose_work_hours', args };

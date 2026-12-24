@@ -465,7 +465,7 @@ test('wrangler.jsonc and runtime-secret-metadata.mjs declare matching Telegram c
         'PRINTER_SECRET', 'PRINT_R2_ACCESS_KEY_ID', 'PRINT_R2_SECRET_ACCESS_KEY',
         'R2_ACCESS_KEY_ID', 'R2_ACCOUNT_ID', 'R2_SECRET_ACCESS_KEY',
         'REFERENCE_MAIL_ENDPOINT', 'REFERENCE_MAIL_TOKEN',
-        'SCANNER_SECRET', 'STAFF_BOOTSTRAP_TOKEN',
+        'SCANNER_SECRET', 'STAFF_BOOTSTRAP_TOKEN', 'STAFF_ROSTER_PIN',
         'TELEGRAM_BOT_TOKEN', 'TELEGRAM_WEBHOOK_SECRET'
     ].map((name) => ({ name, type: 'secret_text' }));
 
