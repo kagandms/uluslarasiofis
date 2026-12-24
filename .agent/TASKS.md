@@ -16,4 +16,5 @@
 - [x] Review, merge and release the timesheet form (PR #132, 2026-12-24).
 - [ ] (owner) Confirm with the university that half hours are accepted on the timesheet form.
 - [x] Timesheet people, month editing, print and bulk export (branch `agent/puantaj-yonetimi`, 2026-12-24).
-- [ ] (owner) Review and merge the timesheet management PR, set the `STAFF_ROSTER_PIN` secret, approve migration `0055` and the release.
+- [x] Merge the timesheet management PR (#133), set the `STAFF_ROSTER_PIN` secret and apply migration `0055` (2026-12-24).
+- [ ] (owner) Approve the production release of the timesheet management change.
