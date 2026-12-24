@@ -44,10 +44,12 @@ async function createFixture(context, { pin = PIN } = {}) {
         const response = await worker.fetch(new Request(`https://portal.test${path}`, {
             method, headers, body: body === undefined ? undefined : JSON.stringify(body)
         }), environment, {});
-        const text = await response.text();
-        assert.equal(text.includes(PIN), false, 'The PIN must never be returned.');
-        const { requestId, ...payload } = JSON.parse(text);
-        assert.ok(requestId);
+        const { requestId, ...payload } = await response.json();
+        const { 'x-request-id': requestIdHeader, ...responseHeaders } = Object.fromEntries(response.headers);
+        // The random request id may contain the PIN digits by chance, so only its exact shape is checked.
+        assert.match(requestId, /^req_[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+        assert.equal(requestIdHeader, requestId);
+        assert.equal(JSON.stringify([payload, responseHeaders]).includes(PIN), false, 'The PIN must never be returned.');
         return { status: response.status, payload, code: payload.error?.code ?? payload.code };
     }
 
