@@ -223,6 +223,13 @@ function isPassportVisaPages(doc) {
     return doc.code === 'passport' && doc.detectedKind === 'visa' && typeof doc.pageCount === 'number' && doc.pageCount >= 2;
 }
 
+/** Printed proof that the document is what its slot says, although parts of it resemble another kind. */
+function provesItsSlot(doc) {
+    if (typeof doc.extractedText !== 'string') return false;
+    if (doc.code === 'passport') return readMrzPassportNumber(doc.extractedText) !== '';
+    return doc.code === 'residence_application_form' && APPLICATION_NUMBER_PATTERN.test(doc.extractedText);
+}
+
 function checkCommonRules(doc, env, flags) {
     if (typeof doc.blankPageCount === 'number' && doc.blankPageCount > 0) {
         flags.push(makeFlag('blank_page', RISK_LEVELS.HIGH_RISK, MESSAGES.blankPage));
@@ -236,7 +243,7 @@ function checkCommonRules(doc, env, flags) {
         flags.push(makeFlag('ai_c2pa_metadata', RISK_LEVELS.HIGH_RISK, MESSAGES.aiMetadata));
     }
     if (isNonEmptyString(doc.detectedKind) && isNonEmptyString(doc.code)
-        && doc.detectedKind !== doc.code && !isPassportVisaPages(doc)) {
+        && doc.detectedKind !== doc.code && !isPassportVisaPages(doc) && !provesItsSlot(doc)) {
         // Starts as a warning (owner decision 2026-12-09) until staff confirm its live precision.
         flags.push(makeFlag('wrong_document_slot', RISK_LEVELS.WARNING, MESSAGES.wrongSlot));
     }

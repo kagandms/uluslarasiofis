@@ -12,6 +12,7 @@ test('the passport number comes only from a machine-readable line with correct c
     assert.equal(readMrzPassportNumber(MRZ), 'L898902C3');
     assert.equal(readMrzPassportNumber(MRZ.replace('L898902C3', 'L898902C4')), '');
     assert.equal(readMrzPassportNumber('Passport No L898902C3'), '');
+    assert.equal(readMrzPassportNumber(MRZ.replace('P<UTO', 'V<UTO')), '', 'a visa carries its own number');
 });
 
 test('another passport number is reported only when the document states it clearly', () => {
@@ -41,4 +42,13 @@ test('the pre-check shows both comparisons as warnings', () => {
     assert.deepEqual(flags('passport', FILLER, context), [], 'a cover or visa page does not have to name the applicant');
     assert.ok(flags('student_certificate', `${FILLER} KEREM ÖRNEKSOY`, context).includes('applicant_name_missing'));
     assert.ok(!flags('home_utility_bill', `${FILLER} KEREM ÖRNEKSOY`, context).includes('applicant_name_missing'));
+});
+
+test('a form or passport that proves what it is gets no wrong-slot warning', () => {
+    const slot = (code, detectedKind, extractedText) => evaluateDocumentPreReview({ code, detectedKind, pageCount: 1, extractedText }, {})
+        .flags.some((flag) => flag.code === 'wrong_document_slot');
+    assert.equal(slot('passport', 'visa', MRZ), false);
+    assert.equal(slot('passport', 'visa', MRZ.replace('P<UTO', 'V<UTO')), true);
+    assert.equal(slot('residence_application_form', 'uets', 'Kayıt Numarası 2026-01-1245580 UETS'), false);
+    assert.equal(slot('residence_application_form', 'uets', 'UETS adresi'), true);
 });

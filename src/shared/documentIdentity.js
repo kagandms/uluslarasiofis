@@ -23,11 +23,12 @@ function numberKey(value) {
     return String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/O/g, '0').replace(/I/g, '1');
 }
 
-/** The holder's number from a machine-readable line whose three check digits are all right, otherwise ''. */
+/** The holder's number from a passport's machine-readable zone with three correct check digits, otherwise ''. A visa has the same second line. */
 export function readMrzPassportNumber(text) {
-    for (const line of String(text || '').toUpperCase().replace(/«/g, '<<').split('\n')) {
-        const match = MRZ_LINE_PATTERN.exec(line.replace(/\s/g, ''));
-        if (match && [[1, 2], [3, 4], [5, 6]].every(([part, digit]) => checkDigit(match[part]) === Number(match[digit]))) {
+    const lines = String(text || '').toUpperCase().replace(/«/g, '<<').split('\n').map((line) => line.replace(/\s/g, '')).filter(Boolean);
+    for (const [index, line] of lines.entries()) {
+        const match = MRZ_LINE_PATTERN.exec(line);
+        if (match && lines[index - 1]?.startsWith('P') && [[1, 2], [3, 4], [5, 6]].every(([part, digit]) => checkDigit(match[part]) === Number(match[digit]))) {
             return match[1].replace(/</g, '');
         }
     }
