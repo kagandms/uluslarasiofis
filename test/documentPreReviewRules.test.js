@@ -542,6 +542,76 @@ test('scanned receipt without a text layer is judged on its date only', () => {
     assert.deepEqual(evaluateDocumentPreReview({ code: 'residence_permit_fee', receiptDate: isoDaysBefore(REF, 200) }, ctx).flags.map((flag) => flag.code), ['fee_receipt_old']);
 });
 
+// Taxpayer name on the fee receipt. Every name below is invented. The three layouts copy the text order that PDF.js,
+// row-wise OCR and column-wise OCR produced for a synthetic receipt with the same table.
+
+const RECEIPT_TOP = 'İNTERNET VERGİ DAİRESİ ÖDEME ALINDISI\nINTERNET TAX OFFICE PAYMENT RECEIPT\n';
+const RECEIPT_END = 'Toplam Ödenen (Total Paid): 1.234,00 TL\ndijital.gib.gov.tr/dogrulamalar';
+const RECEIPT_LAYOUTS = Object.freeze({
+    pdfjs: (name, card) => `${RECEIPT_TOP}Kart Sahibi (Cardholder Name): ${card}\nVergi Türü\n(Tax Type)\nVergi\nKimlik No\n(Tax ID)\n`
+        + 'Unvan\n(Name-\nSurname /\nFirm Name)\nDönem\n(Period)\nTutar\n(Amount)\n9207-\nİKM.TEZDEF.B \n0000000000 \n'
+        + `${name.replace(/ (?=\S+$)/, '\n')}\n12/2026-\n12/2026\n1.234,00\nTL\n${RECEIPT_END}`,
+    ocrRows: (name, card) => `${RECEIPT_TOP}Kart Sahibi (Cardholder Name): ${card}\nVergi Turu Vergi Kimlik Unvan Donem Tutar\n`
+        + '(Tax Type) No (Name-Surname / Firm (Period) (Amount)\n(Tax ID) Name)\n'
+        + `9207- 0000000000 | ${name.replace(/ (?=\S+$)/, ' 12/2026-| 1.234,00\nIKM.TEZDEF.B ')} | 12/2026 | TL\n${RECEIPT_END}`,
+    ocrColumns: (name, card) => `${RECEIPT_TOP}Kart Sahibi (Cardholder Name): ${card}\nVergi Türü\n(Tax Type)\nVergi Kimlik\nNo\n(Tax ID)\n`
+        + `9207-\nİKM.TEZDEF.B\n0000000000\n${RECEIPT_END}\nUnvan\n(Name-Surname / Firm\nName)\n${name}\n`
+        + 'Dönem\n(Period)\n12/2026-\n12/2026\nTutar\n(Amount)\n1.234,00\nTL'
+});
+const NAME_MISMATCH = { code: 'fee_receipt_name_mismatch', level: 'warning', message: 'Makbuzdaki isim başvurudaki isimle uyuşmuyor.' };
+
+function receiptFlags(extractedText, fullName) {
+    return evaluateDocumentPreReview({ code: 'residence_permit_fee', extractedText }, { ...ctx, fullName }).flags;
+}
+
+for (const [layout, build] of Object.entries(RECEIPT_LAYOUTS)) {
+    test(`fee receipt taxpayer that matches the applicant is clean (${layout})`, () => {
+        for (const [receiptName, fullName] of [
+            ['DENİZ IŞIL ÇINARÖRNEK', 'Deniz Işıl Çınarörnek'],
+            ['ÇINARÖRNEK DENİZ IŞIL', 'Deniz Işıl Çınarörnek'],
+            ['DENİZ ÇINARÖRNEK', 'Deniz Işıl Çınarörnek'],
+            ['DENİZ IŞIL ÇINARÖRNEK', 'Deniz Çınarörnek'],
+            ['DENIZ ISIL CINARORNEK', 'Deniz Işıl Çınarörnek'],
+            ['DENIZ ISIL oINARORNEK', 'Deniz Işıl Çınarörnek'],
+            ['MUHAMMET YUSUF TESTOV', 'Mohammed Yousef Testov'],
+            ['ABDUL RAHMAN TESTOV', 'Abdulrahman Testov'],
+            ["O'RNEKOVA LOLA", 'Lola O‘rnekova']
+        ]) {
+            assert.deepEqual(receiptFlags(build(receiptName, receiptName), fullName), [], `${receiptName} / ${fullName}`);
+        }
+    });
+
+    test(`fee receipt issued to another person is a warning (${layout})`, () => {
+        for (const receiptName of ['KEREM ÖRNEKSOY', 'KEREM ÇINARÖRNEK', 'KEREM IŞIL ÇINARÖRNEK', 'ÖRNEK DANIŞMANLIK LİMİTED']) {
+            // The applicant paying by card does not make someone else's receipt valid.
+            assert.deepEqual(receiptFlags(build(receiptName, 'DENİZ IŞIL ÇINARÖRNEK'), 'Deniz Işıl Çınarörnek'), [NAME_MISMATCH], receiptName);
+        }
+    });
+
+    test(`a relative paying by card is clean when the taxpayer is the applicant (${layout})`, () => {
+        assert.deepEqual(receiptFlags(build('DENİZ IŞIL ÇINARÖRNEK', 'KEREM ÖRNEKSOY'), 'Deniz Işıl Çınarörnek'), []);
+    });
+
+    test(`an unreadable taxpayer name never claims a mismatch (${layout})`, () => {
+        for (const receiptName of ['', 'KE*** ÖR******', 'K3R3M 0RN3KS0Y', 'KRM', '|| -- ..']) {
+            assert.deepEqual(receiptFlags(build(receiptName, 'KEREM ÖRNEKSOY'), 'Deniz Işıl Çınarörnek'), [], receiptName);
+        }
+    });
+}
+
+test('fee receipt name is not compared without an applicant name, across scripts, or without the name column', () => {
+    const text = RECEIPT_LAYOUTS.pdfjs('KEREM ÖRNEKSOY', 'KEREM ÖRNEKSOY');
+    for (const fullName of [undefined, '', '  ', 'Дениз Примеров']) assert.deepEqual(receiptFlags(text, fullName), []);
+    assert.deepEqual(receiptFlags(`${REAL_GIB_RECEIPT} Kart Sahibi KEREM ÖRNEKSOY`, 'Deniz Çınarörnek'), []);
+});
+
+test('fee receipt with several rows is clean when one row belongs to the applicant', () => {
+    const text = (second) => `Unvan (Name-Surname / Firm Name) 9207-İKM.TEZDEF.B 0000000000 KEREM ÖRNEKSOY 12/2026 1,00 TL `
+        + `9207-İKM.TEZDEF.B 0000000000 ${second} 12/2026 1,00 TL ${RECEIPT_END}`;
+    assert.deepEqual(receiptFlags(text('DENİZ ÇINARÖRNEK'), 'Deniz Çınarörnek'), []);
+    assert.deepEqual(receiptFlags(text('KEREM ÖRNEKSOY'), 'Deniz Çınarörnek'), [NAME_MISMATCH]);
+});
+
 // UETS (Section 7)
 
 test('UETS document without UETS, PTT or electronic notification wording is a warning', () => {
