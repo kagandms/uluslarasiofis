@@ -1,5 +1,5 @@
-// A little longer than the link's own limit, so the link normally answers first.
-const OFFICE_READ_LIMIT_MS = 22_000;
+// `only` waits slightly longer than the link's own limit; `first` must leave time for the backup reader.
+const READ_LIMIT_MS = { only: 52_000, first: 22_000 };
 const MAX_LINES = 3000;
 const MAX_LINE_CHARS = 1000;
 
@@ -34,23 +34,25 @@ export function toTextAnnotations(lines) {
 }
 
 /**
- * Reads one page on the office PC. Returns null when it is off, unreachable or found no text, so the caller can use its backup.
+ * Reads one page on the office PC. Returns null when it is off or unreachable. A page without text is null in `first`,
+ * so the backup can try it, and an empty result in `only`.
  * Logs only the outcome and duration, never page content.
  */
-export async function readOnOfficePc(imageBytes, environment, { limitMs = OFFICE_READ_LIMIT_MS } = {}) {
-    if (readOfficeOcrMode(environment) === 'off') return null;
+export async function readOnOfficePc(imageBytes, environment, { limitMs } = {}) {
+    const mode = readOfficeOcrMode(environment);
+    if (mode === 'off') return null;
     const startedAt = Date.now();
     let status = 'failed';
     let lines = [];
     let timer;
     try {
-        const limit = new Promise((resolve) => { timer = setTimeout(() => resolve({ status: 'timeout' }), limitMs); });
+        const limit = new Promise((resolve) => { timer = setTimeout(() => resolve({ status: 'timeout' }), limitMs ?? READ_LIMIT_MS[mode]); });
         const result = await Promise.race([environment.OFFICE_OCR.read(imageBytes), limit]);
         status = String(result?.status || 'failed');
         if (status === 'ok') {
-            lines = Array.isArray(result.lines) && result.lines.length <= MAX_LINES && result.lines.every(isLine)
-                ? result.lines.filter(([text]) => text.trim()) : [];
-            if (lines.length === 0) status = 'empty';
+            const isValid = Array.isArray(result.lines) && result.lines.length <= MAX_LINES && result.lines.every(isLine);
+            if (isValid) lines = result.lines.filter(([text]) => text.trim());
+            if (lines.length === 0) status = isValid ? 'empty' : 'invalid';
         }
     } catch {
         status = 'unreachable';
@@ -58,5 +60,6 @@ export async function readOnOfficePc(imageBytes, environment, { limitMs = OFFICE
         clearTimeout(timer);
     }
     console.log(JSON.stringify({ event: 'office_ocr_read', status, duration_ms: Date.now() - startedAt }));
+    if (status === 'empty' && mode === 'only') return { responses: [{ textAnnotations: [] }] };
     return status === 'ok' ? toTextAnnotations(lines) : null;
 }

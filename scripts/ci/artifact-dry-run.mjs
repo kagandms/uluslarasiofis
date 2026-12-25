@@ -27,6 +27,7 @@ export function artifactDryRunPlan(root, reviewed) {
         assert.deepEqual(actual, expected, `Artifact production ${field} differs from reviewed configuration.`);
     }
     assert.deepEqual(c.send_email || [], reviewed.send_email || [], 'Artifact production send_email differs from reviewed configuration.');
+    assert.deepEqual(c.services || [], reviewed.services || [], 'Artifact production services differ from reviewed configuration.');
     assert.equal(c.compatibility_date, reviewed.compatibility_date);
     return ['deploy', '--config', config, '--no-bundle', '--dry-run'];
 }

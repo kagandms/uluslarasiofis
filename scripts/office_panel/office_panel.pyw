@@ -18,7 +18,7 @@ FONT = 'Segoe UI'
 RESTART_WARNINGS = {
     'scanner': 'Belge tarama yeniden başlatılsın mı?\n\nTaranmakta olan belge varsa sonra yeniden taranır.',
     'printer': 'Yazdırma yeniden başlatılsın mı?\n\nYazıcı şu an çıktı veriyorsa önce bitmesini bekleyin; yarıda kalabilir.',
-    'ocr': 'Belge okuma yeniden başlatılsın mı?\n\nO sırada okunan belge varsa portal yedek okumayı kullanır.',
+    'ocr': 'Belge okuma yeniden başlatılsın mı?\n\nO sırada okunan belge varsa portalda yeniden okutmak gerekir.',
 }
 
 

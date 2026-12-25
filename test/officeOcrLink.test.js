@@ -84,6 +84,8 @@ test('the portal treats every unusable office answer as no answer', async (conte
     assert.equal(await readOnOfficePc(PAGE, { OFFICE_OCR_READ: 'first' }), null);
     assert.equal(logs.length, 0);
     assert.ok(await run(ok));
+    assert.deepEqual(await run(async () => ({ status: 'ok', lines: [] }), 'only'), { responses: [{ textAnnotations: [] }] });
+    assert.equal(await run(async () => ({ status: 'ok', lines: null }), 'only'), null);
     for (const read of [async () => ({ status: 'offline' }), async () => { throw new Error('GİZLİ'); }, () => new Promise(() => {}),
         async () => ({ status: 'ok', lines: [] }), async () => ({ status: 'ok', lines: [['x', 'a', 0, 0, 0]] }), async () => null]) {
         assert.equal(await run(read), null);

@@ -1,7 +1,8 @@
-export const READ_TIMEOUT_MS = 20_000;
+// Staff pages wait 60 seconds; a dense form takes about 9 on the office PC, so five can queue.
+export const READ_TIMEOUT_MS = 50_000;
 // The PC sends a keep-alive every 20 seconds; after three missed ones it is treated as switched off.
 export const STALE_LINK_MS = 65_000;
-export const MAX_WAITING_PAGES = 3;
+export const MAX_WAITING_PAGES = 5;
 const MAX_PAGE_BYTES = 15_000_000;
 const MAX_ANSWER_CHARS = 1_000_000;
 

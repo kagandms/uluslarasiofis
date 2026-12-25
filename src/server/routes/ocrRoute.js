@@ -139,7 +139,7 @@ export async function recognizeDocument(request, environment) {
     const officeResult = await readOnOfficePc(imageBytes, environment);
     if (officeResult) return officeResult;
     if (readOfficeOcrMode(environment) === 'only') {
-        throw new ApiError(503, 'OCR_UNAVAILABLE', 'Belge şu anda otomatik okunamıyor. Bilgileri elle girin.');
+        throw new ApiError(503, 'OCR_UNAVAILABLE', 'Belge okuma bilgisayarı şu anda meşgul veya kapalı. Biraz sonra yeniden deneyin ya da bilgileri elle girin.');
     }
     const azureResult = await readAzure(imageBytes, environment);
     if (azureResult) return azureResult;
