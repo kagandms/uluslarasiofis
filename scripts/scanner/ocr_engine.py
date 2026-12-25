@@ -38,7 +38,11 @@ class OcrEngine:
         os.environ.setdefault('PADDLE_PDX_MODEL_SOURCE', 'huggingface')
         os.environ['PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK'] = 'True'
         from paddleocr import PaddleOCR
-        settings: dict[str, str] = {}
+        # Reading lines one by one avoids padding short lines to the widest one. With all logical processors on Windows
+        # this halved a dense page on the office PC (9.3 to 4.8 seconds) with the same accuracy.
+        settings: dict[str, object] = {'text_recognition_batch_size': 1}
+        if os.name == 'nt':
+            settings['engine_config'] = {'intra_op_num_threads': os.cpu_count() or 4}
         for role, name in MODEL_NAMES.items():
             settings[f'{role}_model_name'] = name
             local_model = model_directory / 'official_models' / f'{name}_onnx'

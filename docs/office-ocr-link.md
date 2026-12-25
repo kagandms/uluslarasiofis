@@ -17,6 +17,10 @@ Status (2026-12-25): code and tests are ready on `agent/yerel-ocr`. Nothing is d
 | `first` | Office PC first, cloud reader as backup |
 | `only` | Office PC only; otherwise staff are asked to type the data in |
 
+## Speed (office PC, 2026-12-25)
+
+Before the current engine settings, real passports took 4-7 seconds and scanned forms 10-12 seconds end to end. Reading lines one by one on all processors then cut a dense synthetic page from 9.3 to 4.8 seconds at the same accuracy (99.8% of words); real forms were not measured again. Do not lower the detection resolution: small text dropped from 99% to 95%.
+
 ## Turn on (owner approval for each step)
 
 1. Deploy the relay from the repository root: `npx wrangler deploy --config workers/office-ocr/wrangler.jsonc`. It refuses every connection until its secret exists.
