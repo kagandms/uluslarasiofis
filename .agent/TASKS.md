@@ -22,3 +22,5 @@
 - [ ] (owner) Run `scripts/scanner/setup-ocr.ps1` on the office PC (never run on Windows yet), then decide on the release with migration `0056`.
 - [x] Name, passport date and registration number selection rules adapted to office OCR text, same branch (2026-12-24). The browser extension keeps its own parser copy, unchanged.
 - [x] Scanner warnings log a fixed `reason=` code, same branch (2026-12-25); not installed on the office PC yet.
+- [x] Office PC panel (`scripts/office_panel/`, `docs/office-panel.md`), same branch (2026-12-25).
+- [ ] (owner) Install the panel on the office PC: desktop shortcut and the `--ensure` task; real restart never tried on Windows.
