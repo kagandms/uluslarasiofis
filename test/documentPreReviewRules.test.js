@@ -748,3 +748,11 @@ test('application aggregates new-section documents by code with the worst level 
     assert.deepEqual(result.byCode.photographs, { level: 'clean', flags: [] });
     assert.deepEqual(result.byCode.uets, { level: 'clean', flags: [] });
 });
+
+test('a receipt of another layout that names the applicant raises no name warning', () => {
+    const otherLayout = (name) => 'VERGİ DAİRESİ ALINDISI\nVergi Kimlik No: 0000000000\nUnvanı / Adı Soyadı\n'
+        + `${name}\nTahsil Eden Memur\nVergi Türü\nOrtaklar Caddesi Şubesi\n9207 - İKAMET TEZKERESİ\nBeyoğlu Merkez Veznesi\n1.234,00`;
+    const own = receiptFlags(otherLayout('DENİZ ÇINARÖRNEK'), 'Deniz Çınarörnek');
+    assert.equal(own.some((flag) => flag.code === NAME_MISMATCH.code), false);
+    assert.equal(receiptFlags(otherLayout('KEREM ÖRNEKSOY'), 'Deniz Çınarörnek').some((flag) => flag.code === NAME_MISMATCH.code), true);
+});

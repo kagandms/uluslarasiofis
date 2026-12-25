@@ -26,6 +26,8 @@ const TAX_ROW_PATTERN = /(?<![\d/.-])9\d{3}\s?[-–—]/g;
 // Labels printed after the name: other column headers (OCR may read column by column), totals, card details, footer.
 const REGION_END_PATTERN = /\b(?:donem|period|taksit|tutar|amount|tax type|tax id|vergi turu|vergi kimlik|toplam|total|kart sahibi|cardholder|kart no|card|odenen|paid|odeme|payment|tahsilat|banka|bank|aciklama|unvan)\b|gib\.\s?gov/;
 const MAX_REGION_LENGTH = 300;
+// The cardholder's name stands next to its label; a card paid by the applicant does not make the receipt theirs.
+const CARDHOLDER_PATTERN = /\b(?:kart sahibi|cardholder)\b.{0,80}/g;
 
 // Fee, tax-office and currency words that can stand in the same row as the name.
 const NON_NAME_WORDS = new Set([
@@ -123,8 +125,14 @@ function isDifferentPerson(receiptWords, personWords) {
     return person.some((word) => word.length >= 3) && receipt.some((word) => word.length >= 3);
 }
 
+/** Receipts of banks and tax offices use other layouts: the applicant's full name anywhere but the card line is enough. */
+function namesPersonOutsideCard(text, personWords) {
+    const written = nameWords(fold(text).replace(CARDHOLDER_PATTERN, ' '));
+    return personWords.every((word) => written.some((other) => wordsAlike(word, other)));
+}
+
 /**
- * True only when a taxpayer name was read reliably and no receipt row belongs to the given person.
+ * True only when a taxpayer name was read reliably and the receipt does not name the given person.
  * @param {string} text Extracted receipt text.
  * @param {string} fullName Applicant's name from the application.
  */
@@ -136,5 +144,6 @@ export function isReceiptForSomeoneElse(text, fullName) {
     const person = nameWords(foldedName.replace(/\./g, ' '));
     if (person.length === 0) return false;
     const taxpayers = readReceiptTaxpayerNames(text);
-    return taxpayers.length > 0 && taxpayers.every((words) => isDifferentPerson(words, person));
+    return taxpayers.length > 0 && taxpayers.every((words) => isDifferentPerson(words, person))
+        && !namesPersonOutsideCard(text, person);
 }
