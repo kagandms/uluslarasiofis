@@ -3,6 +3,7 @@ import { requireStaff } from '../auth/staffAuth.js';
 import { hashScannerValue, MAX_SCAN_BYTES, requireScannerIdentifier, validateScannerResult } from '../domain/scanner-policy.js';
 import { createScannerRepository } from '../repositories/d1/scanner-repository.js';
 import { readJsonBody } from '../http/requestBody.js';
+import { MAX_OCR_BODY_BYTES, summarizeOfficeOcr, validateOfficeOcr } from '../domain/office-ocr.js';
 import { requireMethod, requireSameOrigin } from './shared.js';
 
 // Matches the runner's SCANNER_MAX_SIGNATURE_AGE_SECONDS default and upper bound (7 days; ClamAV publishing has stalled for days).
@@ -101,6 +102,20 @@ async function recordResult({ request, environment, repository, jobId, now }) {
     return { recorded:true };
 }
 
+/**
+ * Turns the office PC's OCR text of one clean, current document into a kind and flag codes. The text itself is never stored.
+ * Off unless OFFICE_OCR_MODE is 'observe'; nothing reads the stored facts yet.
+ */
+async function recordOcr({ request, environment, repository, jobId, now }) {
+    if (environment.OFFICE_OCR_MODE!=='observe') throw new ApiError(404,'NOT_FOUND','İstenen kaynak bulunamadı.');
+    requireMethod(request,'POST');
+    const reading = validateOfficeOcr(await readJsonBody(request,MAX_OCR_BODY_BYTES));
+    const document = await repository.findCleanDocument({ jobId,runnerId:reading.runner_id,sha256:reading.sha256 });
+    if (!document) throw createLeaseConflict();
+    await repository.saveOcrFacts({ fileId:document.file_id,engine:reading.engine,now,...summarizeOfficeOcr(reading,document) });
+    return { recorded:true };
+}
+
 /** @param {Request} request Heartbeat. @param {object} repository Operations. @param {string} now UTC time. @returns {Promise<object>} Safe acknowledgement. */
 async function heartbeat(request, repository, now) {
     requireMethod(request,'POST');
@@ -134,9 +149,10 @@ export async function handleScannerRequest(request,environment) {
         requireMethod(request,'GET');
         return repository.readStatus({ includeApplicantDetails: false });
     }
-    const match = pathname.match(/^\/api\/scanner\/jobs\/([a-zA-Z0-9_-]{1,64})\/(content|result)$/);
+    const match = pathname.match(/^\/api\/scanner\/jobs\/([a-zA-Z0-9_-]{1,64})\/(content|result|ocr)$/);
     if (!match) throw new ApiError(404,'NOT_FOUND','İstenen kaynak bulunamadı.');
     if (match[2]==='content') return readContent({ request,environment,repository,jobId:match[1],now });
+    if (match[2]==='ocr') return recordOcr({ request,environment,repository,jobId:match[1],now });
     return recordResult({ request,environment,repository,jobId:match[1],now });
 }
 

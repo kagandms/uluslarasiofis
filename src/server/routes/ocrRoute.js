@@ -3,6 +3,7 @@ import { requireStaff } from '../auth/staffAuth.js';
 import { readJsonBody } from '../http/requestBody.js';
 import { OCR_GOOGLE_DAILY_LIMIT } from '../security/application-rate-limits.js';
 import { consumePublicRateLimit } from '../security/requestRateLimit.js';
+import { readOfficeOcrMode, readOnOfficePc } from '../services/officeOcrReader.js';
 import { createRepositories, requireMethod, requireSameOrigin } from './shared.js';
 
 const MAX_OCR_IMAGE_BYTES = 15_000_000;
@@ -122,7 +123,7 @@ async function readGoogle(imageBytes, environment) {
 }
 
 /**
- * Authenticates and forwards one bounded image to the configured OCR provider.
+ * Authenticates and reads one bounded image: the office PC first when enabled, otherwise the cloud OCR provider.
  * @param {Request} request Fetch API request.
  * @param {object} environment Worker bindings with provider credentials.
  * @returns {Promise<object>} OCR response compatible with the existing staff client.
@@ -135,6 +136,11 @@ export async function recognizeDocument(request, environment) {
     const imageBytes = await readImageBody(request);
     if (imageBytes.length === 0) throw new ApiError(400, 'VALIDATION_ERROR', 'Belge görüntüsü boş.');
     if (imageBytes.length > MAX_OCR_IMAGE_BYTES) throw new ApiError(413, 'REQUEST_TOO_LARGE', 'Belge görüntüsü boyut sınırını aşıyor.');
+    const officeResult = await readOnOfficePc(imageBytes, environment);
+    if (officeResult) return officeResult;
+    if (readOfficeOcrMode(environment) === 'only') {
+        throw new ApiError(503, 'OCR_UNAVAILABLE', 'Belge okuma bilgisayarı şu anda meşgul veya kapalı. Biraz sonra yeniden deneyin ya da bilgileri elle girin.');
+    }
     const azureResult = await readAzure(imageBytes, environment);
     if (azureResult) return azureResult;
     return readGoogle(imageBytes, environment);

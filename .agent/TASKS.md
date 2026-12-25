@@ -18,3 +18,13 @@
 - [x] Timesheet people, month editing, print and bulk export (branch `agent/puantaj-yonetimi`, 2026-12-24).
 - [x] Merge the timesheet management PR (#133), set the `STAFF_ROSTER_PIN` secret and apply migration `0055` (2026-12-24).
 - [ ] (owner) Approve the production release of the timesheet management change.
+- [x] Local OCR on the office PC, off by default (branch `agent/yerel-ocr`, `docs/office-local-ocr.md`, 2026-12-24).
+- [ ] (owner) Run `scripts/scanner/setup-ocr.ps1` on the office PC (never run on Windows yet), then decide on the release with migration `0056`.
+- [x] Name, passport date and registration number selection rules adapted to office OCR text, same branch (2026-12-24). The browser extension keeps its own parser copy, unchanged.
+- [x] Scanner warnings log a fixed `reason=` code, same branch (2026-12-25); not installed on the office PC yet.
+- [x] Office PC panel (`scripts/office_panel/`, `docs/office-panel.md`), same branch (2026-12-25).
+- [ ] (owner) Install the panel on the office PC: desktop shortcut and the `--ensure` task; real restart never tried on Windows.
+- [x] Instant reading link: `/api/ocr` can use the office PC first, off by default, same branch (`docs/office-ocr-link.md`, 2026-12-25).
+- [x] Relay deployed, office PC connected, real passports and forms tried (2026-12-25).
+- [x] `OFFICE_OCR` and `OFFICE_OCR_READ=only` added in the dashboard, migration `0056` applied (2026-12-25).
+- [ ] After a trouble-free period, remove the Google/Azure code and secrets (and the reviewed secret list).

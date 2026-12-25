@@ -82,6 +82,12 @@ def classify_scan(exit_code: int, stdout: str, stderr: str) -> ScanVerdict:
     return ScanVerdict('failed', 'scan_error')
 
 
+def describe_policy_block(stdout: str) -> str:
+    """Return ClamAV's own rule names (limit, encryption, broken file); never the scanned path or content."""
+    rules = re.findall(r' Heuristics\.((?:Limits|Encrypted|Broken)\.[A-Za-z0-9_.]{1,60}) FOUND\s*$', stdout, re.MULTILINE)
+    return ','.join(sorted(set(rules))[:3]) or 'unknown'
+
+
 def build_scan_command(config: ScannerConfig, document_path: Path) -> list[str]:
     """Build an explicit fail-closed policy with soft timeouts disabled and a parent wall timeout."""
     return [config.clamscan, f'--database={config.database_directory}',
@@ -99,7 +105,9 @@ def scan_document(config: ScannerConfig, document_path: Path) -> ScanVerdict:
         completed = subprocess.run(build_scan_command(config, document_path), capture_output=True,
             text=True, timeout=config.scan_timeout_seconds, check=False)
         verdict = classify_scan(completed.returncode, completed.stdout, completed.stderr)
-        if verdict.outcome == 'failed':
+        if verdict.code == 'policy_blocked':
+            LOGGER.warning('scan_failed code=policy_blocked reason=%s', describe_policy_block(completed.stdout))
+        elif verdict.outcome == 'failed':
             LOGGER.warning('scan_failed code=%s', verdict.code)
         return verdict
     except subprocess.TimeoutExpired:

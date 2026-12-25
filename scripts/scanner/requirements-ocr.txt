@@ -1,0 +1,6 @@
+# Office PC OCR environment, installed by setup-ocr.ps1 into its own venv (separate from the scanner's packages).
+paddleocr==3.8.0
+onnxruntime==1.32.0
+pypdfium2==5.16.0
+websockets==17.4
+Pillow==13.0.0
