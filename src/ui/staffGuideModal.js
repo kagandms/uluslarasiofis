@@ -82,19 +82,8 @@ export function openStaffGuideModal() {
             ]
         },
         {
-            icon: '📄',
-            title: '3. Kapak Hazırla',
-            summary: 'İkamet formu OCR taraması, otomatik veri çıkarma ve kapak PDF\'i',
-            details: [
-                '<strong>Fotoğraf Yükle:</strong> Öğrencinin ikamet başvuru formu fotoğraflarını (1. ve 2. sayfa) yükleyin.',
-                '<strong>Otomatik OCR:</strong> Sistem Türkçe karakter desteğiyle formdaki ad, soyad, pasaport no, telefon ve adres bilgilerini otomatik okur.',
-                '<strong>Önizleme & Düzenleme:</strong> Okunan alanları ekranda kontrol edip gerekiyorsa düzenleyin.',
-                '<strong>Kapak PDF İndir:</strong> Göç İdaresi standartlarına uygun resmi dosya kapağını anında PDF olarak oluşturup yazdırın.'
-            ]
-        },
-        {
             icon: '🔍',
-            title: '4. Tebliğ Bul',
+            title: '3. Tebliğ Bul',
             summary: 'İl Göç İdaresi tebligat kayıtları ve sorgulama',
             details: [
                 'Göç İdaresi tarafından üniversiteye gönderilen güncel tebliğ listelerinde öğrenci pasaportu veya ismiyle arama yapın.',
@@ -103,7 +92,7 @@ export function openStaffGuideModal() {
         },
         {
             icon: '📁',
-            title: '5. Belgeler',
+            title: '4. Belgeler',
             summary: 'Ofis formları, kontrol listeleri ve dilekçe şablonları',
             details: [
                 'Uluslararası Öğrenci Ofisi bünyesindeki tüm güncel dilekçe, taahhütname ve kontrol evraklarına hızlıca erişin ve indirin.'
@@ -111,7 +100,7 @@ export function openStaffGuideModal() {
         },
         {
             icon: '📸',
-            title: '6. Toplu Fotoğraf / PDF Birleştirici',
+            title: '5. Toplu Fotoğraf / PDF Birleştirici',
             summary: '30 adede kadar fotoğrafı seri çekip tek bir A4 PDF dosyasında birleştirme',
             details: [
                 '<strong>Üst Menüden Erişim:</strong> Üst barda yer alan "PDF Birleştir" butonuna tıklayarak her an açabilirsiniz.',

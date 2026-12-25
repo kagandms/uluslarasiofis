@@ -5,7 +5,6 @@ const VIEW_TITLES = {
     ...(IS_PHYSICAL_INTAKE_ENABLED ? { intake: 'İkamet Başvuruları', physical: 'Fiziksel Teslimler' } : {}),
     applications: IS_PHYSICAL_INTAKE_ENABLED ? 'Online Başvurular' : 'İkamet Başvuruları',
     ykn: 'YKN',
-    cover: 'Kapak Hazırla',
     teblig: 'Tebliğ Bul',
     documents: 'Belgeler',
     print: 'Yazdırma',
@@ -153,7 +152,6 @@ export function initWorkspaceNavigation() {
         button.addEventListener('click', () => showWorkspaceView(button.dataset.workspaceView));
     });
     homeButton.addEventListener('click', focusHomeScreen);
-    document.getElementById('btn-go-home-global')?.addEventListener('click', focusHomeScreen);
     document.getElementById('staff-home-link')?.addEventListener('click', (event) => {
         event.preventDefault();
         focusHomeScreen();
