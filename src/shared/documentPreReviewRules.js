@@ -1,9 +1,11 @@
 /**
  * Pure document pre-review rule engine.
  *
- * Zero dependencies, no I/O. The only clock read is the default reference date
+ * No external dependencies, no I/O. The only clock read is the default reference date
  * (today, local calendar) used when applicationContext.referenceDate is absent.
  */
+
+import { isReceiptForSomeoneElse } from './receiptTaxpayerName.js';
 
 export const RISK_LEVELS = Object.freeze({ CLEAN: 'clean', WARNING: 'warning', HIGH_RISK: 'high_risk' });
 export const CURRENT_ACADEMIC_YEAR = '2026-2027';
@@ -54,6 +56,7 @@ const MESSAGES = Object.freeze({
     feeUnpaidAssessment: 'Ödenmemiş tahakkuk fişi görünüyor; ödeme alındısı gerekli.',
     feeReceiptUnverified: 'Harç ödeme alındısı ibaresi doğrulanamadı.',
     feeReceiptOld: 'Harç makbuzu tarihi eski görünüyor.',
+    feeReceiptNameMismatch: 'Makbuzdaki isim başvurudaki isimle uyuşmuyor.',
     uetsUnverified: 'Belgede UETS / PTT elektronik tebligat bilgisi doğrulanamadı.',
     rentalNotaryUnverified: 'Kira sözleşmesinde noter onayı doğrulanamadı.',
     rentalExpired: 'Kira sözleşmesi süresi dolmuş.',
@@ -375,6 +378,9 @@ function checkResidencePermitFee(doc, env, flags) {
         }
         if (!RECEIPT_CONFIRMATION_TERMS.some((term) => folded.includes(term))) {
             flags.push(makeFlag('fee_receipt_unverified', RISK_LEVELS.WARNING, MESSAGES.feeReceiptUnverified));
+        }
+        if (isReceiptForSomeoneElse(doc.extractedText, env.ctx.fullName)) {
+            flags.push(makeFlag('fee_receipt_name_mismatch', RISK_LEVELS.WARNING, MESSAGES.feeReceiptNameMismatch));
         }
     }
     const age = daysElapsedSince(doc.receiptDate, env);
