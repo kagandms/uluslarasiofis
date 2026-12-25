@@ -2673,7 +2673,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
         }
     }
     /**
-     * Runs the two-stage Ön Kontrol for the open application (Stage 2 OCR only on warning/high_risk),
+     * Runs the two-stage Ön Kontrol for the open application (Stage 2 OCR on warning/high_risk and for a scanned fee receipt),
      * saves it, and mirrors the result into the detail and queue rows.
      */
     async function runPreReview(applicationId) {
@@ -2782,7 +2782,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
     }
 
     /**
-     * Two-stage Ön Kontrol (browser text first, OCR only for warning/high_risk) run by this PC:
+     * Two-stage Ön Kontrol (browser text first, OCR for warning/high_risk and scanned fee receipts) run by this PC:
      * round 1 takes the unscanned rows on the visible page, then continuous rounds take unscanned applications from the
      * whole online queue until the system-wide counter reports none left. Applications run one at a time with a short
      * pause between them. Each application is attempted at most once per run; failures are counted as skipped.

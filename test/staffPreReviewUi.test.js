@@ -530,6 +530,28 @@ test('runTwoStageApplicationPreReview runs OCR Stage 2 on a scanned PDF when Sta
     assert.deepEqual(result, stage2);
 });
 
+test('a scanned fee receipt is read even when everything else is clean, and only the receipt', async () => {
+    const readings = {
+        other: 'İNTERNET VERGİ DAİRESİ ÖDEME ALINDISI Unvan (Name-Surname / Firm Name) 9207-İKM.TEZDEF.B 0000000000 KEREM ÖRNEKSOY 12/2026 1,00 TL',
+        own: 'İNTERNET VERGİ DAİRESİ ÖDEME ALINDISI Unvan (Name-Surname / Firm Name) 9207-İKM.TEZDEF.B 0000000000 DENİZ ÇINARÖRNEK 12/2026 1,00 TL'
+    };
+    for (const [owner, expectedFlags] of [['other', ['fee_receipt_name_mismatch']], ['own', []]]) {
+        const ocrCalls = [];
+        const { input } = createRunnerInput({
+            codes: ['residence_permit_fee', 'student_certificate'],
+            fixtures: { residence_permit_fee: { pages: [{ text: '' }] }, student_certificate: { pages: [{ text: '' }] } },
+            ocrFetch: async (blob) => { ocrCalls.push(blob); return readings[owner]; }
+        });
+        input.application = { ...input.application, first_name: 'Deniz', last_name: 'Çınarörnek' };
+        const stage1 = await runApplicationPreReview({ ...input, maxOcrPages: 0 });
+        assert.equal(stage1.overall_level, 'clean');
+
+        const result = await runTwoStageApplicationPreReview(input);
+        assert.equal(ocrCalls.length, 1);
+        assert.deepEqual(result.by_code.residence_permit_fee.flags.map((flag) => flag.code), expectedFlags);
+    }
+});
+
 test('runTwoStageApplicationPreReview keeps the Stage 1 result when the Stage 2 OCR call fails', async () => {
     const { input } = createRunnerInput({
         codes: ['residence_application_form'],

@@ -552,8 +552,9 @@ export async function runApplicationPreReview({
 
 /**
  * Two-stage Ön Kontrol. Every document is read once: Stage 1 runs the rules on browser-side text only (0 OCR calls).
- * Stage 2 (OCR) runs only when Stage 1 is warning or high_risk and the OCR budget is non-zero; it reopens just the
- * retained OCR candidates from their bytes, without downloading anything again. A transient Stage 2 failure keeps Stage 1.
+ * Stage 2 (OCR) reopens just the retained OCR candidates from their bytes, without downloading anything again. It runs
+ * when Stage 1 is warning or high_risk; when Stage 1 is clean it reads only a scanned fee receipt, because nothing else
+ * can tell whose receipt it is. A transient Stage 2 failure keeps Stage 1.
  * The returned result is the final one: Stage 2 when it ran and succeeded, otherwise Stage 1.
  *
  * @param {object} input Same inputs as runApplicationPreReview; maxOcrPages defaults to MAX_OCR_PAGES_PER_RUN.
@@ -574,9 +575,12 @@ export async function runTwoStageApplicationPreReview({
         application, documents, api, pdfjsLib, onProgress, createCanvas, maxOcrPages
     });
     const stage1 = evaluateCollected(application, docInputs, 0);
-    if (stage1.overall_level === 'clean' || maxOcrPages === 0 || ocrCandidates.length === 0) return stage1;
+    const candidates = stage1.overall_level === 'clean'
+        ? ocrCandidates.filter(({ doc }) => doc.code === 'residence_permit_fee')
+        : ocrCandidates;
+    if (candidates.length === 0) return stage1;
     try {
-        const ocrPagesUsed = await runOcrPass({ candidates: ocrCandidates, total, pdfjsLib, ocrFetch, onProgress, createCanvas });
+        const ocrPagesUsed = await runOcrPass({ candidates, total, pdfjsLib, ocrFetch, onProgress, createCanvas });
         return evaluateCollected(application, docInputs, ocrPagesUsed);
     } catch {
         // Graceful fallback: a transient OCR error must not discard the browser-side Stage 1 result.
