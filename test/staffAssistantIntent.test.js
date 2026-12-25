@@ -316,3 +316,16 @@ test('non-print requests (tebligat, work hours, YKN, YÖKSİS, application searc
     assert.equal(parseStaffIntent('öğrencinin kayıt silme durumunu değiştir'), null);
     assert.equal(parseStaffIntent('indirimli öğrenciyi sorgula')?.tool, 'search_applications');
 });
+
+test('removed cover screen is not recognised while other screen commands still navigate', () => {
+    for (const message of ['kapağı aç', 'Kapak ekranını aç', 'Kapak Hazırla sayfasına git']) {
+        assert.equal(parseStaffIntent(message), null, message);
+        assert.equal(isRedLineStaffMessage(message), false, message);
+    }
+
+    assert.deepEqual(parseStaffIntent('Belgeler ekranını aç'), { tool: 'navigate', args: { view: 'documents' } });
+    assert.deepEqual(
+        parseStaffIntent('kapağı bırak, yazdırma ekranını aç'),
+        { tool: 'navigate', args: { view: 'print' } }
+    );
+});

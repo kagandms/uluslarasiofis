@@ -29,14 +29,14 @@ test('number shortcuts switch workspaces and Escape returns home without clearin
     const visited = [];
     document.addEventListener('workspace:view-changed', event => visited.push(event.detail.viewName));
 
-    for (const key of ['3', '7', '9']) document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key, bubbles: true }));
+    for (const key of ['3', '6', '8']) document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key, bubbles: true }));
     document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
 
-    assert.deepEqual(visited, ['cover', 'work-hours', 'inquiries']);
+    assert.deepEqual(visited, ['teblig', 'work-hours', 'inquiries']);
     assert.equal(document.getElementById('home-screen').hidden, false);
     assert.equal(document.getElementById('workspace-content').hidden, true);
     assert.equal(draft.value, 'Unsaved passport');
-    assert.equal(document.querySelectorAll('#home-screen [aria-keyshortcuts]').length, 9);
+    assert.equal(document.querySelectorAll('#home-screen [aria-keyshortcuts]').length, 8);
 });
 
 test('YKN and Teblig workspaces focus their headings instead of search inputs', (context) => {
@@ -141,19 +141,18 @@ test('staff logo returns to the protected workspace home without resetting tool 
     const dom = new JSDOM(`<!doctype html><html><body>
         <a id="staff-home-link" href="/yetkili/#home-screen"></a>
         <section id="home-screen"><h2 id="home-screen-title" tabindex="-1">Home</h2></section>
-        <main id="workspace-content"><h2 id="workspace-title"></h2><section id="view-cover"><h2 id="cover-title"></h2><input id="ocr-draft" value="OCR draft"></section></main>
+        <main id="workspace-content"><h2 id="workspace-title"></h2><section id="view-ykn"><h2 id="ykn-title"></h2><input id="ykn-draft" value="YKN draft"></section></main>
         <button id="btn-workspace-home" type="button"></button>
-        <button id="btn-go-home-global" type="button"></button>
-        <button type="button" data-workspace-view="cover" aria-controls="view-cover">Cover</button>
+        <button type="button" data-workspace-view="ykn" aria-controls="view-ykn">YKN</button>
     </body></html>`);
     const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
     Object.defineProperty(globalThis, 'document', { configurable: true, value: dom.window.document });
 
     try {
         initWorkspaceNavigation();
-        dom.window.document.querySelector('[data-workspace-view="cover"]').click();
-        const draft = dom.window.document.getElementById('ocr-draft');
-        draft.value = 'Unsaved OCR and form state';
+        dom.window.document.querySelector('[data-workspace-view="ykn"]').click();
+        const draft = dom.window.document.getElementById('ykn-draft');
+        draft.value = 'Unsaved YKN form state';
         const logo = dom.window.document.getElementById('staff-home-link');
         const click = new dom.window.MouseEvent('click', { bubbles: true, cancelable: true });
         logo.dispatchEvent(click);
@@ -162,7 +161,7 @@ test('staff logo returns to the protected workspace home without resetting tool 
         assert.equal(logo.getAttribute('href'), '/yetkili/#home-screen');
         assert.equal(dom.window.document.getElementById('home-screen').hidden, false);
         assert.equal(dom.window.document.getElementById('workspace-content').hidden, true);
-        assert.equal(draft.value, 'Unsaved OCR and form state');
+        assert.equal(draft.value, 'Unsaved YKN form state');
         assert.equal(dom.window.document.activeElement.id, 'home-screen-title');
     } finally {
         if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument);
@@ -171,14 +170,14 @@ test('staff logo returns to the protected workspace home without resetting tool 
     }
 });
 
-test('Gelen Sorular card has shortcut badge 9 and opens #view-inquiries via shared navigation until Escape returns home', (context) => {
+test('Gelen Sorular card has shortcut badge 8 and opens #view-inquiries via shared navigation until Escape returns home', (context) => {
     const dom = installWorkspace(context);
     const document = dom.window.document;
     const inquiriesCard = document.querySelector('#home-screen .home-action[data-workspace-view="inquiries"]');
 
     assert.ok(inquiriesCard);
-    assert.equal(inquiriesCard.querySelector('.home-action-shortcut')?.textContent, '9');
-    assert.equal(inquiriesCard.getAttribute('aria-keyshortcuts'), '9');
+    assert.equal(inquiriesCard.querySelector('.home-action-shortcut')?.textContent, '8');
+    assert.equal(inquiriesCard.getAttribute('aria-keyshortcuts'), '8');
 
     inquiriesCard.click();
 

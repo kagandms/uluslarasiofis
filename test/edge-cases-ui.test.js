@@ -136,24 +136,6 @@ test('extension parser tolerates missing OCR text and explicitly null profile op
     assert.equal(metadata.issuingAuthority, '');
 });
 
-test('reopening the document cropper destroys its previous instance and resets fine rotation', async context => {
-    const dom = new JSDOM('<div id="cropper-modal"></div><img id="cropper-image"><input id="rotation-slider" value="15">');
-    context.after(() => dom.window.close());
-    installGlobal(context, 'window', dom.window);
-    installGlobal(context, 'document', dom.window.document);
-    let destroyed = 0;
-    dom.window.Cropper = class { destroy() { destroyed += 1; } };
-    const { showCropperForFile, cleanupCropper } = await import('../src/ui/cropperModal.js');
-
-    showCropperForFile({ src: 'first.jpg' });
-    document.querySelector('input').value = '15';
-    showCropperForFile({ src: 'second.jpg' });
-
-    assert.equal(destroyed, 1);
-    assert.equal(document.querySelector('input').value, '0');
-    cleanupCropper();
-});
-
 test('reopening the passport cropper destroys its instance and clears the rotation slider', async context => {
     const dom = new JSDOM('<div id="passport-cropper-modal"></div><img id="passport-cropper-image"><input id="passport-rotation-slider" value="15"><span id="passport-rotation-angle-label"></span>');
     context.after(() => dom.window.close());

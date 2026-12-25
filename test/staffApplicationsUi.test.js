@@ -196,8 +196,6 @@ test('applications workspace is prominent and opening it loads a queue without d
     assert.equal(requests.length, 2);
     document.querySelector('[data-workspace-view="ykn"]').click();
     assert.equal(document.getElementById('view-ykn').hidden, false);
-    document.querySelector('[data-workspace-view="cover"]').click();
-    assert.equal(document.getElementById('view-cover').hidden, false);
     document.querySelector('[data-workspace-view="teblig"]').click();
     assert.equal(document.getElementById('view-teblig').hidden, false);
 });

@@ -473,7 +473,7 @@ export function initWorkHours(doc = document) {
             void refreshReminder(doc);
         }
     });
-    for (const id of ['btn-workspace-home', 'btn-go-home-global', 'staff-home-link']) {
+    for (const id of ['btn-workspace-home', 'staff-home-link']) {
         doc.getElementById(id)?.addEventListener('click', () => void refreshReminder(doc));
     }
     root.addEventListener('input', (event) => {

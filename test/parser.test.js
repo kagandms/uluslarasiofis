@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { extractFields, extractFromCoordinates, extractApplicationNumberCandidates } from '../src/utils/parser.js';
-import { formatApplicationNumberInput } from '../src/ui/formManager.js';
 
 test('should extract a registration number from its label line', () => {
     // Arrange
@@ -91,17 +90,6 @@ test('should prefer the value located right of the registration label over barco
 
     // Assert
     assert.equal(extracted.basvuruNo, '2026-04-0644400');
-});
-
-test('should preserve the OCR year while formatting a registration number input', () => {
-    // Arrange
-    const value = '2027-04-0644400';
-
-    // Act
-    const formatted = formatApplicationNumberInput(value, '2026');
-
-    // Assert
-    assert.equal(formatted, '2027-04-0644400');
 });
 
 function createWord(text, x0, y0, x1, y1) {

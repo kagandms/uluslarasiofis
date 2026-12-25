@@ -1,33 +1,13 @@
 const CONNECTIVITY_PROBE_TIMEOUT_MS = 4_000;
 const OFFLINE_RETRY_COOLDOWN_MS = 15_000;
 
-function updateUploadAvailability({ button, isReachable, previousPresentation }) {
-    if (!button) return previousPresentation;
-    if (!isReachable && !previousPresentation && !button.disabled) {
-        const savedPresentation = { opacity: button.style.opacity, title: button.title };
-        button.disabled = true;
-        button.style.opacity = '0.5';
-        button.title = 'Portal bağlantısı doğrulanamadı';
-        return savedPresentation;
-    }
-    if (isReachable && previousPresentation) {
-        button.disabled = false;
-        button.style.opacity = previousPresentation.opacity;
-        button.title = previousPresentation.title;
-        return null;
-    }
-    return previousPresentation;
-}
-
-function createReachabilityState(button, notify) {
+function createReachabilityState(notify) {
     let isReachable = true;
-    let previousPresentation = null;
     return {
         get isReachable() { return isReachable; },
         update(nextReachability) {
             const wasReachable = isReachable;
             isReachable = nextReachability;
-            previousPresentation = updateUploadAvailability({ button, isReachable, previousPresentation });
             if (wasReachable === isReachable) return;
             notify(isReachable
                 ? 'Portal bağlantısı yeniden kuruldu.'
@@ -96,7 +76,7 @@ function registerConnectivityEvents(root, checkConnectivity) {
  */
 export function initializeConnectivityStatus({ root, fetcher, notify }) {
     const windowObject = root.defaultView;
-    const reachability = createReachabilityState(root.getElementById('btn-upload'), notify);
+    const reachability = createReachabilityState(notify);
     const checkConnectivity = createConnectivityProbe({ fetcher, windowObject, reachability });
     registerConnectivityEvents(windowObject, checkConnectivity);
     return checkConnectivity('startup');
