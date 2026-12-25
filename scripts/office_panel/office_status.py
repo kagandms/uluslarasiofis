@@ -49,6 +49,15 @@ SERVICES = (
         ('wscript.exe', str(STARTUP_DIR / 'TopkapiPrintAgent.vbs'))),
 )
 
+# The instant reading link. It counts as switched on once its secret file exists; the file itself is never opened here.
+READER_SCRIPT = Path(__file__).resolve().parents[1] / 'scanner/TopkapiOkuma.vbs'
+READER = Service('ocr', 'Belge okuma', 'topkapiokuma.vbs', 'ocr_link.py', STATE_DIR / 'ocr-link.log',
+    ('wscript.exe', str(READER_SCRIPT)))
+
+
+def list_services(state_dir: Path = STATE_DIR) -> tuple[Service, ...]:
+    return (*SERVICES, READER) if (state_dir / 'ocr-link.secret').exists() else SERVICES
+
 
 @dataclass(frozen=True)
 class Process:
@@ -155,10 +164,34 @@ def describe_printer(lines: list[str], now: datetime) -> Status:
     return Status(WARNING, 'Sorun var: portala henüz bağlanmadı')
 
 
+def describe_reader(lines: list[str], now: datetime) -> Status:
+    """The link writes a line whenever it connects or fails, so the newest of those is its present state."""
+    status, last_read = Status(WARNING, 'Hazırlanıyor'), ''
+    for line in lines:
+        moment = parse_time(line)
+        if moment is None:
+            continue
+        reason = re.search(r'reason=(\w+)', line)
+        if 'read_ok' in line:
+            last_read = f'Son okuma {format_when(moment, now)}'
+        elif 'engine_ready' in line:
+            status = Status(WARNING, 'Hazırlanıyor')
+        elif 'link_connected' in line:
+            status = Status(RUNNING, 'Çalışıyor')
+        elif reason and 'link_failed' in line:
+            text = 'portal okuma şifresini reddetti' if reason[1] == 'auth_rejected' else REASONS.get(reason[1], reason[1])
+            status = Status(WARNING, f'Sorun var: {text}')
+        elif reason and 'link_stopped' in line:
+            status = Status(WARNING, f'Sorun var: program açılamadı ({reason[1]})')
+    return Status(status.state, status.text, last_read)
+
+
+DESCRIBERS = {'scanner': describe_scanner, 'printer': describe_printer, 'ocr': describe_reader}
+
+
 def read_service(service: Service, processes: list[Process], now: datetime) -> Status:
     if find_workers(service, processes):
-        describe = describe_scanner if service.key == 'scanner' else describe_printer
-        return describe(read_log_tail(service.log), now)
+        return DESCRIBERS[service.key](read_log_tail(service.log), now)
     if find_supervisors(service, processes):
         return Status(WARNING, 'Kapandı, kendiliğinden yeniden açılıyor')
     return Status(STOPPED, 'Çalışmıyor')
@@ -216,10 +249,10 @@ def restart(
         raise RuntimeError('start_failed')
 
 
-def start_missing(processes: list[Process]) -> list[str]:
+def start_missing(processes: list[Process], state_dir: Path = STATE_DIR) -> list[str]:
     """Start only services with neither supervisor nor worker, so a second copy can never run beside the first."""
     started = []
-    for service in SERVICES:
+    for service in list_services(state_dir):
         if not find_supervisors(service, processes) and not find_workers(service, processes):
             start(service)
             started.append(service.key)

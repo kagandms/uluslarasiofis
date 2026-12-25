@@ -24,3 +24,5 @@
 - [x] Scanner warnings log a fixed `reason=` code, same branch (2026-12-25); not installed on the office PC yet.
 - [x] Office PC panel (`scripts/office_panel/`, `docs/office-panel.md`), same branch (2026-12-25).
 - [ ] (owner) Install the panel on the office PC: desktop shortcut and the `--ensure` task; real restart never tried on Windows.
+- [x] Instant reading link: `/api/ocr` can use the office PC first, off by default, same branch (`docs/office-ocr-link.md`, 2026-12-25).
+- [ ] (owner) Approve the relay deploy, office PC install and portal binding for the instant reading link; try real documents before relying on it.

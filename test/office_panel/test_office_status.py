@@ -52,6 +52,16 @@ class LogTests(unittest.TestCase):
             self.assertEqual(office.read_log_tail(Path(directory) / 'none.log'), [])
 
 
+    def test_reader_shows_its_newest_connection_state(self) -> None:
+        lines = ['2026-12-25 14:00:00,1 INFO link_connected', '2026-12-25 14:01:00,1 INFO read_ok seconds=2.1']
+        self.assertEqual(office.describe_reader(lines, NOW), office.Status('running', 'Çalışıyor', 'Son okuma 14:01'))
+        lines.append('2026-12-25 14:02:00,1 WARNING link_failed reason=auth_rejected')
+        self.assertIn('okuma şifresini reddetti', office.describe_reader(lines, NOW).text)
+        lines.append('2026-12-25 14:02:02,1 INFO link_connected')
+        self.assertEqual(office.describe_reader(lines, NOW).state, 'running')
+        self.assertEqual(office.describe_reader([], NOW).state, 'warning')
+
+
 class ProcessTests(unittest.TestCase):
     def test_states_follow_supervisor_and_worker(self) -> None:
         with patch('office_status.read_log_tail', return_value=[]):
@@ -91,6 +101,15 @@ class ProcessTests(unittest.TestCase):
             start.assert_not_called()
             self.assertEqual(office.start_missing([PRINTER_PY]), ['scanner'])
             start.assert_called_once_with(SCANNER)
+
+    def test_reader_is_managed_only_after_it_is_set_up(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, patch('office_status.start') as start:
+            root = Path(directory)
+            self.assertEqual(office.start_missing(ALL, root), [])
+            (root / 'ocr-link.secret').touch()
+            self.assertEqual(office.start_missing(ALL, root), ['ocr'])
+            start.assert_called_once_with(office.READER)
+        self.assertTrue(office.READER_SCRIPT.exists())
 
     def test_ocr_states(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

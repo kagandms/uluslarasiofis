@@ -18,6 +18,7 @@ FONT = 'Segoe UI'
 RESTART_WARNINGS = {
     'scanner': 'Belge tarama yeniden başlatılsın mı?\n\nTaranmakta olan belge varsa sonra yeniden taranır.',
     'printer': 'Yazdırma yeniden başlatılsın mı?\n\nYazıcı şu an çıktı veriyorsa önce bitmesini bekleyin; yarıda kalabilir.',
+    'ocr': 'Belge okuma yeniden başlatılsın mı?\n\nO sırada okunan belge varsa portal yedek okumayı kullanır.',
 }
 
 
@@ -31,9 +32,11 @@ class Panel:
         root.title('Ofis Bilgisayarı')
         root.configure(bg=PAPER, padx=24, pady=20)
         root.resizable(False, False)
-        for service in office.SERVICES:
+        self.services = office.list_services()
+        for service in self.services:
             self.add_row(service.key, service.title, service)
-        self.add_row('ocr', 'Belge okuma', None)
+        if office.READER not in self.services:
+            self.add_row('ocr', 'Belge okuma', None)
         self.footer = tk.Label(root, text='Kontrol ediliyor...', bg=PAPER, fg=MUTED, font=(FONT, 9), anchor='w')
         self.footer.pack(fill='x', pady=(12, 0))
         root.after(100, self.drain)
@@ -72,8 +75,8 @@ class Panel:
         try:
             now = datetime.now()
             processes = office.list_processes()
-            states = {service.key: office.read_service(service, processes, now) for service in office.SERVICES}
-            states['ocr'] = office.read_ocr(processes)
+            states = {service.key: office.read_service(service, processes, now) for service in self.services}
+            states.setdefault('ocr', office.read_ocr(processes))
             self.results.put(lambda: self.show(states, now))
         except Exception:
             self.results.put(lambda: self.footer.configure(text='Durum okunamadı. Birazdan yeniden denenecek.', fg=COLORS['stopped']))

@@ -49,7 +49,13 @@ class OcrEngine:
 
     def read(self, content: bytes) -> tuple[str, int]:
         """Return (text of page 1, page count). Nothing is written to disk."""
+        lines, page_count = self.read_lines(content)
+        return '\n'.join(line[0] for line in lines), page_count
+
+    def read_lines(self, content: bytes) -> tuple[list[tuple[str, int, int, int, int]], int]:
+        """Return (page 1 lines as text, left, top, right, bottom; page count). Nothing is written to disk."""
         import numpy
         image, page_count = read_first_page(content)
         pixels = numpy.array(image)[:, :, ::-1].copy()
-        return '\n'.join(line for page in self._pipeline.predict(pixels) for line in page['rec_texts']), page_count
+        return [(text, *(int(value) for value in box)) for page in self._pipeline.predict(pixels)
+                for text, box in zip(page['rec_texts'], page['rec_boxes'])], page_count

@@ -105,3 +105,29 @@ test('a successful Azure read does not use the Google allowance', async (context
     assert.equal(calls.length, 1);
     assert.equal(new URL(calls[0].url).hostname, 'azure.test');
 });
+
+test('the office PC is asked first; Google is used only when it cannot answer', async (context) => {
+    const calls = mockProviders(context);
+    context.mock.method(console, 'log', () => {});
+    const answers = [{ status: 'ok', lines: [['YEREL', 0, 0, 50, 10]] }, { status: 'offline' }];
+    const environment = await createEnvironment({ OFFICE_OCR_READ: 'first', OFFICE_OCR: { read: async () => answers.shift() } });
+
+    const local = await (await postOcr(environment)).json();
+    assert.equal(local.responses[0].textAnnotations[0].description, 'YEREL');
+    assert.equal(calls.length, 0);
+    assert.deepEqual((await (await postOcr(environment)).json()).responses, OCR_RESULT.responses);
+    assert.equal(calls.length, 1);
+});
+
+test('office-only mode never calls Google, and an unset mode never calls the office PC', async (context) => {
+    const calls = mockProviders(context);
+    context.mock.method(console, 'log', () => {});
+    let officeReads = 0;
+    const OFFICE_OCR = { read: async () => { officeReads += 1; return { status: 'offline' }; } };
+    const blocked = await postOcr(await createEnvironment({ OFFICE_OCR_READ: 'only', OFFICE_OCR }));
+    assert.equal(blocked.status, 503);
+    assert.equal(calls.length, 0);
+    assert.equal(officeReads, 1);
+    assert.equal((await postOcr(await createEnvironment({ OFFICE_OCR }))).status, 200);
+    assert.equal(officeReads, 1);
+});
