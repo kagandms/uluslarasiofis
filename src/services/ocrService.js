@@ -7,7 +7,6 @@ const OCR_TIMEOUT_MS = 60000;
 export async function runOCR(sourceCanvas) {
     try {
         // Canvas üzerinden Blob oluştur (Base64'ten %33 daha ufak payload)
-        // Azure JPEG formatını sorunsuz desteklediği için image/jpeg kullanıyoruz
         const blob = await encodeOcrCanvas(sourceCanvas);
         
         const controller = new AbortController();

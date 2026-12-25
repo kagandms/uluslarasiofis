@@ -460,8 +460,8 @@ test('wrangler.jsonc and runtime-secret-metadata.mjs declare matching Telegram c
     assert.equal(wrangler.env.production.secrets.required.includes('TELEGRAM_WEBHOOK_SECRET'), false);
 
     const allExpectedSecrets = [
-        'APPS_SCRIPT_API_KEY', 'APPS_SCRIPT_URL', 'AZURE_VISION_ENDPOINT', 'AZURE_VISION_KEY',
-        'D1_ANALYTICS_API_TOKEN', 'GOOGLE_VISION_API_KEY',
+        'APPS_SCRIPT_API_KEY', 'APPS_SCRIPT_URL',
+        'D1_ANALYTICS_API_TOKEN',
         'PRINTER_SECRET', 'PRINT_R2_ACCESS_KEY_ID', 'PRINT_R2_SECRET_ACCESS_KEY',
         'R2_ACCESS_KEY_ID', 'R2_ACCOUNT_ID', 'R2_SECRET_ACCESS_KEY',
         'REFERENCE_MAIL_ENDPOINT', 'REFERENCE_MAIL_TOKEN',

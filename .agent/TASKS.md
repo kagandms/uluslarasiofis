@@ -27,4 +27,4 @@
 - [x] Instant reading link: `/api/ocr` can use the office PC first, off by default, same branch (`docs/office-ocr-link.md`, 2026-12-25).
 - [x] Relay deployed, office PC connected, real passports and forms tried (2026-12-25).
 - [x] `OFFICE_OCR` and `OFFICE_OCR_READ=only` added in the dashboard, migration `0056` applied (2026-12-25).
-- [ ] After a trouble-free period, remove the Google/Azure code and secrets (and the reviewed secret list).
+- [x] Google/Azure code and secrets removed (2026-12-25, owner's request).

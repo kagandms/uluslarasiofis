@@ -1,12 +1,7 @@
-// `only` waits slightly longer than the link's own limit; `first` must leave time for the backup reader.
-const READ_LIMIT_MS = { only: 52_000, first: 22_000 };
+// Slightly longer than the link's own limit, so the link normally answers first.
+const READ_LIMIT_MS = 52_000;
 const MAX_LINES = 3000;
 const MAX_LINE_CHARS = 1000;
-
-/** @param {object} environment Worker bindings. @returns {'off'|'first'|'only'} `first` keeps the cloud reader as backup. */
-export function readOfficeOcrMode(environment) {
-    return ['first', 'only'].includes(environment.OFFICE_OCR_READ) && environment.OFFICE_OCR ? environment.OFFICE_OCR_READ : 'off';
-}
 
 function isLine(line) {
     return Array.isArray(line) && line.length === 5 && typeof line[0] === 'string' && line[0].length <= MAX_LINE_CHARS
@@ -34,19 +29,18 @@ export function toTextAnnotations(lines) {
 }
 
 /**
- * Reads one page on the office PC. Returns null when it is off or unreachable. A page without text is null in `first`,
- * so the backup can try it, and an empty result in `only`.
+ * Reads one page on the office PC. Returns null when reading is off or the PC cannot answer; a page without text is an
+ * empty result. `OFFICE_OCR_READ` must be `only`; any other value switches reading off.
  * Logs only the outcome and duration, never page content.
  */
-export async function readOnOfficePc(imageBytes, environment, { limitMs } = {}) {
-    const mode = readOfficeOcrMode(environment);
-    if (mode === 'off') return null;
+export async function readOnOfficePc(imageBytes, environment, { limitMs = READ_LIMIT_MS } = {}) {
+    if (environment.OFFICE_OCR_READ !== 'only' || !environment.OFFICE_OCR) return null;
     const startedAt = Date.now();
     let status = 'failed';
     let lines = [];
     let timer;
     try {
-        const limit = new Promise((resolve) => { timer = setTimeout(() => resolve({ status: 'timeout' }), limitMs ?? READ_LIMIT_MS[mode]); });
+        const limit = new Promise((resolve) => { timer = setTimeout(() => resolve({ status: 'timeout' }), limitMs); });
         const result = await Promise.race([environment.OFFICE_OCR.read(imageBytes), limit]);
         status = String(result?.status || 'failed');
         if (status === 'ok') {
@@ -60,6 +54,6 @@ export async function readOnOfficePc(imageBytes, environment, { limitMs } = {}) 
         clearTimeout(timer);
     }
     console.log(JSON.stringify({ event: 'office_ocr_read', status, duration_ms: Date.now() - startedAt }));
-    if (status === 'empty' && mode === 'only') return { responses: [{ textAnnotations: [] }] };
+    if (status === 'empty') return { responses: [{ textAnnotations: [] }] };
     return status === 'ok' ? toTextAnnotations(lines) : null;
 }

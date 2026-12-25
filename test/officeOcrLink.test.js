@@ -78,16 +78,16 @@ test('lines become proportional word boxes in the layout the parsers use', () =>
 test('the portal treats every unusable office answer as no answer', async (context) => {
     const logs = [];
     context.mock.method(console, 'log', (line) => logs.push(line));
-    const run = (read, mode = 'first') => readOnOfficePc(PAGE, { OFFICE_OCR_READ: mode, OFFICE_OCR: { read } }, { limitMs: 20 });
+    const run = (read, mode = 'only') => readOnOfficePc(PAGE, { OFFICE_OCR_READ: mode, OFFICE_OCR: { read } }, { limitMs: 20 });
     const ok = async () => ({ status: 'ok', lines: [['GİZLİ', 0, 0, 10, 10]] });
     assert.equal(await run(ok, 'off'), null);
-    assert.equal(await readOnOfficePc(PAGE, { OFFICE_OCR_READ: 'first' }), null);
+    assert.equal(await readOnOfficePc(PAGE, { OFFICE_OCR_READ: 'only' }), null);
     assert.equal(logs.length, 0);
     assert.ok(await run(ok));
-    assert.deepEqual(await run(async () => ({ status: 'ok', lines: [] }), 'only'), { responses: [{ textAnnotations: [] }] });
-    assert.equal(await run(async () => ({ status: 'ok', lines: null }), 'only'), null);
+    assert.deepEqual(await run(async () => ({ status: 'ok', lines: [] })), { responses: [{ textAnnotations: [] }] });
+    assert.equal(await run(async () => ({ status: 'ok', lines: null })), null);
     for (const read of [async () => ({ status: 'offline' }), async () => { throw new Error('GİZLİ'); }, () => new Promise(() => {}),
-        async () => ({ status: 'ok', lines: [] }), async () => ({ status: 'ok', lines: [['x', 'a', 0, 0, 0]] }), async () => null]) {
+        async () => ({ status: 'ok', lines: [['x', 'a', 0, 0, 0]] }), async () => null]) {
         assert.equal(await run(read), null);
     }
     assert.ok(logs.every((line) => !line.includes('GİZLİ')));

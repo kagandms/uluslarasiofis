@@ -63,7 +63,6 @@ Local `.dev.vars` can contain:
 - `STAFF_BOOTSTRAP_TOKEN` for local first-account bootstrap.
 - `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, and `R2_SECRET_ACCESS_KEY` for server-side local R2 signing. Leave them empty when capability signing is not needed.
 - `APPS_SCRIPT_URL` and `APPS_SCRIPT_API_KEY` for the existing tebligat proxy.
-- `AZURE_VISION_ENDPOINT`, `AZURE_VISION_KEY`, and `GOOGLE_VISION_API_KEY` for the staff OCR endpoint.
 
 `R2_BUCKET_NAME` is selected by the local or production Wrangler environment. It is a resource name, not a secret. The YKN extension manifest carries only the explicitly approved production portal origins.
 
