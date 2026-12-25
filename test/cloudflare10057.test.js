@@ -13,7 +13,7 @@ const deployments=id=>({deployments:[{created_on:'2026-10-16T06:00:00Z',versions
 const versions=id=>({items:[{id,number:2},{id:other,number:1}]});
 const config=JSON.parse(readFileSync(new URL('../wrangler.jsonc',import.meta.url),'utf8'));
 // Reviewed names only, synthetic type metadata. No runtime values are loaded.
-const names=['APPS_SCRIPT_API_KEY','APPS_SCRIPT_URL','AZURE_VISION_ENDPOINT','AZURE_VISION_KEY','D1_ANALYTICS_API_TOKEN','GOOGLE_VISION_API_KEY',
+const names=['APPS_SCRIPT_API_KEY','APPS_SCRIPT_URL','D1_ANALYTICS_API_TOKEN',
     'PRINTER_SECRET','PRINT_R2_ACCESS_KEY_ID','PRINT_R2_SECRET_ACCESS_KEY','R2_ACCESS_KEY_ID','R2_ACCOUNT_ID',
     'R2_SECRET_ACCESS_KEY','REFERENCE_MAIL_ENDPOINT','REFERENCE_MAIL_TOKEN','SCANNER_SECRET','STAFF_BOOTSTRAP_TOKEN',
     'STAFF_ROSTER_PIN',    'TELEGRAM_BOT_TOKEN','TELEGRAM_WEBHOOK_SECRET'];

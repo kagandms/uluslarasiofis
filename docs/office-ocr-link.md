@@ -1,6 +1,6 @@
 # Instant reading on the office PC
 
-Status (2026-12-25): the relay is deployed and the office PC is connected. The portal does not use them until the release that carries this file is published; that release reads on the office PC only (`only`).
+Status (2026-12-25): live. The office PC is the portal's only reader; the cloud readers (Google, Azure), their code and their secrets were removed at the owner's request.
 
 ## How it works
 
@@ -10,13 +10,8 @@ Status (2026-12-25): the relay is deployed and the office PC is connected. The p
 - Pages and text stay in memory. Logs hold only the outcome, a fixed reason code and the duration.
 - The relay is separate because the portal's release checks deliberately refuse Durable Object migrations.
 - One page is read at a time and up to 5 wait. The relay gives up after 50 seconds, because staff pages wait 60.
-- `first` waits 22 seconds, then continues with the cloud reader. A read served by the PC does not use the daily cloud allowance.
 
-| `OFFICE_OCR_READ` | Effect |
-|---|---|
-| not set, or no `OFFICE_OCR` binding | Cloud reader only (today) |
-| `first` | Office PC first, cloud reader as backup |
-| `only` | Office PC only; when it is off or busy, staff are asked to try again or type the data in |
+`OFFICE_OCR_READ` = `only` switches reading on; any other value, or no `OFFICE_OCR` binding, switches it off. When reading is off, or the PC is off or busy, staff are asked to try again or type the data in.
 
 ## Speed (office PC, 2026-12-25)
 
@@ -36,12 +31,11 @@ Read on the office PC in memory only and compared with the application record an
 2. On the office PC, install the engine with `setup-ocr.ps1` (see [local OCR](office-local-ocr.md)); run it again if it was installed before this change.
 3. The owner makes the secret there, as in step D1 of the [setup runbook](office-pc-migration-runbook-2026-12-07.md), but in the file `ocr-link.secret` and with `npx wrangler secret put OFFICE_OCR_SECRET --config workers/office-ocr/wrangler.jsonc`.
 4. Start `scripts\scanner\TopkapiOkuma.vbs`. With the secret file present, the [office panel](office-panel.md) shows this program, can restart it, and its 5-minute task starts it after a reboot.
-5. The portal release keeps live settings and never adds them, so first add both to the `goc` Worker in the Cloudflare dashboard, exactly as in `wrangler.jsonc`: service binding `OFFICE_OCR` → `goc-okuma`, entrypoint `PortalEntrypoint`, and text variable `OFFICE_OCR_READ` = `only`. The current code ignores them. `scripts/ci/worker-settings.mjs` stops every release while they are missing or different.
-6. Release with the full path ([manual-production-release.md](manual-production-release.md)); migration `0056` comes before the code.
+5. The `goc` Worker needs the service binding `OFFICE_OCR` → `goc-okuma`, entrypoint `PortalEntrypoint`, and the text variable `OFFICE_OCR_READ` = `only`, exactly as in `wrangler.jsonc`. The release keeps live settings and never adds them; `scripts/ci/worker-settings.mjs` stops it while they are missing or different.
 
-Back to the cloud reader: set `OFFICE_OCR_READ` to `first` or `off` in the dashboard (takes effect without a release), then make the same change in `wrangler.jsonc`. Keep the cloud reader's secret until the office PC has worked alone for a while. To stop the PC side, move `ocr-link.secret` away and end the program.
+There is no cloud fallback. If the office PC is lost for long, install the engine on another PC with steps 2-4; the relay keeps one connection, the latest. To stop the PC side, move `ocr-link.secret` away and end the program.
 
 ## Checks
 
-`node --test test/officeOcrLink.test.js test/officeOcrRelay.test.js test/ocrProviderGuard.test.js` (the second runs the relay in the local Worker runtime) and `python -B -m unittest discover -s test/scanner`.
+`node --test test/officeOcrLink.test.js test/officeOcrRelay.test.js test/ocrRoute.test.js` (the second runs the relay in the local Worker runtime) and `python -B -m unittest discover -s test/scanner`.
 `ocr-link.log` on the PC: `link_connected`, `read_ok`, `read_failed`, and `link_failed` with the [scanner's reason codes](office-local-ocr.md#scanner-log-reasons).

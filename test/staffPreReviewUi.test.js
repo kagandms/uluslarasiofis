@@ -505,7 +505,7 @@ test('runTwoStageApplicationPreReview returns a clean Stage 1 result with 0 OCR 
     assert.equal(ocrCalls.length, 0);
 });
 
-test('runTwoStageApplicationPreReview runs Azure OCR Stage 2 on a scanned PDF when Stage 1 is high_risk and returns Stage 2', async () => {
+test('runTwoStageApplicationPreReview runs OCR Stage 2 on a scanned PDF when Stage 1 is high_risk and returns Stage 2', async () => {
     // A one-page residence form is high_risk on page count alone; its unreadable first page is the scanned OCR candidate.
     const ocrCalls = [];
     const { input } = createRunnerInput({
@@ -1432,7 +1432,7 @@ test('background Ön Kontrol starts on any staff screen without opening the queu
     assert.equal(root.querySelector('.staff-batch-pre-review-status'), null);
 });
 
-test('recognizePageText queues Azure OCR calls one at a time and retries a 429 answer once', async (context) => {
+test('recognizePageText queues OCR calls one at a time and retries a 429 answer once', async (context) => {
     const originalFetch = globalThis.fetch;
     context.after(() => { globalThis.fetch = originalFetch; });
     const script = new Map([['page-a', [429, 200]], ['page-b', [200]]]);

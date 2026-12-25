@@ -10,7 +10,7 @@ export const MAX_OCR_PAGES_PER_RUN = 3;
 export const OCR_PRIORITY_CODES = Object.freeze(['residence_application_form', 'student_certificate', 'residence_permit_fee', 'health_insurance']);
 /**
  * High-risk text-layer flags that can stem from a garbled embedded scanner OCR layer on page 1.
- * When a priority PDF has a text layer yet raises one of these flags, Stage 2 re-reads page 1 via Azure OCR.
+ * When a priority PDF has a text layer yet raises one of these flags, Stage 2 re-reads page 1 via OCR.
  */
 const TEXT_RETRY_FLAG_CODES = Object.freeze(new Set([
     'registration_number_missing',
@@ -110,10 +110,10 @@ function readOcrText(payload) {
         || '';
 }
 
-/** Azure F0 rate-limit (429) and overload (503) answers get one retry after this delay. */
+/** Rate-limit (429) and busy or offline (503) answers get one retry after this delay. */
 const OCR_RETRY_DELAY_MS = 3000;
 const OCR_RETRYABLE_STATUSES = Object.freeze([429, 503]);
-// Tab-wide chain: parallel Stage 1 workers queue their OCR calls here so Azure never sees a burst from one tab.
+// Tab-wide chain: parallel Stage 1 workers queue their OCR calls here so the office PC never sees a burst from one tab.
 let ocrCallChain = Promise.resolve();
 
 function enqueueOcrCall(task) {
@@ -552,7 +552,7 @@ export async function runApplicationPreReview({
 
 /**
  * Two-stage Ön Kontrol. Every document is read once: Stage 1 runs the rules on browser-side text only (0 OCR calls).
- * Stage 2 (Azure OCR) runs only when Stage 1 is warning or high_risk and the OCR budget is non-zero; it reopens just the
+ * Stage 2 (OCR) runs only when Stage 1 is warning or high_risk and the OCR budget is non-zero; it reopens just the
  * retained OCR candidates from their bytes, without downloading anything again. A transient Stage 2 failure keeps Stage 1.
  * The returned result is the final one: Stage 2 when it ran and succeeded, otherwise Stage 1.
  *

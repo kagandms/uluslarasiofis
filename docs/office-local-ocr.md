@@ -43,7 +43,7 @@ portal switch is off or the connection failed; `ocr_failed code=unreadable` mean
 
 ## Turn off
 
-Run the script with `-Disable` and restart the scanner. Google OCR and Ön Kontrol are unchanged by this feature.
+Run the script with `-Disable` and restart the scanner. `/api/ocr` and Ön Kontrol are unchanged by this feature.
 
 ## Scanner log reasons
 
