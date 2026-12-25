@@ -44,7 +44,7 @@ test('a page travels from the portal to the office PC and back through the real 
         const frame = new Uint8Array(event.data instanceof Blob ? await event.data.arrayBuffer() : event.data);
         webSocket.send(JSON.stringify({ id: new TextDecoder().decode(frame.subarray(0, 36)), ok: true, lines: [[`B${frame.length - 36}`, 0, 0, 9, 9]] }));
     });
-    const result = await readOnOfficePc(page, { OFFICE_OCR_READ: 'first', OFFICE_OCR: { read } });
+    const result = await readOnOfficePc(page, { OFFICE_OCR_READ: 'only', OFFICE_OCR: { read } });
     assert.equal(result.responses[0].textAnnotations[0].description, 'B2000000');
 
     webSocket.close(1000, 'done');

@@ -389,6 +389,18 @@ The code-only baseline advanced to `f689b945691bdd5e588ecbe0891a5d3ba00af886` (t
 binding and the variable). Secrets and cron triggers did not change. Validation status: the baseline records the reviewed
 source boundary only; it does not prove live artifact equality or rollback safety.
 
+## Cloud reader removal evidence
+
+Dated 25 December 2026. The owner asked, in the session conversation, to remove the Google and Azure readers and their keys now
+that the office PC is the only reader. The runtime secrets `AZURE_VISION_ENDPOINT`, `AZURE_VISION_KEY` and
+`GOOGLE_VISION_API_KEY` leave the reviewed list (16 names remain) and are deleted from the live `goc` Worker right before the
+release that carries this section. The live code already ran with `OFFICE_OCR_READ` = `only`, so it did not use them. No
+secret value was read or recorded. Migrations, `wrangler.jsonc` and cron triggers did not change.
+
+The code-only baseline advanced to `705ed07a9e366933d1f819b64f6ff03d3cbb6e1b` (the reviewed source with the shorter list).
+Validation status: the baseline records the reviewed source boundary only; it does not prove live artifact equality or
+rollback safety. A rollback to an older version cannot read with a cloud service any more.
+
 ## Workers AI binding (chatbot)
 
 Dated 2026-11-23. The Workers AI binding (`AI`) is **not** created or updated by the release
