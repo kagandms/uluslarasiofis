@@ -30,7 +30,7 @@ For the component map, document status, and generated-output handling, see the [
 - `/yetkili/` serves the staff application. Staff APIs require the configured shared D1 account and an opaque `staff_session` cookie. Individual staff management and application assignment are not part of the runtime model.
 - `/api/*` is handled by the Cloudflare Worker.
 
-The authenticated staff page keeps the existing YKN, Kapak Hazırla, Tebliğ Bul, and application-review workspaces. Belgeler provides the nine static office PDFs with search, category filters, preview, and download controls.
+The authenticated staff page keeps the existing YKN, Tebliğ Bul, and application-review workspaces. Belgeler provides the nine static office PDFs with search, category filters, preview, and download controls.
 
 ## Local development
 

@@ -86,43 +86,8 @@ try {
     });
     await missingAssetPage.close();
     assert.equal(missingAsset, true);
-    const cover = await page.evaluate(async () => {
-        const { getDocumentHtml } = await import('/src/services/pdfGenerator.js');
-        const { prepareDocumentLogos } = await import('/src/services/document-logo-loader.js');
-        const html2canvas = (await import('/node_modules/html2canvas/dist/html2canvas.esm.js')).default;
-        const root = document.querySelector('main');
-        root.innerHTML = getDocumentHtml('SYNTHETIC', '12.10.2026', '', 'SYNTHETIC', 'Synthetic', 'Student', 'TEST', '01.01.2000', 'İstanbul', 'TEST', 'TEST', 2026, '19.10.2026');
-        await prepareDocumentLogos(root);
-        const canvas = await html2canvas(root.querySelector('#pdf-canvas-content'), { scale: 2, logging: false });
-        return { png: canvas.toDataURL('image/png'), logos: [...root.querySelectorAll('img')].map(image => image.naturalWidth) };
-    });
-    assert.ok(cover.logos.every(width => width > 0));
-    const coverPdf = await PDFDocument.create();
-    const coverImage = await coverPdf.embedPng(cover.png);
-    coverPdf.addPage([595.28, 841.89]).drawImage(coverImage, { x: 0, y: 0, width: 595.28, height: 841.89 });
-    await writeFile(resolve(outputDirectory, 'cover-synthetic.pdf'), await coverPdf.save());
-    await writeFile(resolve(outputDirectory, 'cover-synthetic.png'), Buffer.from(cover.png.split(',')[1], 'base64'));
-    const coverPrint = await page.evaluate(async () => {
-        const { printDocument } = await import('/src/services/pdfGenerator.js');
-        const wrapper = document.createElement('form');
-        for (const [field, value] of [['adi', 'Synthetic'], ['soyadi', 'Student'], ['pasaport-no', 'SYNTHETIC'], ['teslim-tarihi', '12.10.2026']]) {
-            const input = document.createElement('input'); input.dataset.field = field; input.value = value; wrapper.append(input);
-        }
-        document.body.append(wrapper);
-        const button = document.createElement('button'); button.textContent = 'Kapak Yazdır';
-        const printArea = document.createElement('div'); printArea.id = 'print-area'; document.body.append(printArea);
-        let printCalls = 0; let decodedAtPrint = false;
-        window.print = () => { printCalls++; decodedAtPrint = [...printArea.querySelectorAll('img')].every(image => image.naturalWidth > 0 && image.src.startsWith('data:')); };
-        await printDocument(button, wrapper);
-        const original = window.fetch;
-        window.fetch = async (...args) => String(args[0]).includes('goc_logo.png') ? new Response('', { status: 404 }) : original(...args);
-        try { await printDocument(button, wrapper); }
-        finally { window.fetch = original; }
-        return { printCalls, decodedAtPrint, restoredButton: button.textContent === 'Kapak Yazdır' };
-    });
-    assert.deepEqual(coverPrint, { printCalls: 1, decodedAtPrint: true, restoredButton: true });
     assert.equal(fontRequests, 2, 'Repeated receipts must reuse the two loaded font faces');
-    await writeFile(resolve(outputDirectory, 'render-results.json'), JSON.stringify({ fontRequests, results, missingAssetFailsClosed: missingAsset, coverLogosDecoded: cover.logos, coverPrint }, null, 2));
+    await writeFile(resolve(outputDirectory, 'render-results.json'), JSON.stringify({ fontRequests, results, missingAssetFailsClosed: missingAsset }, null, 2));
 } finally {
     await browser.close();
     await server.close();

@@ -1,6 +1,6 @@
 # Kapak Hazırla ekranını kaldırma planı
 
-Durum: plan; kod değişmedi. Dal: `agent/kapak-kaldirma` (`production` üzerinden). Okuma değişikliğinden (`agent/yerel-ocr`) sonra ve ayrı yayınlanır.
+Durum (2026-12-25): uygulandı ve denetlendi; yayınlanmadı. Dal: `agent/kapak-kaldirma` (`production` üzerinden). Okuma değişikliğinden (`agent/yerel-ocr`) sonra ve ayrı yayınlanır.
 
 ## Sonuç
 
@@ -34,7 +34,7 @@ Kapak Hazırla ekranı, düğmeleri ve yalnız ona ait kod gider. YKN, başvurul
 
 ## Tarayıcıda kalan veriler
 
-Kapak geçmişi, çöp kutusu ve taslak (`ikamet-history`, `ikamet-history-trash`, `ikamet_draft`) sunucuda değil, ofis tarayıcılarında durur ve öğrenci bilgisi içerir. Ekran gidince 30 günlük temizlik de çalışmaz. Öneri: yetkili sayfası ilk açılışta bu üç anahtarı siler; `theme` kalır. Silme geri alınamaz, bu yüzden **sahibin onayı** gerekir ve yayından önce personel uyarılır.
+Kapak geçmişi, çöp kutusu ve taslak (`ikamet-history`, `ikamet-history-trash`, `ikamet_draft`) sunucuda değil, ofis tarayıcılarında durur ve öğrenci bilgisi içerir. Ekran gidince 30 günlük temizlik de çalışmaz. Öneri: yetkili sayfası ilk açılışta bu üç anahtarı siler; `theme` kalır. Silme geri alınamaz, sahip 2026-12-25 tarihinde onayladı; yayından önce personel uyarılır.
 
 ## Uygulama: Opus 5.6, orta düzey alt ajanlar
 
