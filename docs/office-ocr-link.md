@@ -22,6 +22,14 @@ Status (2026-12-25): the relay is deployed and the office PC is connected. The p
 
 Before the current engine settings, real passports took 4-7 seconds and scanned forms 10-12 seconds end to end. Reading lines one by one on all processors then cut a dense synthetic page from 9.3 to 4.8 seconds at the same accuracy (99.8% of words). Five real forms went from 11.3 to 9.0 seconds on average; the power mode changed in between. Do not lower the detection resolution: small text dropped from 99% to 95%.
 
+## Accuracy (296 real pages of 16 document types, 2026-12-25)
+
+Read on the office PC in memory only and compared with the application record and, where the PDF had one, its own text.
+
+- Every page was answered. Pages with their own text (certificates, fee receipts, insurance): words and numbers matched completely; the dense residence form 94% of words and all numbers. The pre-check raised the same warnings as with the original text in every case.
+- Residence form: the valid application number was found on 36 of the first 37 forms; the other upload was not a form. The name fields that differed from the record were read correctly; the form itself said something else.
+- Weak point found: pages the direction model turned the wrong way. The engine now checks its own confidence and tries the other directions (one such receipt went from 238 to 984 characters). Upright pages are not slower.
+
 ## Turn on (owner approval for each step)
 
 1. Deploy the relay from the repository root: `npx wrangler deploy --config workers/office-ocr/wrangler.jsonc`. It refuses every connection until its secret exists.
