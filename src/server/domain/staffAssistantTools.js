@@ -38,7 +38,6 @@ const YOKSIS_STATUS_CATEGORIES = Object.freeze([
 
 const VIEW_LABELS = Object.freeze({
     applications: 'Başvurular',
-    cover: 'Kapak',
     documents: 'Belgeler',
     inquiries: 'Gelen Sorular',
     physical: 'Fiziki Başvurular',
