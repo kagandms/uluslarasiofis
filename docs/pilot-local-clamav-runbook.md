@@ -122,7 +122,7 @@ Foreground Ctrl-C/SIGTERM ile durdurun; restart aynı komuttur. İmza güncellem
 
 Clean adayları ayrı 20 saniyelik child parser ile doğrulanır: strict, şifresiz 1–500 sayfa PDF; gerçekten decode edilen JPEG/PNG/WebP, tek frame ve <=25 milyon piksel. Şifreli, malformed, çözümlenemeyen, limit aşan veya parse timeout içeriği `failed` olur. Bunlar otomatik yeniden denemelerde de düzelmiyorsa öğrenciye ofisin uygun resubmission akışı gerekir. Engine zararlı imzası bulursa `unsafe`; bu, insan belge onayı değildir.
 
-Runner belgeyi yalnız özel `tmp/job-*` 0700 dizininde `document` 0600 adıyla işlem süresince tutar. Normal başarı/hata/timeout sonunda siler. Process crash kalıntıları başlangıçta ve döngüde, yalnız `job-*` ve bir saatten eskiyse silinir; taze başka runner işleri korunur. Mac uzun süre kapalı kalırsa bu temizlik restart'a kadar gerçekleşmez. Disk arşivi/otomatik quarantine oluşturulmaz. İçerik, kişisel filename veya ham ClamAV/parser diagnostics log'a gitmez. Gerçek öğrenci belgesi public tarama hizmetine gönderilmedi.
+Runner belgeyi yalnız özel `tmp/job-*` 0700 dizininde `document` 0600 adıyla işlem süresince tutar. Normal başarı/hata/timeout sonunda siler. Process crash kalıntıları başlangıçta ve döngüde, yalnız `job-*` ve bir saatten eskiyse silinir; taze başka runner işleri korunur. Mac uzun süre kapalı kalırsa bu temizlik restart'a kadar gerçekleşmez. Disk arşivi/otomatik quarantine oluşturulmaz. İçerik, kişisel filename veya ham ClamAV/parser diagnostics log'a gitmez; yalnız sabit sebep kodları ve ClamAV kural adı yazılır ([sebep listesi](office-local-ocr.md#scanner-log-reasons)). Gerçek öğrenci belgesi public tarama hizmetine gönderilmedi.
 
 ## Operatör müdahalesi / secret rotation
 

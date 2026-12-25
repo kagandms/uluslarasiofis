@@ -22,7 +22,7 @@ from ocr_engine import ENGINE_ID as OCR_ENGINE_ID
 from scanner_config import ScannerConfig, load_config
 from scanner_engine import EngineHealth, POLICY_VERSION, ScanVerdict, read_engine_health, scan_document
 from scanner_job import ScanJob, parse_job
-from scanner_transport import Download, ScannerTransport
+from scanner_transport import Download, ScannerTransport, describe_failure
 
 LOGGER = logging.getLogger(__name__)
 STOP_EVENT = threading.Event()
@@ -102,8 +102,8 @@ def execute_job(config: ScannerConfig, transport: ScannerTransport, job: ScanJob
         return JobEvidence(health, ScanVerdict('failed', health.health), None)
     try:
         download = transport.download(job)
-    except Exception:
-        LOGGER.warning('job_failed code=download_failed')
+    except Exception as error:
+        LOGGER.warning('job_failed code=download_failed reason=%s', describe_failure(error))
         return JobEvidence(health, ScanVerdict('failed', 'download_failed'), None)
     with tempfile.TemporaryDirectory(prefix='job-', dir=config.state_directory / 'tmp') as directory:
         document_path = Path(directory) / 'document'
@@ -127,12 +127,13 @@ def update_signatures(config: ScannerConfig) -> bool:
         completed = subprocess.run([config.freshclam, f'--config-file={config.freshclam_config}'],
             capture_output=True, text=True, timeout=180, check=False)
         if completed.returncode != 0 or 'ERROR' in completed.stdout or 'ERROR' in completed.stderr:
-            LOGGER.warning('signature_update_failed')
+            LOGGER.warning('signature_update_failed reason=freshclam_exit_%d', completed.returncode)
             return False
         LOGGER.info('signature_update_complete')
         return True
-    except (OSError, subprocess.TimeoutExpired):
-        LOGGER.warning('signature_update_failed')
+    except (OSError, subprocess.TimeoutExpired) as error:
+        LOGGER.warning('signature_update_failed reason=%s',
+            'timeout' if isinstance(error, subprocess.TimeoutExpired) else 'engine_unavailable')
         return False
 
 
@@ -177,8 +178,8 @@ def run_ocr(config: ScannerConfig, transport: ScannerTransport, ocr: OcrClient, 
         transport.request(f'jobs/{job.id}/ocr', {'runner_id': config.runner_id, 'sha256': download.sha256,
             'engine': OCR_ENGINE_ID, 'page_count': page_count, 'text': text[:MAX_OCR_TEXT_CHARS]})
         LOGGER.info('ocr_recorded')
-    except Exception:
-        LOGGER.warning('ocr_failed code=not_recorded')
+    except Exception as error:
+        LOGGER.warning('ocr_failed code=not_recorded reason=%s', describe_failure(error))
 
 
 def _select_poll_seconds(config: ScannerConfig, last_job_at: float | None, now: float) -> int:
@@ -236,8 +237,8 @@ def run_loop(
                 run_ocr(config, transport, ocr, *pending_ocr.popleft())
                 continue
             event.wait(_select_poll_seconds(config, last_job_at, now_fn()))
-        except Exception:
-            LOGGER.warning('runner_iteration_failed; lease_retry_remains_in_D1')
+        except Exception as error:
+            LOGGER.warning('runner_iteration_failed; lease_retry_remains_in_D1 reason=%s', describe_failure(error))
             event.wait(_select_poll_seconds(config, last_job_at, now_fn()))
 
 

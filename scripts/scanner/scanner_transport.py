@@ -3,9 +3,13 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
+import socket
 import ssl
 from dataclasses import dataclass
+from http.client import HTTPException
 from typing import Mapping
+from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
 from scanner_config import ScannerConfig
@@ -31,6 +35,34 @@ def verify_download(content: bytes, expected_size: int, expected_hash: str) -> N
         raise ValueError('content_mismatch')
     if not hmac.compare_digest(hashlib.sha256(content).hexdigest(), expected_hash):
         raise ValueError('content_mismatch')
+
+
+HTTP_REASONS = {401: 'auth_rejected', 409: 'lease_expired', 429: 'rate_limited'}
+OWN_REASONS = ('redirect_rejected', 'response_too_large', 'content_mismatch')
+
+
+def describe_failure(error: BaseException) -> str:
+    """Name a failure with a fixed safe code; never returns the message, address, path or credential."""
+    if isinstance(error, HTTPError):
+        return HTTP_REASONS.get(error.code, f'http_{int(error.code)}')
+    if isinstance(error, URLError):
+        # The request never got an answer, so any other operating system error here is a network one.
+        inner = describe_failure(error.reason) if isinstance(error.reason, BaseException) else 'connection_failed'
+        return 'connection_failed' if inner == 'local_file_error' else inner
+    if isinstance(error, socket.gaierror):
+        return 'dns_failed'
+    if isinstance(error, TimeoutError):
+        return 'timeout'
+    if isinstance(error, ssl.SSLError):
+        return 'tls_failed'
+    if isinstance(error, (ConnectionError, HTTPException)):
+        return 'connection_failed'
+    if isinstance(error, ValueError):
+        return str(error) if str(error) in OWN_REASONS else 'invalid_response'
+    if isinstance(error, OSError):
+        return 'local_file_error'
+    return 'unexpected_' + re.sub(r'\W', '', type(error).__name__, flags=re.ASCII)[:40]
+
 
 class ScannerTransport:
     def __init__(self, config: ScannerConfig) -> None:

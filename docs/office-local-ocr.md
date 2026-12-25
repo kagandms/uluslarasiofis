@@ -44,3 +44,17 @@ portal switch is off or the connection failed; `ocr_failed code=unreadable` mean
 ## Turn off
 
 Run the script with `-Disable` and restart the scanner. Google OCR and Ön Kontrol are unchanged by this feature.
+
+## Scanner log reasons
+
+Warnings end with `reason=`. The value is a fixed code or a ClamAV rule name; it never holds a message, address, file name or secret.
+
+| Reason | Meaning |
+|---|---|
+| `dns_failed`, `connection_failed`, `timeout`, `tls_failed` | The portal could not be reached or the connection was cut |
+| `auth_rejected` | The portal refused the scanner secret (`scanner.secret` and `SCANNER_SECRET` differ) |
+| `lease_expired` | The job was taken back or changed before the scanner finished |
+| `rate_limited`, `http_<code>` | The portal answered with this HTTP error |
+| `content_mismatch`, `invalid_response`, `response_too_large`, `redirect_rejected` | The answer was not the expected one |
+| `local_file_error`, `unexpected_<Type>` | A problem on the PC or in the scanner itself |
+| `Encrypted.*`, `Broken.*`, `Limits.*` (with `policy_blocked`) | The document is password protected, damaged, or over a scan limit |
