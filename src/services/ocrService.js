@@ -25,6 +25,8 @@ export async function runOCR(sourceCanvas) {
         }
 
         if (!response.ok) {
+            const reason = response.status === 503 ? (await response.json().catch(() => null))?.error?.message : '';
+            if (reason) throw new Error(reason);
             throw new Error(response.status === 500 ? 'Sunucu ayarları eksik veya tüm servisler başarısız oldu.' : `Sunucu Hatası: ${response.status}`);
         }
         const data = await response.json();

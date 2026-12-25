@@ -95,3 +95,48 @@ test('should prefer the value located right of the registration label over barco
 function createWord(text, x0, y0, x1, y1) {
     return { text, bbox: { x0, y0, x1, y1 }, confidence: 1 };
 }
+
+/** Lays out the synthetic form table the way the office OCR returns it: [text, x, y]. */
+function buildFormWords(cells) {
+    return cells.map(([text, x, y]) => ({ text, bbox: { x0: x, y0: y, x1: x + text.length * 14, y1: y + 28 } }));
+}
+
+const FORM_TABLE = [
+    ['Uyruk', 110, 674], ['Kimlik', 190, 674], ['No', 280, 674], ['99123456789', 450, 686], ['Uyruğu', 880, 684], ['ÖRNEKİSTAN', 1130, 698],
+    ['Soyadı', 110, 724], ['ÖRNEK', 450, 742], ['Surname', 110, 750], ['Diğer', 880, 738], ['Uyruğu', 960, 738],
+    ['Adı', 110, 779], ['DENEME', 450, 793], ['KİŞİ', 560, 793], ['Name', 110, 804], ['Doğumdaki', 880, 791], ['Uyruğu', 1020, 791], ['ÖRNEKİSTAN', 1130, 803],
+    ['Önceki', 110, 831], ['Soyadı', 200, 831], ['Previous', 110, 857], ['Surname', 230, 857],
+    ['Baba', 110, 885], ['Adı', 180, 885], ['SENTETİK', 450, 899], ["Father's", 110, 910], ['Name', 230, 910]
+];
+
+function readNames(cells) {
+    const extracted = {};
+    extractFromCoordinates(buildFormWords(cells), extracted);
+    return [extracted.soyadi, extracted.adi];
+}
+
+const garble = (from, to) => FORM_TABLE.map(([text, x, y]) => [from.includes(`${text}@${y}`) ? to : text, x, y]);
+
+test('reads surname and first name from their table rows', () => {
+    assert.deepEqual(readNames(FORM_TABLE), ['ÖRNEK', 'DENEME KİŞİ']);
+});
+
+test('still reads the first name when OCR misread the "Adı / Name" label', () => {
+    assert.deepEqual(readNames(garble(['Adı@779', 'Name@804'], 'Jlarne')), ['ÖRNEK', 'DENEME KİŞİ']);
+});
+
+test('uses the remaining surname label when the Turkish label or "Önceki" was misread', () => {
+    assert.deepEqual(readNames(garble(['Soyadı@724', 'Adı@779'], 'Sqyxdl')), ['ÖRNEK', 'DENEME KİŞİ']);
+    assert.deepEqual(readNames(garble(['Önceki@831', 'Adı@779'], 'Qncekl')), ['ÖRNEK', 'DENEME KİŞİ']);
+});
+
+test('does not take another row as the first name when the name cell is empty', () => {
+    const withoutName = FORM_TABLE.filter(([text]) => !['DENEME', 'KİŞİ'].includes(text));
+    assert.notEqual(readNames(withoutName)[1], 'ÖRNEK');
+});
+
+test('accepts a registration number with a misread label only when the barcode confirms it', () => {
+    const read = (barcode) => extractApplicationNumberCandidates(`GCGM03-9${barcode}\nKavrt Numarasi\n2026-04-0644400\nTarih 01.02.2026`);
+    assert.deepEqual(read('2026040644400'), ['2026-04-0644400']);
+    assert.deepEqual(read('2026040644401'), []);
+});

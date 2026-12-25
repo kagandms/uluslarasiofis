@@ -368,3 +368,47 @@ test('extractPassportMetadata returns empty uyrukKimlikNo when missing or invali
     ].join('\n');
     assert.equal(extractPassportMetadata(textInvalidMrzOptional).uyrukKimlikNo, '');
 });
+
+/** Synthetic TD3 line: number X12345678, birth 2001-02-03, expiry 2030-05-19, all check digits valid. */
+function buildMrzLine({ number = 'X12345678', birth = '010203', expiry = '300519' } = {}) {
+    const digit = (value) => [...value].reduce((sum, character, index) => sum
+        + (/\d/.test(character) ? Number(character) : character === '<' ? 0 : character.charCodeAt(0) - 55) * [7, 3, 1][index % 3], 0) % 10;
+    return `${number}${digit(number)}UTO${birth}${digit(birth)}F${expiry}${digit(expiry)}<<<<<<<<<<<<<<<0`;
+}
+
+test('a verified machine line decides expiry when the label sits next to another cell', () => {
+    const text = `Date of expiry\n20.05.2025\nDate of issue\n19.05.2030\n03.02.2001\n${buildMrzLine()}`;
+    assert.deepEqual(extractPassportDatesFromText(text), { issueDate: '2025-05-20', expiryDate: '2030-05-19' });
+});
+
+test('issue date must lie whole years before a verified expiry', () => {
+    const text = `Date of issue\n07.11.2023\n20.05.2020\nDate of expiry\n19.05.2030\n${buildMrzLine()}`;
+    assert.equal(extractPassportDatesFromText(text).issueDate, '2020-05-20');
+});
+
+test('keeps the labelled issue date when no single other date fits', () => {
+    const text = `Date of issue\n07.11.2023\nDate of expiry\n19.05.2030\n${buildMrzLine()}`;
+    assert.deepEqual(extractPassportDatesFromText(text), { issueDate: '2023-11-07', expiryDate: '2030-05-19' });
+});
+
+test('a machine line with a wrong check digit does not overrule the labels', () => {
+    const broken = buildMrzLine().replace('300519', '300518');
+    const text = `Date of issue\n20.05.2021\nDate of expiry\n19.05.2031\n${broken}`;
+    assert.deepEqual(extractPassportDatesFromText(text), { issueDate: '2021-05-20', expiryDate: '2031-05-19' });
+});
+
+test('leaves the issue date empty when the only labelled date is older than any passport validity', () => {
+    const text = `Date of issue\n07.11.2012\nDate of expiry\n19.05.2030\n${buildMrzLine()}`;
+    assert.deepEqual(extractPassportDatesFromText(text), { issueDate: '', expiryDate: '2030-05-19' });
+});
+
+test('prefers a date that fills its own line over dates joined from neighbouring lines', () => {
+    const text = `Date of issue\n07.11.2023\n12\n19.05 2025\nNo 19.05.2027 A\nDate of expiry\n19.05.2030\n${buildMrzLine()}`;
+    assert.equal(extractPassportDatesFromText(text).issueDate, '2025-05-19');
+});
+
+test('ignores the machine line of a visa photographed on the same page', () => {
+    const visa = `V<UTOORNEK<<DENEME<<<<<<<<<<<<<<<<<<<<<<<<<<\n${buildMrzLine({ number: 'V87654321', expiry: '261231' })}`;
+    const passport = `P<UTOORNEK<<DENEME<<<<<<<<<<<<<<<<<<<<<<<<<<\n${buildMrzLine()}`;
+    assert.equal(extractPassportDatesFromText(`Date of issue\n19.05.2025\n${visa}\n${passport}`).expiryDate, '2030-05-19');
+});

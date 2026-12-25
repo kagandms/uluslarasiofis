@@ -55,6 +55,11 @@ if %ERRORLEVEL% neq 0 (
     python -m pip install -r scripts\scanner\requirements.txt
 )
 
+:: Optional local OCR: used only after setup-ocr.ps1 -Enable created the marker file
+if exist "%SCANNER_STATE_DIR%\ocr-enabled" (
+    set "SCANNER_OCR_PYTHON=%SCANNER_STATE_DIR%\ocr-venv\Scripts\python.exe"
+)
+
 :: Generate freshclam.conf if not present
 if not exist "%SCANNER_STATE_DIR%\freshclam.conf" (
     (

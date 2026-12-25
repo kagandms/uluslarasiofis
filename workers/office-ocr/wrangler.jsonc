@@ -1,0 +1,10 @@
+{
+  // Separate small Worker: it only joins the portal and the office PC. It has no database, bucket or portal secret.
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "goc-okuma",
+  "main": "./index.js",
+  "compatibility_date": "2026-09-28",
+  "workers_dev": true,
+  "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "OfficeOcrHub" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["OfficeOcrHub"] }]
+}

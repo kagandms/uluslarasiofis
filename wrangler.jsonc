@@ -79,8 +79,16 @@
         "TELEGRAM_BOT_USERNAME": "topkapiunigoc_bot",
         "MAIL_SENDER_ADDRESS": "bildirim@topkapiunigoc.com",
         "MAIL_REPLY_TO": "international.office.topkapi@topkapi.edu.tr",
-        "RESUBMISSION_MAIL_ENABLED": "true"
+        "RESUBMISSION_MAIL_ENABLED": "true",
+        "OFFICE_OCR_READ": "only"
       },
+      "services": [
+        {
+          "binding": "OFFICE_OCR",
+          "service": "goc-okuma",
+          "entrypoint": "PortalEntrypoint"
+        }
+      ],
       "send_email": [
         {
           "name": "EMAIL"
