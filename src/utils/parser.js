@@ -44,7 +44,24 @@ export function extractApplicationNumberCandidates(fullText) {
         }
     }
 
+    if (!candidates.size) {
+        const verified = findBarcodeVerifiedNumber(lines);
+        if (verified) candidates.add(verified);
+    }
+
     return [...candidates];
+}
+
+/**
+ * Finds the registration number without its label, for pages where OCR misread the label. The form repeats the same
+ * digits in its barcode text (GCGM03-9 + digits), so only a number confirmed there is accepted.
+ */
+function findBarcodeVerifiedNumber(lines) {
+    const barcodes = lines.join('\n').match(/\bGC[A-Z0-9]{2,6}\s*-\s*\d{14}(?!\d)/gi) || [];
+    const barcodeNumbers = barcodes.map((barcode) => barcode.replace(/\s/g, '').slice(-13));
+    const confirmed = lines.map(normalizeApplicationNumber)
+        .filter((number) => number && barcodeNumbers.includes(number.replace(/-/g, '')));
+    return new Set(confirmed).size === 1 ? confirmed[0] : '';
 }
 
 function extractApplicationNumberFromCoordinates(words) {
@@ -70,8 +87,70 @@ function extractApplicationNumberFromCoordinates(words) {
     return '';
 }
 
+const NAME_LETTERS = 'A-ZÇĞİÖŞÜa-zçğıöşü';
+const SURNAME_LABELS = [
+    // The English label sits half a row below the Turkish one.
+    { label: /^[(/]?soyad[ıi]?[:/)]?$/i, previous: /^[(/]?[öo]nceki$/i, rowOffset: 0 },
+    { label: /^[(/]?surname[:/)]?$/i, previous: /^[(/]?previous$/i, rowOffset: 0.5 }
+];
+const RIGHT_COLUMN_LABEL = /^[(/]?(?:uyru[gğ]u|nationality|di[gğ]er|other|citizenship|do[gğ]umdaki)$/i;
+
+const readCenterY = (word) => (word.bbox.y0 + word.bbox.y1) / 2;
+const isSameLine = (first, second) => Math.abs(readCenterY(first) - readCenterY(second))
+    < Math.max(first.bbox.y1 - first.bbox.y0, second.bbox.y1 - second.bbox.y0) * 0.6;
+
+/**
+ * Reads surname and first name by table row instead of by the "Adı / Name" label, which OCR often misreads.
+ * The residence form always lists Surname, Name, Previous Surname in this order, so the two surname labels fix the rows.
+ * @param {object[]} words OCR words with boxes. @returns {{adi: string, soyadi: string}|null} Null when the rows are not certain.
+ */
+function readNameRows(words) {
+    for (const { label, previous, rowOffset } of SURNAME_LABELS) {
+        const isPrevious = (word) => words.some((other) => previous.test(other.text)
+            && other.bbox.x0 < word.bbox.x0 && isSameLine(other, word));
+        const surnameLabels = words.filter((word) => label.test(word.text));
+        const first = surnameLabels.find((word) => !isPrevious(word));
+        if (!first) continue;
+        const second = [...surnameLabels.filter((word) => word !== first && word.bbox.x0 > first.bbox.x0),
+            ...words.filter((word) => previous.test(word.text))]
+            .filter((word) => readCenterY(word) > readCenterY(first))
+            .sort((a, b) => readCenterY(a) - readCenterY(b))[0];
+        if (!second) continue;
+
+        const rowHeight = (readCenterY(second) - readCenterY(first)) / 2;
+        const labelHeight = first.bbox.y1 - first.bbox.y0;
+        if (rowHeight < labelHeight || rowHeight > labelHeight * 5) continue;
+
+        const top = readCenterY(first) - rowOffset * rowHeight;
+        const readRow = (word) => (readCenterY(word) - top) / rowHeight;
+        const rightEdge = Math.min(...words.filter((word) => RIGHT_COLUMN_LABEL.test(word.text)
+            && word.bbox.x0 > first.bbox.x1 && readRow(word) > -2 && readRow(word) < 3).map((word) => word.bbox.x0));
+        if (!Number.isFinite(rightEdge)) continue;
+
+        const readCell = (from, to) => words
+            .filter((word) => word.bbox.x0 > first.bbox.x1 + labelHeight * 0.5 && word.bbox.x1 <= rightEdge
+                && readRow(word) >= from && readRow(word) < to)
+            .sort((a, b) => (isSameLine(a, b) ? a.bbox.x0 - b.bbox.x0 : readCenterY(a) - readCenterY(b)))
+            .map((word) => word.text.toLocaleUpperCase('tr-TR')
+                .replace(/0/g, 'O').replace(/1/g, 'I').replace(/5/g, 'S').replace(/8/g, 'B')
+                .replace(new RegExp(`[^${NAME_LETTERS}'-]`, 'g'), ''))
+            .filter((text) => new RegExp(`[${NAME_LETTERS}]`).test(text));
+        const surname = readCell(-0.25, 0.8);
+        const name = readCell(0.8, 1.8);
+        if (!surname.length || !name.length || surname.length > 5 || name.length > 5) continue;
+        return { adi: name.join(' '), soyadi: surname.join(' ') };
+    }
+    return null;
+}
+
 export function extractFromCoordinates(words, extracted) {
         if (!words || words.length === 0) return;
+
+        const nameRows = readNameRows(words);
+        if (nameRows) {
+            extracted.soyadi ||= nameRows.soyadi;
+            extracted.adi ||= nameRows.adi;
+        }
         
         // Yardımcı: iki kelime aynı hücrede/satırda mı?
         const sameRow = (label, word) => {
@@ -224,7 +303,8 @@ export function extractFromCoordinates(words, extracted) {
                 if (skip) continue;
                 
                 const values = findValueWordsForLabel(w);
-                if (values.length > 0) {
+                // The surname again means the search drifted into the row above.
+                if (values.length > 0 && values.join(' ') !== extracted.soyadi) {
                     extracted.adi = values.join(' ');
                     break;
                 }

@@ -374,6 +374,21 @@ The code-only baseline advanced to `67761741f4c2fc0ec035bb8ab4404e49579492a7` (t
 Validation status: the baseline records the reviewed source boundary only; it does not prove live artifact equality
 or rollback safety.
 
+## 0056 and office reading configuration evidence
+
+Dated 25 December 2026. Source: the owner approved, in the session conversation, taking the office PC reading live. Two
+settings were added to the live `goc` Worker in the Cloudflare dashboard (Production only): the service binding `OFFICE_OCR`
+to `goc-okuma`, entrypoint `PortalEntrypoint`, and the variable `OFFICE_OCR_READ` = `only`. The dashboard showed both after a
+reload; `wrangler.jsonc` declares the same values under `env.production`. `migrations/0056_document_ocr_facts.sql` (SHA-256
+`c51d7248626381646739110c308ed08c9c7ecaf78419a5699cf0f81b0017314a`) was applied to production D1 with
+`npm run db:migrate:production`; it was the only pending migration. A Time Travel bookmark was recorded before the apply
+(`0000092f-00003e39-0000514c-f23b9a159bfd1c4f85bf8612fb616fe8`). The migration only creates the table `document_ocr_facts`;
+no existing row was read or changed. Read-only checks afterwards: no pending migrations, the table exists and has 0 rows.
+
+The code-only baseline advanced to `f689b945691bdd5e588ecbe0891a5d3ba00af886` (the reviewed source that contains `0056`, the
+binding and the variable). Secrets and cron triggers did not change. Validation status: the baseline records the reviewed
+source boundary only; it does not prove live artifact equality or rollback safety.
+
 ## Workers AI binding (chatbot)
 
 Dated 2026-11-23. The Workers AI binding (`AI`) is **not** created or updated by the release

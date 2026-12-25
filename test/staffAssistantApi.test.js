@@ -301,6 +301,22 @@ test('rogue model tool calls (unknown tool or unknown argument key) are refused 
     assert.equal(p2.action, undefined);
 });
 
+test('"kapağı aç" is refused without an action, even when the model asks for the removed cover view', async () => {
+    const scripts = [
+        { response: '' },
+        { tool_calls: [{ name: 'navigate', arguments: { view: 'cover' } }] }
+    ];
+    for (const aiScript of scripts) {
+        const { environment } = await createFixture({ aiScript });
+        const response = await worker.fetch(createAssistantRequest({ message: 'kapağı aç' }), environment, {});
+        const payload = validateStaffAssistantResponse(await response.json());
+        assert.equal(response.status, 200);
+        assert.equal(payload.state, 'confused');
+        assert.equal(payload.action, undefined);
+        assert.match(payload.reply, /Ne yazık ki bu işlemi yapamam/u);
+    }
+});
+
 test('search_applications returns results block, never sends DB PII to model, and handles >5 pagination and empty results', async () => {
     const { database, fakeAi, environment } = await createFixture({
         aiScript: {

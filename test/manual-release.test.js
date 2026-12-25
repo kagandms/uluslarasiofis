@@ -167,6 +167,18 @@ test('a mail binding is accepted only when it is declared, single and of the rev
     assert.throws(()=>assertWorkerSettings({...settings,bindings:[...settings.bindings,{name:'EMAIL',type:'plain_text'}]},prod,'2026-09-28'));
     assert.throws(()=>assertWorkerSettings({...settings,bindings:settings.bindings.map(b=>b.name==='PRINT_ENABLED'?{...b,type:'send_email'}:b)},base,'2026-09-28'));
 });
+test('the office reading service is accepted only with its exact reviewed target',()=>{
+    const base={vars:{PRINT_ENABLED:'true'},r2_buckets:[{binding:'DOCUMENTS'},{binding:'PRINT_FILES'}]};
+    const prod={...base,services:[{binding:'OFFICE_OCR',service:'goc-okuma',entrypoint:'PortalEntrypoint'}]};
+    const live={name:'OFFICE_OCR',type:'service',service:'goc-okuma',entrypoint:'PortalEntrypoint'};
+    const bind=(...added)=>({...settings,bindings:[...settings.bindings,...added]});
+    assertWorkerSettings(bind(live),prod,'2026-09-28');
+    assert.throws(()=>assertWorkerSettings(settings,prod,'2026-09-28'));
+    assert.throws(()=>assertWorkerSettings(bind(live),base,'2026-09-28'));
+    for(const wrong of [{service:'other'},{entrypoint:undefined},{type:'plain_text'}])
+        assert.throws(()=>assertWorkerSettings(bind({...live,...wrong}),prod,'2026-09-28'));
+    assert.throws(()=>assertWorkerSettings(bind(live,live),prod,'2026-09-28'));
+});
 test('activation uses only staged candidate at 100%, once, after final source/live checks',async()=>{
     const calls=[];const form=new FormData();form.set('metadata','{}');let uploaded=false;
     await publishPrepared({bundle:{form,metadata:{main_module:'index.js',compatibility_date:'2026-09-28'}},plan:{manifest:{},byHash:new Map()},settings,sha,activeVersion:old,

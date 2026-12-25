@@ -673,7 +673,81 @@ export function extractYoksisIdFromText(text) {
     return '';
 }
 
+const PASSPORT_VALIDITY_YEARS = [1, 2, 3, 4, 5, 6, 7, 8, 10];
+const LONGEST_VALIDITY_YEARS = 10;
+const VALIDITY_TOLERANCE_DAYS = 3;
+const DAY_MS = 86_400_000;
+
+function calculateMrzCheckDigit(value) {
+    const weights = [7, 3, 1];
+    return [...value].reduce((sum, character, index) => {
+        const number = character === '<' ? 0 : /\d/.test(character) ? Number(character) : character.charCodeAt(0) - 55;
+        return sum + number * weights[index % 3];
+    }, 0) % 10;
+}
+
+/**
+ * Reads the dates of the passport's machine-readable line only when both dates pass their check digits.
+ * @param {string} text OCR text. @returns {{birthDate: string, expiryDate: string}|null} Null when unconfirmed or contradictory.
+ */
+function readVerifiedMrzDates(text) {
+    const compact = String(text || '').replace(/\s+/g, '').replace(/[«‹({[}\])]/g, '<').toUpperCase();
+    const pattern = /(?=([A-Z0-9<]{9})(\d)[A-Z<]{3}(\d{6})(\d)[MFX<](\d{6})(\d))/g;
+    // A visa on the same page has the same second line; its first line starts with V instead of P.
+    const isVisaLine = (index) => [...compact.slice(0, index).matchAll(/([PV])[A-Z<][A-Z]{3}[A-Z<]{20,}/g)].at(-1)?.[1] === 'V';
+    const verified = [...compact.matchAll(pattern)].filter((match) => !isVisaLine(match.index) && [3, 5]
+        .every((group) => calculateMrzCheckDigit(match[group]) === Number(match[group + 1])));
+    const keys = new Set(verified.map((match) => match[3] + match[5]));
+    if (keys.size !== 1) return null;
+    const [, , , birth, , expiry] = verified[0];
+    const readParts = (value) => [value.slice(0, 2), value.slice(2, 4), value.slice(4)].map(Number);
+    const [birthYear, birthMonth, birthDay] = readParts(birth);
+    const [expiryYear, expiryMonth, expiryDay] = readParts(expiry);
+    const currentYear = new Date().getUTCFullYear() % 100;
+    const birthDate = createDateValue((birthYear > currentYear ? 1900 : 2000) + birthYear, birthMonth, birthDay);
+    const expiryDate = createDateValue(2000 + expiryYear, expiryMonth, expiryDay);
+    return birthDate && expiryDate ? { birthDate, expiryDate } : null;
+}
+
+/** A passport is issued for whole years, so a real issue date lies whole years (give or take a few days) before expiry. */
+function isWholeValidity(issueDate, expiryDate) {
+    return PASSPORT_VALIDITY_YEARS.some((years) => {
+        const expected = new Date(`${issueDate}T00:00:00Z`);
+        expected.setUTCFullYear(expected.getUTCFullYear() + years);
+        return Math.abs(expected - new Date(`${expiryDate}T00:00:00Z`)) <= VALIDITY_TOLERANCE_DAYS * DAY_MS;
+    });
+}
+
+/**
+ * Extracts issue and expiry dates. A check-digit-verified machine line overrules label matching, because in OCR text
+ * the date next to a label can belong to the neighbouring cell.
+ * @param {string} text OCR or PDF text. @param {object} [options] Known identity. @returns {{issueDate: string, expiryDate: string}}
+ */
 export function extractPassportDatesFromText(text, options = {}) {
+    const labeled = extractPassportDatesByLabel(text, options);
+    const verified = readVerifiedMrzDates(text);
+    if (!verified) return labeled;
+
+    const { birthDate, expiryDate } = verified;
+    const today = new Date().toISOString().slice(0, 10);
+    const earliest = new Date(`${expiryDate}T00:00:00Z`);
+    earliest.setUTCFullYear(earliest.getUTCFullYear() - LONGEST_VALIDITY_YEARS);
+    const earliestIssue = new Date(earliest - VALIDITY_TOLERANCE_DAYS * DAY_MS).toISOString().slice(0, 10);
+    const isPossibleIssue = (date) => date >= earliestIssue && date <= today && date < expiryDate
+        && date !== birthDate && date !== options.birthDate;
+    if (labeled.issueDate && isPossibleIssue(labeled.issueDate) && isWholeValidity(labeled.issueDate, expiryDate)) {
+        return { issueDate: labeled.issueDate, expiryDate };
+    }
+    // A date that fills its line comes first: joining lines can build dates that are not printed anywhere.
+    const lines = String(text).split(/[\r\n]+/).map((line) => line.trim());
+    for (const dates of [lines.map(parseDateValue), lines.flatMap(extractAllCandidateDates), extractAllCandidateDates(text)]) {
+        const fitting = [...new Set(dates)].filter((date) => isPossibleIssue(date) && isWholeValidity(date, expiryDate));
+        if (fitting.length === 1) return { issueDate: fitting[0], expiryDate };
+    }
+    return { issueDate: isPossibleIssue(labeled.issueDate) ? labeled.issueDate : '', expiryDate };
+}
+
+function extractPassportDatesByLabel(text, options) {
     const normalizedText = normalizeDocumentText(text);
     // Attempt MRZ extraction first to get birthDate and expiry hints
     const mrz = extractDatesFromMrz(text, options);

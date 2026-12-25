@@ -3270,7 +3270,6 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
         }
     });
     document.getElementById('btn-workspace-home')?.addEventListener('click', closePreviewOnWorkspaceExit);
-    document.getElementById('btn-go-home-global')?.addEventListener('click', closePreviewOnWorkspaceExit);
     render();
     if (services?.autoStartBackground === true && canRunBatchPreReview) {
         const delay = Number.isFinite(services.backgroundStartDelayMs) ? services.backgroundStartDelayMs : BACKGROUND_PRE_REVIEW_START_DELAY_MS;

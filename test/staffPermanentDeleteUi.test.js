@@ -83,7 +83,7 @@ function installFakeFetch(context, handler) {
     });
 }
 
-test('Archive card, nav button, view panel, and archive.css are removed from yetkili/index.html and home has 9 cards', () => {
+test('Archive card, nav button, view panel, and archive.css are removed from yetkili/index.html and home has 8 cards', () => {
     const dom = new JSDOM(STAFF_HTML, { url: 'https://portal.test/yetkili/' });
     const { document } = dom.window;
     try {
@@ -95,10 +95,10 @@ test('Archive card, nav button, view panel, and archive.css are removed from yet
         assert.equal(document.getElementById('staff-archive-manager'), null);
 
         const homeCards = [...document.querySelectorAll('#home-screen .home-actions .home-action')];
-        assert.equal(homeCards.length, 9);
+        assert.equal(homeCards.length, 8);
         assert.deepEqual(
             homeCards.map((card) => card.dataset.workspaceView),
-            ['applications', 'ykn', 'cover', 'teblig', 'documents', 'print', 'work-hours', 'yoksis-audit', 'inquiries']
+            ['applications', 'ykn', 'teblig', 'documents', 'print', 'work-hours', 'yoksis-audit', 'inquiries']
         );
     } finally {
         dom.window.close();

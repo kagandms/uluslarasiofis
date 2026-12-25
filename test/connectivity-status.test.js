@@ -4,7 +4,7 @@ import { JSDOM } from 'jsdom';
 import { initializeConnectivityStatus } from '../src/staff/connectivity-status.js';
 
 function createStatusHarness(fetcher) {
-    const dom = new JSDOM('<button id="btn-upload">Upload</button>', { url: 'https://portal.test/yetkili/' });
+    const dom = new JSDOM('', { url: 'https://portal.test/yetkili/' });
     Object.defineProperty(dom.window.navigator, 'onLine', { configurable: true, value: false });
     const notifications = [];
     const initialize = () => initializeConnectivityStatus({
@@ -15,16 +15,15 @@ function createStatusHarness(fetcher) {
     return { dom, initialize, notifications };
 }
 
-test('portal reachability keeps upload enabled when navigator reports offline but the portal responds', async () => {
+test('portal counts as reachable when navigator reports offline but the portal responds', async () => {
     const requests = [];
     const harness = createStatusHarness(async (url, options) => {
         requests.push({ url: String(url), options });
         return new Response(null, { status: 200 });
     });
 
-    await harness.initialize();
+    assert.equal(await harness.initialize(), true);
 
-    assert.equal(harness.dom.window.document.getElementById('btn-upload').disabled, false);
     assert.deepEqual(harness.notifications, []);
     assert.equal(requests.length, 1);
     assert.equal(requests[0].url, 'https://portal.test/');
@@ -36,9 +35,8 @@ test('portal reachability keeps upload enabled when navigator reports offline bu
 test('portal HTTP errors still count as reachable transport', async () => {
     const harness = createStatusHarness(async () => new Response(null, { status: 503 }));
 
-    await harness.initialize();
+    assert.equal(await harness.initialize(), true);
 
-    assert.equal(harness.dom.window.document.getElementById('btn-upload').disabled, false);
     assert.deepEqual(harness.notifications, []);
     harness.dom.window.close();
 });
@@ -55,31 +53,33 @@ test('network changes during a pending probe trigger one fresh reachability chec
     const initialProbe = harness.initialize();
     harness.dom.window.dispatchEvent(new harness.dom.window.Event('online'));
     resolveInitialProbe(new Response(null, { status: 503 }));
-    await initialProbe;
+    assert.equal(await initialProbe, true);
     await new Promise((resolveRequest) => setImmediate(resolveRequest));
 
     assert.equal(requestCount, 2);
-    assert.equal(harness.dom.window.document.getElementById('btn-upload').disabled, false);
     assert.deepEqual(harness.notifications, []);
     harness.dom.window.close();
 });
 
-test('portal transport failure disables upload and a later reachable check restores it once', async () => {
+test('portal transport failure warns and a later reachable check reports recovery once', async () => {
     let isReachable = false;
     const harness = createStatusHarness(async () => {
         if (!isReachable) throw new TypeError('Network unavailable');
         return new Response(null, { status: 200 });
     });
 
-    await harness.initialize();
-    assert.equal(harness.dom.window.document.getElementById('btn-upload').disabled, true);
-    assert.equal(harness.notifications.at(-1)?.type, 'warning');
+    assert.equal(await harness.initialize(), false);
+    assert.deepEqual(harness.notifications.map(({ type }) => type), ['warning']);
 
     isReachable = true;
     harness.dom.window.dispatchEvent(new harness.dom.window.Event('online'));
     await new Promise((resolveRequest) => setImmediate(resolveRequest));
 
-    assert.equal(harness.dom.window.document.getElementById('btn-upload').disabled, false);
-    assert.equal(harness.notifications.at(-1)?.type, 'success');
+    assert.deepEqual(harness.notifications.map(({ type }) => type), ['warning', 'success']);
+
+    harness.dom.window.dispatchEvent(new harness.dom.window.Event('online'));
+    await new Promise((resolveRequest) => setImmediate(resolveRequest));
+
+    assert.equal(harness.notifications.length, 2);
     harness.dom.window.close();
 });

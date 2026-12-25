@@ -60,7 +60,6 @@ test('contract constants are frozen and match expected values', () => {
     assert.deepEqual(STAFF_ASSISTANT_STATES, TOPI_STATES);
     assert.deepEqual(STAFF_ASSISTANT_VIEWS, [
         'applications',
-        'cover',
         'documents',
         'inquiries',
         'physical',
@@ -176,6 +175,7 @@ test('validateStaffAssistantAction rejects out-of-range, invalid, and unknown-ke
         { type: 'unknown' },
         { type: 'navigate', view: 'admin' },
         { type: 'navigate', view: 'archive' },
+        { type: 'navigate', view: 'cover' },
         { type: 'navigate', view: 'applications', extra: 1 },
         { type: 'ykn.run', passportNo: 'a b' },
         { type: 'ykn.run', passportNo: 'ab1234' },
