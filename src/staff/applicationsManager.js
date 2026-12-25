@@ -2673,7 +2673,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
         }
     }
     /**
-     * Runs the two-stage Ön Kontrol for the open application (Stage 2 OCR on warning/high_risk and for a scanned fee receipt),
+     * Runs the two-stage Ön Kontrol for the open application (browser text, then OCR for scanned documents),
      * saves it, and mirrors the result into the detail and queue rows.
      */
     async function runPreReview(applicationId) {
@@ -2684,7 +2684,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
         render();
         try {
             if (!document.defaultView.pdfjsLib?.getDocument) await import('./pdfjs-bootstrap.js');
-            const result = await runTwoStageApplicationPreReview({
+            const { ocr_failed: isReadingFailed, ...result } = await runTwoStageApplicationPreReview({
                 application,
                 documents: state.detail.documents,
                 api,
@@ -2705,7 +2705,9 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
                 queueItem.pre_review_level = result.overall_level;
                 queueItem.pre_review_summary = summary;
             }
-            state.preReview.message = `Ön kontrol tamamlandı (${result.ocr_pages_used} sayfa OCR kullanıldı).`;
+            state.preReview.message = isReadingFailed
+                ? 'Ön kontrol tamamlandı; taranmış belgeler okunamadı. Belge okuma bilgisayarını kontrol edip yeniden çalıştırın.'
+                : `Ön kontrol tamamlandı (${result.ocr_pages_used} sayfa OCR kullanıldı).`;
         } catch (error) {
             if (error?.name === 'AbortError') return;
             state.preReview.error = readPreReviewError(error);
@@ -2782,7 +2784,7 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
     }
 
     /**
-     * Two-stage Ön Kontrol (browser text first, OCR for warning/high_risk and scanned fee receipts) run by this PC:
+     * Two-stage Ön Kontrol (browser text first, then OCR for scanned documents) run by this PC:
      * round 1 takes the unscanned rows on the visible page, then continuous rounds take unscanned applications from the
      * whole online queue until the system-wide counter reports none left. Applications run one at a time with a short
      * pause between them. Each application is attempted at most once per run; failures are counted as skipped.
@@ -2835,6 +2837,8 @@ export function initializeStaffApplicationsManager(root, api = createStaffApplic
                     api,
                     pdfjsLib: document.defaultView.pdfjsLib
                 });
+                // Left unscanned, so a later run reads it once the office PC answers again.
+                if (result.ocr_failed) throw new Error('Scanned documents could not be read.');
                 const counterKey = { clean: 'clean', warning: 'warning', high_risk: 'highRisk' }[result.overall_level];
                 if (!counterKey) throw new Error('Unknown pre-review level.');
                 await api.savePreReview(item.id, result);

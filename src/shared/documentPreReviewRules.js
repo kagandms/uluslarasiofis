@@ -5,6 +5,7 @@
  * (today, local calendar) used when applicationContext.referenceDate is absent.
  */
 
+import { hasOtherPassportNumber, isApplicantMissing, readMrzPassportNumber } from './documentIdentity.js';
 import { isReceiptForSomeoneElse } from './receiptTaxpayerName.js';
 
 export const RISK_LEVELS = Object.freeze({ CLEAN: 'clean', WARNING: 'warning', HIGH_RISK: 'high_risk' });
@@ -56,6 +57,8 @@ const MESSAGES = Object.freeze({
     feeUnpaidAssessment: 'Ödenmemiş tahakkuk fişi görünüyor; ödeme alındısı gerekli.',
     feeReceiptUnverified: 'Harç ödeme alındısı ibaresi doğrulanamadı.',
     feeReceiptOld: 'Harç makbuzu tarihi eski görünüyor.',
+    applicantNameMissing: 'Belgede başvuru sahibinin adı bulunamadı; başka birine ait olabilir.',
+    passportNumberMismatch: 'Belgedeki pasaport numarası başvurudakinden farklı.',
     feeReceiptNameMismatch: 'Makbuzdaki isim başvurudaki isimle uyuşmuyor.',
     uetsUnverified: 'Belgede UETS / PTT elektronik tebligat bilgisi doğrulanamadı.',
     rentalNotaryUnverified: 'Kira sözleşmesinde noter onayı doğrulanamadı.',
@@ -244,6 +247,21 @@ function checkCommonRules(doc, env, flags) {
         && passportKey(doc.extractedPassport) !== passportKey(env.ctx.passportNumber);
     if (nameMismatch || passportMismatch) {
         flags.push(makeFlag('identity_mismatch', RISK_LEVELS.HIGH_RISK, MESSAGES.identityMismatch));
+    }
+}
+
+// Documents that always print their owner's name. Fee receipts have their own rule.
+const NAMED_DOCUMENT_CODES = new Set(['residence_application_form', 'passport', 'student_certificate', 'health_insurance']);
+
+function checkIdentity(doc, env, flags) {
+    // The page read from a passport can be its cover or a visa; only the identity page has to name the applicant.
+    const mustNameApplicant = NAMED_DOCUMENT_CODES.has(doc.code)
+        && (doc.code !== 'passport' || readMrzPassportNumber(doc.extractedText) !== '');
+    if (mustNameApplicant && isApplicantMissing(doc.extractedText, env.ctx.fullName)) {
+        flags.push(makeFlag('applicant_name_missing', RISK_LEVELS.WARNING, MESSAGES.applicantNameMissing));
+    }
+    if (hasOtherPassportNumber(doc.code, doc.extractedText, env.ctx.passportNumber)) {
+        flags.push(makeFlag('passport_number_mismatch', RISK_LEVELS.WARNING, MESSAGES.passportNumberMismatch));
     }
 }
 
@@ -470,6 +488,7 @@ function evaluateWithEnvironment(docInput, env) {
     assertObject(docInput, 'docInput');
     const flags = [];
     checkCommonRules(docInput, env, flags);
+    checkIdentity(docInput, env, flags);
     const typeRule = TYPE_RULES.get(docInput.code);
     if (typeRule) typeRule(docInput, env, flags);
     return { level: computeLevel(flags), flags };

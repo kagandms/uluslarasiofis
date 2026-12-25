@@ -246,8 +246,8 @@ test('queue status cell carries the risk badge only when the row has a pre-revie
 });
 
 test('runApplicationPreReview caps OCR calls at MAX_OCR_PAGES_PER_RUN and returns overall_level, by_code and ocr_pages_used', async () => {
-    assert.equal(MAX_OCR_PAGES_PER_RUN, 3);
-    assert.deepEqual([...OCR_PRIORITY_CODES], ['residence_application_form', 'student_certificate', 'residence_permit_fee', 'health_insurance']);
+    assert.equal(MAX_OCR_PAGES_PER_RUN, 5);
+    assert.deepEqual([...OCR_PRIORITY_CODES], ['residence_application_form', 'passport', 'student_certificate', 'residence_permit_fee', 'health_insurance']);
     const fixtures = Object.fromEntries(OCR_PRIORITY_CODES.map((code) => [code, { pages: [{ text: '' }] }]));
     const ocrBlobs = [];
     const ocrProgressCodes = [];
@@ -284,11 +284,11 @@ test('runApplicationPreReview skips OCR when a text layer exists or the code is 
     const longText = 'Topkapı Üniversitesi öğrenci belgesi 2026-2027 eğitim öğretim yılı aktif kayıt';
     const fixtures = {
         student_certificate: { pages: [{ text: longText }] },
-        passport: { pages: [{ text: '' }] }
+        uets: { pages: [{ text: '' }] }
     };
     const ocrCalls = [];
     const { input } = createRunnerInput({
-        codes: ['student_certificate', 'passport'],
+        codes: ['student_certificate', 'uets'],
         fixtures,
         ocrFetch: async () => { ocrCalls.push(true); return 'unused'; }
     });
@@ -530,7 +530,7 @@ test('runTwoStageApplicationPreReview runs OCR Stage 2 on a scanned PDF when Sta
     assert.deepEqual(result, stage2);
 });
 
-test('a scanned fee receipt is read even when everything else is clean, and only the receipt', async () => {
+test('scanned documents are read even when the browser-side stage is clean', async () => {
     const readings = {
         other: 'İNTERNET VERGİ DAİRESİ ÖDEME ALINDISI Unvan (Name-Surname / Firm Name) 9207-İKM.TEZDEF.B 0000000000 KEREM ÖRNEKSOY 12/2026 1,00 TL',
         own: 'İNTERNET VERGİ DAİRESİ ÖDEME ALINDISI Unvan (Name-Surname / Firm Name) 9207-İKM.TEZDEF.B 0000000000 DENİZ ÇINARÖRNEK 12/2026 1,00 TL'
@@ -540,14 +540,15 @@ test('a scanned fee receipt is read even when everything else is clean, and only
         const { input } = createRunnerInput({
             codes: ['residence_permit_fee', 'student_certificate'],
             fixtures: { residence_permit_fee: { pages: [{ text: '' }] }, student_certificate: { pages: [{ text: '' }] } },
-            ocrFetch: async (blob) => { ocrCalls.push(blob); return readings[owner]; }
+            ocrFetch: async (blob) => { ocrCalls.push(blob); return ocrCalls.length === 1 ? readings[owner] : ''; }
         });
         input.application = { ...input.application, first_name: 'Deniz', last_name: 'Çınarörnek' };
         const stage1 = await runApplicationPreReview({ ...input, maxOcrPages: 0 });
         assert.equal(stage1.overall_level, 'clean');
 
         const result = await runTwoStageApplicationPreReview(input);
-        assert.equal(ocrCalls.length, 1);
+        assert.equal(ocrCalls.length, 2);
+        assert.equal(result.ocr_failed, undefined);
         assert.deepEqual(result.by_code.residence_permit_fee.flags.map((flag) => flag.code), expectedFlags);
     }
 });
@@ -562,6 +563,7 @@ test('runTwoStageApplicationPreReview keeps the Stage 1 result when the Stage 2 
     const result = await runTwoStageApplicationPreReview(input);
 
     assert.equal(result.overall_level, 'high_risk');
+    assert.equal(result.ocr_failed, true);
     assert.equal(result.ocr_pages_used, 0);
 });
 
@@ -622,7 +624,7 @@ test('runTwoStageApplicationPreReview retries page 1 with OCR when a student cer
     assert.deepEqual(result.by_code.student_certificate, { level: 'clean', flags: [] });
 });
 
-test('runTwoStageApplicationPreReview prioritizes text-flagged PDFs ahead of unflagged textless PDFs within MAX_OCR_PAGES_PER_RUN', async () => {
+test('runTwoStageApplicationPreReview prioritizes text-flagged PDFs ahead of unflagged textless PDFs within the page budget', async () => {
     const ocrProgressCodes = [];
     const { input } = createRunnerInput({
         codes: ['student_certificate', 'residence_permit_fee', 'health_insurance', 'residence_application_form'],
@@ -639,10 +641,11 @@ test('runTwoStageApplicationPreReview prioritizes text-flagged PDFs ahead of unf
 
     const result = await runTwoStageApplicationPreReview({
         ...input,
+        maxOcrPages: 3,
         onProgress: (progress) => { if (progress.stage === 'ocr') ocrProgressCodes.push(progress.code); }
     });
 
-    assert.equal(result.ocr_pages_used, MAX_OCR_PAGES_PER_RUN);
+    assert.equal(result.ocr_pages_used, 3);
     assert.equal(ocrProgressCodes[0], 'residence_application_form');
     assert.equal(result.overall_level, 'clean');
     assert.deepEqual(result.by_code.residence_application_form, { level: 'clean', flags: [] });
