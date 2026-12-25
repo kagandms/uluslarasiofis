@@ -13,7 +13,7 @@ Kapak Hazırla ekranı, düğmeleri ve yalnız ona ait kod gider. YKN, başvurul
 | `src/services/ocrService.js` → `runOCR` | YKN pasaport okuması kullanır (`yknManager.js`) |
 | `src/utils/parser.js` | Fiziksel form ve göç aktarımı da kullanır; bu işte dokunulmaz |
 | `passportCropperModal.js`, `#passport-cropper-modal`, `loadCropper` | YKN fotoğraf kırpma |
-| `html2canvas`, jsPDF, `cropperjs` paketleri | Başvuru PDF'i, fiziksel teslim fişi ve YKN |
+| `html2canvas`, `cropperjs` paketleri | Başvuru PDF'i, fiziksel teslim fişi ve YKN |
 | `src/ui/toastManager.js`, `STORAGE_KEYS.THEME`, PWA kurulum düğmesi, bağlantı durumu | Tüm yetkili ekranı |
 | `/api/ocr` ve sunucu okuyucuları | Diğer ekranlar |
 
@@ -22,6 +22,7 @@ Kapak Hazırla ekranı, düğmeleri ve yalnız ona ait kod gider. YKN, başvurul
 - `yetkili/index.html`: ana sayfa kartı, üst menü düğmesi, `#view-cover`, `#cropper-modal`, `#print-area`.
 - `src/staff/main.js`: kapak durumu, dosya/yapıştırma/sürükleme, toplu işlem, `Ctrl+P` ve indirme/yazdırma dinleyicileri.
 - Yalnız kapağın kullandığı dosyalar: `pdfGenerator.js`, `dateUtils.js`, `historyManager.js`, `formManager.js`, `imageProcessor.js`, `cropperModal.js`, `draftManager.js`; `ocrService.js` ayrıldıktan sonra `stepWizard.js`.
+- `constants.js` içindeki, yalnız kapağın yüklediği cdnjs adresleri (jsPDF ve html2canvas). Güvenlik başlığındaki cdnjs izni ancak başka kullanan yoksa kaldırılır.
 - Rehberdeki 3. bölüm; Topi'nin `cover` ekranı ve "kapak" komutu.
 
 ## Düzeni değişecekler
