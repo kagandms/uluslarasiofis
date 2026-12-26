@@ -2,6 +2,8 @@
 
 export const RESIDENCE_FORM_CODE = 'residence_application_form';
 export const RESIDENCE_FORM_PAGE_COUNT = 4;
+export const HEALTH_INSURANCE_CODE = 'health_insurance';
+export const HEALTH_INSURANCE_MIN_PAGES = 4;
 export const RESIDENCE_FORM_VALID_DAYS = 30;
 const NEAR_DEADLINE_DAYS = 25;
 const DAY_MS = 86_400_000;
@@ -39,4 +41,15 @@ export function checkResidenceForm({ pageCount, text } = {}, now = new Date()) {
         else if (elapsedDays >= NEAR_DEADLINE_DAYS) notices.push('residenceFormNearDeadline');
     }
     return notices;
+}
+
+/**
+ * Lists what the student should fix on the health insurance policy. An unreadable page count is never reported.
+ * @param {{ pageCount?: number }} facts Facts read from the PDF.
+ * @returns {string[]} Message keys.
+ */
+export function checkHealthInsurancePages({ pageCount } = {}) {
+    return Number.isInteger(pageCount) && pageCount > 0 && pageCount < HEALTH_INSURANCE_MIN_PAGES
+        ? ['healthInsurancePagesMissing']
+        : [];
 }

@@ -1,5 +1,4 @@
-import { RESIDENCE_FORM_CODE } from '../shared/residenceFormCheck.js';
-import { findResidenceFormProblems } from './residenceFormNotice.js';
+import { findUploadProblems, hasUploadCheck } from './residenceFormNotice.js';
 import { putStudentDocumentDirect } from './applicationApi.js';
 import { createMultiPageDocumentPdf } from './multiFileDocument.js';
 import {
@@ -176,21 +175,21 @@ export function initializeResubmissionUpload(card, requirement, api, options = {
     }
 
     /**
-     * Checks the residence form before it is sent: the page leaves this card once a replacement is accepted, so the
+     * Checks the residence form or insurance policy before it is sent: the page leaves this card once a replacement is accepted, so the
      * student could neither read a later warning nor change the file. Returns false while the student has to choose.
      */
-    async function confirmResidenceForm(currentTask, expectedGeneration) {
-        if (requirement.code !== RESIDENCE_FORM_CODE || currentTask.isFormChecked) return true;
+    async function confirmCheckedDocument(currentTask, expectedGeneration) {
+        if (!hasUploadCheck(requirement.code) || currentTask.isFormChecked) return true;
         currentTask.state = 'preparing';
         currentTask.statusKey = 'resubmissionUploadPreparing';
         renderCard();
-        const problems = await findResidenceFormProblems(requirement.code, currentTask.file, { loadPdfJs: options.loadPdfJs });
+        const problems = await findUploadProblems(requirement.code, currentTask.file, { loadPdfJs: options.loadPdfJs });
         if (expectedGeneration !== selectionGeneration || hasSessionFailure) return false;
         currentTask.isFormChecked = true;
         if (problems.length === 0) return true;
         currentTask.noticeKeys = problems;
         currentTask.state = AWAITING_FORM_CHOICE;
-        currentTask.statusKey = 'residenceFormNotSent';
+        currentTask.statusKey = 'checkedDocumentNotSent';
         renderCard();
         return false;
     }
@@ -215,7 +214,7 @@ export function initializeResubmissionUpload(card, requirement, api, options = {
             return;
         }
 
-        if (!await confirmResidenceForm(currentTask, expectedGeneration)) return;
+        if (!await confirmCheckedDocument(currentTask, expectedGeneration)) return;
         currentTask.noticeKeys = [];
         currentTask.state = 'preparing';
         currentTask.progress = 0;

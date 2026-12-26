@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
 import { createDocumentCard } from '../src/public/documentUploadCard.js';
 import { PILOT_UX_MESSAGES } from '../src/public/i18n/pilotUxMessages.js';
-import { attachResidenceFormNotice, findResidenceFormProblems } from '../src/public/residenceFormNotice.js';
+import { attachUploadNotice, findUploadProblems } from '../src/public/residenceFormNotice.js';
 import { checkResidenceForm, readResidenceFormDate } from '../src/shared/residenceFormCheck.js';
 import { evaluateDocumentPreReview } from '../src/shared/documentPreReviewRules.js';
 
@@ -50,7 +50,7 @@ test('the notice is attached to the residence form only and a read failure stays
     let redraws = 0;
     const run = async (code, options, chosen = file) => {
         const task = { file: chosen };
-        await attachResidenceFormNotice(code, task, () => { redraws += 1; }, { now: NOW, ...options });
+        await attachUploadNotice(code, task, () => { redraws += 1; }, { now: NOW, ...options });
         return task.noticeKeys;
     };
     assert.deepEqual(await run('residence_application_form', { loadPdfJs: pdfJs(2, formText('01.11.2026')) }), ['residenceFormPagesMissing', 'residenceFormExpired']);
@@ -91,9 +91,24 @@ test('the staff pre-review applies its 30-day rule to the date read from the for
 test('before a re-upload only real problems hold the form, and a slow check does not', async () => {
     const code = 'residence_application_form';
     const file = new File([new Uint8Array([37, 80])], 'form.pdf', { type: 'application/pdf' });
-    const find = (pages, date, extra) => findResidenceFormProblems(code, file, { loadPdfJs: pdfJs(pages, formText(date)), now: NOW, ...extra });
+    const find = (pages, date, extra) => findUploadProblems(code, file, { loadPdfJs: pdfJs(pages, formText(date)), now: NOW, ...extra });
     assert.deepEqual(await find(2, '01.11.2026'), ['residenceFormPagesMissing', 'residenceFormExpired']);
     assert.deepEqual(await find(4, '26.11.2026'), [], 'close to the deadline is still sent');
     assert.deepEqual(await find(4, '01.11.2026', { loadPdfJs: () => new Promise(() => {}), timeoutMs: 10 }), []);
-    assert.deepEqual(await findResidenceFormProblems('passport', file, { loadPdfJs: pdfJs(1, '') }), []);
+    assert.deepEqual(await findUploadProblems('passport', file, { loadPdfJs: pdfJs(1, '') }), []);
+});
+
+test('an insurance policy shorter than 4 pages is reported to the student in every language', async () => {
+    const code = 'health_insurance';
+    const file = new File([new Uint8Array([37, 80])], 'police.pdf', { type: 'application/pdf' });
+    const find = (pages) => findUploadProblems(code, file, { loadPdfJs: pdfJs(pages, formText('01.11.2026')), now: NOW });
+    assert.deepEqual(await find(3), ['healthInsurancePagesMissing']);
+    assert.deepEqual(await find(4), [], 'the form date rule does not apply to a policy');
+    assert.deepEqual(await find(12), []);
+    const task = { file };
+    await attachUploadNotice(code, task, () => {}, { loadPdfJs: async () => { throw new Error('offline'); } });
+    assert.deepEqual(task.noticeKeys, []);
+    for (const locale of ['tr', 'en', 'ru', 'tk', 'ar']) {
+        assert.match(PILOT_UX_MESSAGES[locale].healthInsurancePagesMissing, /4[\s\S]*SGK/u);
+    }
 });
