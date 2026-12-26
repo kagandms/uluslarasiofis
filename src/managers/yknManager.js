@@ -16,7 +16,6 @@ import { mergeApplyProfile, applyManualProfileChoices, normalizeProfileGender, n
 import { parseLastEntryDate } from '../utils/ykn-last-entry-date.js';
 import { applyDateInputMask } from '../utils/date-input-mask.js';
 import { countPassportOcrPages } from '../utils/ykn-passport-ocr-plan.js';
-import { selectBestPassportOrientation } from '../utils/passport-orientation.js';
 import {
     initPassportCropperModal,
     openPassportCropper,
@@ -46,9 +45,6 @@ import {
 
 const PASSPORT_MAX_PAGES = 5;
 const PASSPORT_MAX_OCR_PAGES = 2;
-const PASSPORT_ORIENTATION_ANGLES = [0, 90, 180, 270];
-const PASSPORT_ORIENTATION_SCORE_THRESHOLD = 45;
-const PASSPORT_ORIENTATION_OCR_TIMEOUT_MS = 15_000;
 const DOCUMENT_CACHE_MAX_ENTRIES = 8;
 const YKN_AUTO_FLOW_STORAGE_KEY = 'ykn-auto-flow-v1';
 // Arama, belge sorgusu ve form doğrulaması aynı istekte tamamlanır; YÖKSİS yavaşken yarıda kesilmemeli.
@@ -124,46 +120,6 @@ function rotatePassportCanvas(sourceCanvas, rotation) {
     context.rotate((rotation * Math.PI) / 180);
     context.drawImage(sourceCanvas, -sourceCanvas.width / 2, -sourceCanvas.height / 2);
     return rotatedCanvas;
-}
-
-async function readPassportPageWithOrientation(sourceCanvas, options, runOCR) {
-    const candidates = [];
-    const canvases = new Map([[0, sourceCanvas]]);
-
-    for (const rotation of PASSPORT_ORIENTATION_ANGLES) {
-        const canvas = rotation === 0 ? sourceCanvas : rotatePassportCanvas(sourceCanvas, rotation);
-        canvases.set(rotation, canvas);
-        try {
-            const ocrResult = await Promise.race([
-                runOCR(canvas, true, false, true),
-                new Promise((_, reject) => setTimeout(
-                    () => reject(new Error('Yön OCR zaman aşımı')),
-                    PASSPORT_ORIENTATION_OCR_TIMEOUT_MS
-                ))
-            ]);
-            const text = ocrResult?._rawText || '';
-            candidates.push({
-                rotation,
-                score: scorePassportPageText(text, options.studentName, options.passportNo),
-                text
-            });
-        } catch (error) {
-            console.warn(`[YKN] Pasaport ${rotation}° OCR atlandı:`, error.message);
-            candidates.push({ rotation, score: 0, text: '' });
-        }
-
-        const upright = candidates.find((candidate) => candidate.rotation === 0);
-        if (rotation === 0 && upright?.score >= PASSPORT_ORIENTATION_SCORE_THRESHOLD) break;
-    }
-
-    const best = selectBestPassportOrientation(candidates);
-    for (const [rotation, canvas] of canvases) {
-        if (rotation !== 0 && rotation !== best.rotation) {
-            canvas.width = 0;
-            canvas.height = 0;
-        }
-    }
-    return { ...best, canvas: canvases.get(best.rotation) || sourceCanvas };
 }
 
 async function imageToCanvas(imgSrc) {
@@ -2254,17 +2210,9 @@ export function initYknManager() {
                             }
                             if (!pageCanvas) continue;
 
-                            let orientedCanvas = null;
                             try {
-                                const orientation = await readPassportPageWithOrientation(pageCanvas, {
-                                    studentName: currentStudentData?.fullName,
-                                    passportNo: currentStudentData?.passportNo || inputPassport?.value.trim()
-                                }, runOCR);
-                                const pageOcrText = orientation.text || '';
-                                if (orientation.rotation !== 0 && orientation.canvas) {
-                                    pageItem.dataUrl = orientation.canvas.toDataURL('image/jpeg', 0.9);
-                                    orientedCanvas = orientation.canvas;
-                                }
+                                // Ofis okuyucusu yan ve ters sayfanın yönünü kendisi bulur; sayfa bir kez okunur.
+                                const pageOcrText = (await runOCR(pageCanvas))?._rawText || '';
                                 if (pageOcrText) {
                                     if (!currentStudentData.issueDate || !currentStudentData.expiryDate) {
                                         const ocrDates = extractPassportDatesFromText(pageOcrText, { birthDate: currentStudentData?.birthDate });
@@ -2315,10 +2263,6 @@ export function initYknManager() {
                             } catch (pageOcrErr) {
                                 console.warn(`[YKN] Sayfa ${pIdx + 1} OCR atlandı:`, pageOcrErr.message);
                             } finally {
-                                if (orientedCanvas && orientedCanvas !== pageCanvas) {
-                                    orientedCanvas.width = 0;
-                                    orientedCanvas.height = 0;
-                                }
                                 if (temporaryCanvas && pageCanvas) {
                                     pageCanvas.width = 0;
                                     pageCanvas.height = 0;

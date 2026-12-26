@@ -5,9 +5,11 @@ import { buildPdfJsDocumentOptions } from '../shared/pdfjs-options.js';
 import { isCanvasMostlyBlank } from '../services/pdfMergerService.js';
 
 /** Upper bound on OCR calls (one page each) per pre-review run. */
-export const MAX_OCR_PAGES_PER_RUN = 3;
+export const MAX_OCR_PAGES_PER_RUN = 5;
 /** Document codes whose scanned first page is worth an OCR call when there is no text layer. */
-export const OCR_PRIORITY_CODES = Object.freeze(['residence_application_form', 'student_certificate', 'residence_permit_fee', 'health_insurance']);
+export const OCR_PRIORITY_CODES = Object.freeze([
+    'residence_application_form', 'passport', 'student_certificate', 'residence_permit_fee', 'health_insurance'
+]);
 /**
  * High-risk text-layer flags that can stem from a garbled embedded scanner OCR layer on page 1.
  * When a priority PDF has a text layer yet raises one of these flags, Stage 2 re-reads page 1 via OCR.
@@ -552,8 +554,8 @@ export async function runApplicationPreReview({
 
 /**
  * Two-stage Ön Kontrol. Every document is read once: Stage 1 runs the rules on browser-side text only (0 OCR calls).
- * Stage 2 (OCR) runs only when Stage 1 is warning or high_risk and the OCR budget is non-zero; it reopens just the
- * retained OCR candidates from their bytes, without downloading anything again. A transient Stage 2 failure keeps Stage 1.
+ * Stage 2 (OCR) reads the scanned documents, because nothing else can tell what they are or whose they are; it reopens
+ * them from their bytes, without downloading anything again. When reading fails the Stage 1 result carries `ocr_failed`. A transient Stage 2 failure keeps Stage 1.
  * The returned result is the final one: Stage 2 when it ran and succeeded, otherwise Stage 1.
  *
  * @param {object} input Same inputs as runApplicationPreReview; maxOcrPages defaults to MAX_OCR_PAGES_PER_RUN.
@@ -574,12 +576,12 @@ export async function runTwoStageApplicationPreReview({
         application, documents, api, pdfjsLib, onProgress, createCanvas, maxOcrPages
     });
     const stage1 = evaluateCollected(application, docInputs, 0);
-    if (stage1.overall_level === 'clean' || maxOcrPages === 0 || ocrCandidates.length === 0) return stage1;
+    if (ocrCandidates.length === 0) return stage1;
     try {
         const ocrPagesUsed = await runOcrPass({ candidates: ocrCandidates, total, pdfjsLib, ocrFetch, onProgress, createCanvas });
         return evaluateCollected(application, docInputs, ocrPagesUsed);
     } catch {
         // Graceful fallback: a transient OCR error must not discard the browser-side Stage 1 result.
-        return stage1;
+        return { ...stage1, ocr_failed: true };
     }
 }

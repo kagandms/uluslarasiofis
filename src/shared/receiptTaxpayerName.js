@@ -8,7 +8,7 @@ import { fastLevenshtein } from './fuzzyNameMatch.js';
 
 const LATIN_FOLDS = Object.freeze({ ı: 'i', ə: 'e', ø: 'o', ł: 'l', đ: 'd', ð: 'd', þ: 'th', æ: 'ae', œ: 'oe', ß: 'ss' });
 
-function fold(value) {
+export function fold(value) {
     return String(value)
         .toLowerCase()
         .normalize('NFD')
@@ -36,7 +36,7 @@ const NON_NAME_WORDS = new Set([
 ]);
 
 /** Splits folded text into name words. Chunks holding digits, dots or masking stars are not names. */
-function nameWords(foldedText) {
+export function nameWords(foldedText) {
     return foldedText
         .split(/[\s|,;:/()[\]]+/)
         .map((chunk) => chunk.replace(/^[^a-z]+|[^a-z]+$/g, (edge) => (/[\d*]/.test(edge) ? edge : '')))
@@ -86,7 +86,7 @@ function soundKey(word) {
         .replace(/(.)\1+/g, '$1');
 }
 
-function wordsAlike(a, b) {
+export function wordsAlike(a, b) {
     if (a === b) return true;
     const keyA = soundKey(a);
     const keyB = soundKey(b);
