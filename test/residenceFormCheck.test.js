@@ -109,6 +109,7 @@ test('an insurance policy shorter than 4 pages is reported to the student in eve
     await attachUploadNotice(code, task, () => {}, { loadPdfJs: async () => { throw new Error('offline'); } });
     assert.deepEqual(task.noticeKeys, []);
     for (const locale of ['tr', 'en', 'ru', 'tk', 'ar']) {
-        assert.match(PILOT_UX_MESSAGES[locale].healthInsurancePagesMissing, /4[\s\S]*SGK/u);
+        assert.match(PILOT_UX_MESSAGES[locale].healthInsurancePagesMissing, /4/u);
+        assert.doesNotMatch(PILOT_UX_MESSAGES[locale].healthInsurancePagesMissing, /SGK/u);
     }
 });
