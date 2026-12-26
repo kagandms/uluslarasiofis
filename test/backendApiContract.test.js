@@ -914,6 +914,24 @@ test('idle-expired, absolute-expired, and disabled staff sessions are unauthoriz
     assert.equal(lastSeenAt, expiredIdleAt);
 });
 
+test('only a session opened with "Beni Hatırla" stays open for one idle day', async () => {
+    const { environment, database } = createEnvironment();
+    await seedStaff(environment, database, { id: 'staff-reviewer', username: 'reviewer' });
+    const hoursFromNow = (hours) => new Date(Date.now() + hours * 60 * 60 * 1000).toISOString();
+    const readStatus = async (letter, lifetimeHours, idleHours) => {
+        const token = letter.repeat(43);
+        await seedStaffSession(database, 'staff-reviewer', token, { expiresAt: hoursFromNow(1), lastSeenAt: hoursFromNow(-idleHours) });
+        await database.prepare('UPDATE staff_sessions SET created_at = ? WHERE token_hash = ?')
+            .bind(hoursFromNow(1 - lifetimeHours), await hashSessionToken(token)).run();
+        return (await worker.fetch(createRequest('/api/staff/auth/session', { cookie: `staff_session=${token}` }), environment, {})).status;
+    };
+    const remembered = 30 * 24;
+    assert.equal(await readStatus('p', 12, 0.9), 200);
+    assert.equal(await readStatus('q', 12, 1.1), 401, 'an ordinary session still ends after one idle hour');
+    assert.equal(await readStatus('r', remembered, 23.9), 200);
+    assert.equal(await readStatus('s', remembered, 24.1), 401);
+});
+
 test('staff logout records one safe audit event and remains idempotent for expired sessions', async () => {
     const { environment, database } = createEnvironment();
     const activeToken = 'o'.repeat(43);

@@ -3,15 +3,13 @@ import { createOpaqueSessionToken, createSessionCookie, createExpiredSessionCook
 import { deriveStaffPasswordHash, verifyStaffPassword } from '../auth/passwordHash.js';
 import { requireStaff } from '../auth/staffAuth.js';
 import { readSharedStaffUsername } from '../config/sharedStaffAccount.js';
-import { STAFF_IDLE_TIMEOUT_SECONDS } from '../config/sessionPolicy.js';
+import { REMEMBERED_STAFF_SESSION_SECONDS, STAFF_SESSION_SECONDS } from '../config/sessionPolicy.js';
 import { routeResult } from '../http/routeResult.js';
 import { createD1Repositories } from '../repositories/d1/index.js';
 import { normalizeUsername } from '../repositories/d1/staffRepository.js';
 import { readJsonBody } from '../http/requestBody.js';
 import { createAuditEvent, createRepositories, requireMethod, requireSameOrigin, requireText } from './shared.js';
 
-const STAFF_SESSION_SECONDS = 12 * 60 * 60;
-const REMEMBERED_SESSION_SECONDS = 30 * 24 * 60 * 60;
 const LOGIN_WINDOW_SECONDS = 15 * 60;
 const MAX_LOGIN_ATTEMPTS = 5;
 const MAX_LOGIN_ATTEMPTS_PER_ADDRESS = 30;
@@ -139,7 +137,7 @@ export async function loginStaff(request, environment, requestId) {
     const repositories = createRepositories(environment);
     const { staff, browserKey } = await authenticateStaff(repositories, request, credentials, sharedUsername);
     await repositories.sessions.clearLoginAttempts(browserKey);
-    const maxAge = credentials.rememberMe ? REMEMBERED_SESSION_SECONDS : STAFF_SESSION_SECONDS;
+    const maxAge = credentials.rememberMe ? REMEMBERED_STAFF_SESSION_SECONDS : STAFF_SESSION_SECONDS;
     const token = await createStaffLoginSession(repositories, staff, requestId, maxAge);
     return routeResult({ success: true, authenticated: true, staff: publicStaff(staff) }, {
         cookie: createSessionCookie('staff', token, maxAge)
@@ -176,7 +174,6 @@ export async function logoutStaff(request, environment, requestId) {
         await repositories.sessions.revokeStaffSessionWithAudit({
             tokenHash: await hashSessionToken(token),
             revokedAt,
-            idleCutoff: new Date(Date.now() - STAFF_IDLE_TIMEOUT_SECONDS * 1000).toISOString(),
             auditEventId: crypto.randomUUID(),
             requestId
         });

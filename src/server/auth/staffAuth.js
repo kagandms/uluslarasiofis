@@ -1,7 +1,7 @@
 import { ApiError, RepositoryConfigurationError } from '../domain/errors.js';
 import { createD1Repositories } from '../repositories/d1/index.js';
 import { getSessionCookieName, hashSessionToken, readCookie } from './sessionToken.js';
-import { STAFF_IDLE_TIMEOUT_SECONDS, STAFF_SESSION_TOUCH_INTERVAL_SECONDS } from '../config/sessionPolicy.js';
+import { STAFF_SESSION_TOUCH_INTERVAL_SECONDS } from '../config/sessionPolicy.js';
 import { readSharedStaffUsername } from '../config/sharedStaffAccount.js';
 import { normalizeUsername } from '../repositories/d1/staffRepository.js';
 
@@ -22,10 +22,9 @@ export async function requireStaff(request, environment, roles) {
     const repositories = createD1Repositories(environment.DB);
     const nowDate = new Date();
     const now = nowDate.toISOString();
-    const idleCutoff = new Date(nowDate.valueOf() - STAFF_IDLE_TIMEOUT_SECONDS * 1000).toISOString();
     const touchCutoff = new Date(nowDate.valueOf() - STAFF_SESSION_TOUCH_INTERVAL_SECONDS * 1000).toISOString();
     const session = await repositories.sessions.findStaffSession(
-        await hashSessionToken(sessionToken), now, idleCutoff, touchCutoff
+        await hashSessionToken(sessionToken), now, touchCutoff
     );
     if (!session) throw new ApiError(401, 'UNAUTHORIZED', 'Yetkili oturumu gerekli.');
     const sharedUsername = readSharedStaffUsername(environment);

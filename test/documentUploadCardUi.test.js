@@ -123,7 +123,7 @@ test('an incomplete re-uploaded form is held with its warning until the student 
         const messages = readUploadCardMessages(dom.window.document);
         assert.deepEqual(calls.intents, [], 'nothing is sent before the choice');
         assert.equal(card.querySelector('.document-upload-notice').textContent, messages.residenceFormPagesMissing);
-        assert.equal(card.querySelector('.document-upload-status').textContent, messages.residenceFormNotSent);
+        assert.equal(card.querySelector('.document-upload-status').textContent, messages.checkedDocumentNotSent);
         assert.equal(card.querySelector('.application-upload-control button').textContent, messages.residenceFormChooseAnother);
         const sendAnyway = card.querySelector('[data-action="document-upload-anyway"]');
         assert.equal(sendAnyway.textContent, messages.residenceFormUploadAnyway);

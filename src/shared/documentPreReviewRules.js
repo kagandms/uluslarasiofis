@@ -7,6 +7,7 @@
 
 import { hasOtherPassportNumber, isApplicantMissing, readMrzPassportNumber } from './documentIdentity.js';
 import { isReceiptForSomeoneElse } from './receiptTaxpayerName.js';
+import { HEALTH_INSURANCE_MIN_PAGES } from './residenceFormCheck.js';
 
 export const RISK_LEVELS = Object.freeze({ CLEAN: 'clean', WARNING: 'warning', HIGH_RISK: 'high_risk' });
 export const CURRENT_ACADEMIC_YEAR = '2026-2027';
@@ -355,7 +356,7 @@ function checkStudentCertificate(doc, env, flags) {
 }
 
 function checkHealthInsurance(doc, env, flags) {
-    if (typeof doc.pageCount === 'number' && doc.pageCount < 4) {
+    if (typeof doc.pageCount === 'number' && doc.pageCount < HEALTH_INSURANCE_MIN_PAGES) {
         flags.push(makeFlag('health_insurance_pages', RISK_LEVELS.HIGH_RISK, MESSAGES.insurancePagesShort));
     }
     if (typeof doc.extractedText === 'string') {

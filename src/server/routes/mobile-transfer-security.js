@@ -1,7 +1,7 @@
 import { requirePhysicalSessionAllowed } from '../config/physical-intake-gate.js';
 import { ApiError } from '../domain/errors.js';
 import { hashSessionToken } from '../auth/sessionToken.js';
-import { STAFF_IDLE_TIMEOUT_SECONDS } from '../config/sessionPolicy.js';
+import { staffSessionNotIdleSql } from '../config/sessionPolicy.js';
 import { readSharedStaffUsername } from '../config/sharedStaffAccount.js';
 
 /** SQL predicate shared by pairing, upload reservation and finalization. */
@@ -9,7 +9,7 @@ export const ACTIVE_TRANSFER_STAFF = `EXISTS (SELECT 1 FROM staff_sessions sessi
  JOIN staff_users staff ON staff.id=sessions.staff_user_id
  WHERE sessions.token_hash=mobile_document_transfers.staff_token_hash AND sessions.revoked_at IS NULL
  AND sessions.expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')
- AND julianday(sessions.last_seen_at)>julianday('now','-${STAFF_IDLE_TIMEOUT_SECONDS} seconds')
+ AND ${staffSessionNotIdleSql('sessions', "'now'")}
  AND staff.is_active=1 AND staff.role IN ('reviewer','admin') AND staff.normalized_username=?)`;
 
 /** Checks that the creating staff session remains active without extending its idle timeout.
