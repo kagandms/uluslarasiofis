@@ -39,17 +39,16 @@ if not exist "%SCANNER_DATABASE_DIR%" mkdir "%SCANNER_DATABASE_DIR%"
 
 :: A second office PC has its own name in runner-id.txt. A broken file stops here:
 :: two PCs under one name would hide a stopped one. No file means the first PC.
-if not exist "%SCANNER_STATE_DIR%\runner-id.txt" goto name_ready
-set "SCANNER_RUNNER_ID="
-for /f "delims=" %%i in ('python -c "import os, re; name = open(os.environ['SCANNER_STATE_DIR'] + '/runner-id.txt', encoding='utf-8-sig', errors='replace').readline().strip(); print(name if re.fullmatch('[A-Za-z0-9_-]{1,64}', name) else '')"') do set "SCANNER_RUNNER_ID=%%i"
-if defined SCANNER_RUNNER_ID goto name_ready
-echo [HATA] runner-id.txt bos veya gecersiz! Tarayici baslatilmadi.
-echo Konum: %SCANNER_STATE_DIR%\runner-id.txt
-echo Ilk satirda yalniz bu bilgisayarin adi olmali: harf, rakam, - ve _ ; en cok 64 karakter.
-echo Duzeltmek icin scripts\scanner\setup-office-pc.ps1 dosyasini -RunnerId ile yeniden calistirin.
-pause
-exit /b 1
-:name_ready
+if exist "%SCANNER_STATE_DIR%\runner-id.txt" set "SCANNER_RUNNER_ID="
+if exist "%SCANNER_STATE_DIR%\runner-id.txt" for /f "delims=" %%i in ('python -c "import os, re; name = open(os.environ['SCANNER_STATE_DIR'] + '/runner-id.txt', encoding='utf-8-sig', errors='replace').readline().strip(); print(name if re.fullmatch('[A-Za-z0-9_-]{1,64}', name) else '')"') do set "SCANNER_RUNNER_ID=%%i"
+if not defined SCANNER_RUNNER_ID (
+    echo [HATA] runner-id.txt bos veya gecersiz! Tarayici baslatilmadi.
+    echo Konum: %SCANNER_STATE_DIR%\runner-id.txt
+    echo Ilk satirda yalniz bu bilgisayarin adi olmali: harf, rakam, - ve _ ; en cok 64 karakter.
+    echo Duzeltmek icin scripts\scanner\setup-office-pc.ps1 dosyasini -RunnerId ile yeniden calistirin.
+    pause
+    exit /b 1
+)
 
 :: Check secret file
 if not exist "%SCANNER_SECRET_FILE%" (

@@ -3,6 +3,7 @@
 - **Tarih:** 29 Aralık 2026 Salı için hazırlandı (yazım: 27 Aralık 2026).
 - **Durum:** Kod ve betikler Mac'te test edildi. Windows adımları ilk kez Salı günü denenecek.
 - **Amaç:** İki ofis bilgisayarı sürekli birlikte çalışır. İkinci bilgisayarda (8 GB bellek) **belge okuma önce gelir**. Virüs tarayıcısı kurulur ama **kapalı** durur; ilk bilgisayar bozulursa elle açılır.
+- **Kullanım:** Bu bilgisayar günlük internet bilgisayarı değildir. Açık bir internet tarayıcısı tek başına belleğin çoğunu doldurabilir ve okumayı yavaşlatır. Kurulum bitince internet tarayıcısını ve diğer programları kapalı tutun.
 - **Adlar:** ilk bilgisayar `okul-pc-runner-1`, ikinci bilgisayar `okul-pc-runner-2`.
 
 > Şifreleri yalnız siz girersiniz. Şifreyi yapay zekâya, sohbete, ekran görüntüsüne veya depoya yazmayın. `.secret` dosyalarını yapay zekâya açtırmayın.
@@ -115,17 +116,17 @@ Sonra bütün pencereleri kapat ve ölçümü çalıştır; bitene kadar bilgisa
 Ölçümü bir kez daha tekrarla.
 ```
 
-Ölçüm uydurma sayfalar okur, ikinci bölümde aynı anda uydurma bir PDF'i sürekli virüs taramasından geçirir. Sonuç sayfa başına saniyeyi ve en düşük boş belleği **tarayıcı kapalı** ve **açık** için yan yana yazar.
+Ölçüm uydurma sayfalar okur, ikinci bölümde aynı anda uydurma bir PDF'i sürekli virüs taramasından geçirir. Sonuç sayfa başına saniyeyi ve en düşük boş belleği **tarayıcı kapalı** ve **açık** için yan yana yazar; virüs tarama programının en çok kullandığı belleği de gösterir.
 
 **Bana gönderin:** iki ölçümün tabloları ve `ONERI` satırları.
 
-**Kararı siz verirsiniz:**
+**Varsayılan: yalnız okuma, tarayıcı kapalı.** Tarayıcı ancak iki ölçümde de aşağıdaki sınırların hepsi sağlanırsa açık bırakılır. Kararı siz verirsiniz:
 
 | Ölçüm | Öneri |
 | --- | --- |
 | Okuma hatalı veya tarayıcı kapalıyken sayfa ortancası 20 saniyeden uzun | Bu bilgisayar yalnız tarar |
-| Tarayıcı açıkken sayfa 1,5 kattan fazla uzuyor veya boş bellek 1 GB altına iniyor | Yalnız okur, tarayıcı kapalı kalır |
-| İkisi de iyi | İkisi birlikte açılabilir; tarayıcı düşük öncelikle çalışır |
+| Boş bellek herhangi bir anda 1,5 GB altına iniyor, tarayıcı açıkken okuma yavaşlıyor (%10'dan fazla) veya bir iş hata veriyor | Yalnız okur, tarayıcı kapalı kalır |
+| En kötü anda en az 1,5 GB boş bellek var, okuma yavaşlamıyor, hata yok | İkisi birlikte açılabilir; tarayıcı düşük öncelikle çalışır |
 
 ## 6. Okumayı bağlama (yeni aktarıcı yayında olmalı)
 
@@ -200,25 +201,46 @@ ocr-link.log dosyasının son 5 satırını ver. Ofis panelini aç ve pencerenin
 
 ## İlk bilgisayarda paneli yenileme (isteğe bağlı)
 
-İkinci bilgisayarın çalışması buna bağlı değildir. Yeni panel görünümü için, taranan veya yazdırılan iş yokken:
+İkinci bilgisayarın çalışması buna bağlı **değildir**. Yalnız panelin yeni görünümü için yapılır; ikinci bilgisayar bittikten sonra, sakin bir anda.
+
+İlk bilgisayarda tarayıcı ile okuma programı **iki ayrı klasörden ve farklı eski sürümlerden** çalışır. Yalnız ofis panelinin bulunduğu klasör yenilenir. Tarayıcının klasörüne dokunulmaz; eski tarayıcı yeni portalla aynı biçimde çalışmaya devam eder.
+
+**Önce yalnız bakma:**
 
 ```text
-Bu ilk ofis bilgisayarı. setup-office-pc.ps1 betiğini ÇALIŞTIRMA. .secret dosyalarını açma. Repo klasöründe:
-  git status --short   (çıktı boş değilse dur ve bana yaz)
-  git log --oneline -1   (geri dönüş için bu satırı bana ver)
-  git pull --ff-only
-Ofis panelini kapatıp yeniden aç. Panelden "Belge tarama" için "Yeniden başlat"a bas; yazdırmaya dokunma.
-3 dakika sonra panelin ekran görüntüsünü al ve scanner.log dosyasının son 10 satırını ver.
+Bu ilk ofis bilgisayarı. Hiçbir şeyi değiştirme, setup-office-pc.ps1 betiğini ÇALIŞTIRMA, .secret dosyalarını açma. Şunları bul:
+- TopkapiScanner ve TopkapiOfisBekcisi görevlerinin çalıştırdığı komutlar:
+  Get-ScheduledTask TopkapiScanner,TopkapiOfisBekcisi | ForEach-Object { $_.TaskName; $_.Actions | Format-List Execute,Arguments,WorkingDirectory }
+- %USERPROFILE%\.uluslarasiofis-scanner\TopkapiScanner.vbs dosyasının hangi repo klasörünü kullandığı.
+- Çalışan runner.py, ocr_link.py ve office_panel.pyw programlarının hangi klasörden açıldığı; masaüstündeki panel kısayolunun hedefi.
+- Bulduğun her repo klasöründe: git status --short ve git log --oneline -1
+Üç satırlık tablo yaz: tarayıcı, okuma, panel → klasör ve sürüm. Kullanıcı adını <KULLANICI> diye yaz.
 ```
 
-Panel yeni sürümle açılmalı ve tarayıcı `Runner ID: okul-pc-runner-1` ile başlamalı. `git pull` sonrasında tarayıcıyı hemen yeniden başlatmak önemlidir: Windows çalışan `.bat` dosyasını satır satır okur.
-**Geri alma:** `git checkout <not edilen kod>` ve tarayıcıyı panelden yeniden başlatmak.
+**Bana gönderin:** tablo. Hangi klasörün yenileneceğini ben yazmadan devam etmeyin.
+
+**Sonra yenileme** (`<PANEL_KLASORU>` yerine size yazdığım klasörü koyun):
+
+```text
+Yalnız <PANEL_KLASORU> klasöründe çalış. Tarayıcı bu klasörden çalışıyorsa dur ve bana yaz.
+  git status --short   (çıktı boş değilse dur ve bana yaz)
+  git log --oneline -1   (geri dönüş için bu satırı bana ver)
+  git fetch origin production
+  git checkout --detach origin/production
+Ofis panelini kapatıp aynı klasörden yeniden aç: pythonw .\scripts\office_panel\office_panel.pyw
+Hiçbir programı yeniden başlatma. Panelin ekran görüntüsünü al; 6 dakika sonra panelde üç işin de çalıştığını kontrol et.
+```
+
+Okuma programının dosyaları bu yenilemede değişmez; çalışan okuma ve yazdırma etkilenmez.
+**Geri alma:** aynı klasörde `git checkout --detach <not edilen sürüm>` ve paneli yeniden açmak.
+
+Panel ile tarayıcı aynı klasördeyse ayrı bir plan gerekir: `run-scanner.bat` çalışırken değiştirilmemelidir. O durumda ilk bilgisayarda bir şey yapmayın.
 
 ## Okuma olmazsa
 
 - **Paket veya DLL hatası:** Visual C++ x64 kurulu mu bakın, bilgisayarı yeniden başlatın, 3. adımı bir kez tekrarlayın.
 - **Öz test yine geçmiyor veya sayfa 20 saniyeden uzun:** Bu bilgisayar yalnız tarar. 6. adımı atlayın. 4 ve 5. adımın ilk yarısını (şifre ve imzalar) yapın, sonra `-Scanner On` ile tarayıcıyı açık bırakın.
-- **Bellek yetmiyor:** Tarayıcı kapalı kalsın (`-Scanner Off`). Tarayıcı ve diğer programlar kapalıyken de boş bellek 1 GB altındaysa bu bilgisayarda okumayı da açmayın.
+- **Bellek yetmiyor:** Tarayıcı kapalı kalsın (`-Scanner Off`). Tarayıcı ve diğer programlar kapalıyken de okuma sırasında boş bellek 1,5 GB altındaysa sonucu bana yazın; karar vermeden bu bilgisayarda okumayı da açmayın.
 - **Taramanın okumaya yol vermesi:** İkinci bilgisayarda tarayıcı düşük işlemci önceliğiyle çalışır. Bu yalnız işlemciyi paylaştırır, belleği azaltmaz.
 
 ## Yetkili ekranı neyi nasıl söyler?

@@ -54,7 +54,7 @@ if (@($RunnerId, $Scanner, $Remove.IsPresent | Where-Object { $_ }).Count -ne 1)
 }
 
 # The first office PC has a hand-made scanner task. This script must never rename that PC or touch its task.
-if (Test-Path (Join-Path $StateDir 'TopkapiScanner.vbs')) {
+if ((Test-Path (Join-Path $StateDir 'TopkapiScanner.vbs')) -or (Test-Path (Join-Path $env:USERPROFILE '.topkapi-print-agent'))) {
     Stop-Setup 'Bu bilgisayarda elle kurulmus tarayici var (ilk ofis bilgisayari). Hicbir sey degistirilmedi.'
 }
 $OwnTasks = @{ $ScannerTask = '*scripts\scanner\TopkapiScanner.vbs*'; $CheckTask = '*scripts\office_panel\office_panel.pyw*' }

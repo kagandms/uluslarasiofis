@@ -25,8 +25,9 @@ from scanner_engine import build_scan_command, classify_scan, read_engine_health
 HERE = Path(__file__).resolve().parent
 ROUNDS = 3
 MAX_ALONE_SECONDS = 20
-MAX_SLOWDOWN = 1.5
-MIN_FREE_GB = 1.0
+# Reading comes first here: scanning may not slow it beyond measuring noise.
+MAX_SLOWDOWN = 1.1
+MIN_FREE_GB = 1.5
 SCAN_FLAGS = getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0) | getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 
@@ -37,19 +38,20 @@ class Phase:
     lowest_free_gb: float | None = None
     scan_seconds: list[float] = field(default_factory=list)
     failed_scans: int = 0
+    scan_peak_gb: float | None = None
 
 
 def give_advice(alone: Phase, loaded: Phase | None) -> str:
     """Apply the agreed limits; the owner decides."""
     if alone.failed_pages or not alone.page_seconds or median(alone.page_seconds) > MAX_ALONE_SECONDS:
         return 'yalniz tarama (okuma bu bilgisayarda hatali veya cok yavas)'
-    lowest = [phase.lowest_free_gb for phase in (alone, loaded) if phase and phase.lowest_free_gb is not None]
-    if lowest and min(lowest) < MIN_FREE_GB:
-        return 'yalniz okuma (bos RAM 1 GB altina indi)'
     if loaded is None:
-        return 'okuma calisir; tarama yuku olculemedi, birlikte calisma bilinmiyor'
+        return 'yalniz okuma (tarama yuku olculemedi, birlikte calisma bilinmiyor)'
+    lowest = [phase.lowest_free_gb for phase in (alone, loaded) if phase.lowest_free_gb is not None]
+    if lowest and min(lowest) < MIN_FREE_GB:
+        return 'yalniz okuma (bos RAM 1.5 GB altina indi)'
     if loaded.failed_pages or not loaded.page_seconds or median(loaded.page_seconds) > MAX_SLOWDOWN * median(alone.page_seconds):
-        return 'yalniz okuma (tarama okumayi cok yavaslatiyor veya bozuyor)'
+        return 'yalniz okuma (tarama okumayi yavaslatiyor veya bozuyor)'
     if loaded.failed_scans or not loaded.scan_seconds:
         return 'yalniz okuma (tarama bu yukte tamamlanamadi)'
     return 'okuma ve tarama birlikte calisabilir'
@@ -71,6 +73,7 @@ def format_table(alone: Phase, loaded: Phase | None, total_gb: float | None) -> 
         ('En dusuk bos RAM', gigabytes(alone.lowest_free_gb), gigabytes(loaded.lowest_free_gb) if loaded else '-'),
         ('Tarama, ortanca', '-', seconds(phases[1].scan_seconds, median)),
         ('Tarama, en uzun', '-', seconds(phases[1].scan_seconds, max)),
+        ('Tarama, en cok RAM', '-', gigabytes(loaded.scan_peak_gb) if loaded else '-'),
         ('Hatali tarama', '-', str(loaded.failed_scans) if loaded else '-')]
     lines = [f'{label:<18}| {first:<16}| {second}'.rstrip() for label, first, second in rows]
     return '\n'.join([*lines, f'Toplam RAM: {gigabytes(total_gb)} | Islemci: {os.cpu_count()} mantiksal cekirdek'])
@@ -91,14 +94,38 @@ def read_memory() -> tuple[float, float] | None:
     return status.total / 2**30, status.free / 2**30
 
 
+class ProcessMemory(ctypes.Structure):
+    _fields_ = [('size', ctypes.c_uint32), ('faults', ctypes.c_uint32), ('peak', ctypes.c_size_t),
+        *((f'other_{index}', ctypes.c_size_t) for index in range(7))]
+
+
+def read_peak_gb(process: subprocess.Popen[str]) -> float | None:
+    """Return the most RAM a program used, or None where Windows cannot be asked. Works until its handle is closed."""
+    if os.name != 'nt':
+        return None
+    memory = ProcessMemory(size=ctypes.sizeof(ProcessMemory))
+    handle = ctypes.c_void_p(int(process._handle))
+    if not ctypes.windll.kernel32.K32GetProcessMemoryInfo(handle, ctypes.byref(memory), memory.size):
+        return None
+    return memory.peak / 2**30
+
+
 def loop_scans(config: ScannerConfig, document: Path, phase: Phase, stop: threading.Event) -> None:
     """Scan one document again and again with the runner's own command, below normal priority."""
     while not stop.is_set():
         started = time.monotonic()
         try:
-            done = subprocess.run(build_scan_command(config, document), capture_output=True, text=True,
-                timeout=config.scan_timeout_seconds, check=False, creationflags=SCAN_FLAGS)
-            good = classify_scan(done.returncode, done.stdout, done.stderr).outcome == 'clean'
+            with subprocess.Popen(build_scan_command(config, document), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    text=True, creationflags=SCAN_FLAGS) as process:
+                try:
+                    output, errors = process.communicate(timeout=config.scan_timeout_seconds)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    raise
+                peak = read_peak_gb(process)
+            good = classify_scan(process.returncode, output, errors).outcome == 'clean'
+            if peak is not None:
+                phase.scan_peak_gb = max(peak, phase.scan_peak_gb or 0)
         except (OSError, subprocess.TimeoutExpired):
             good = False
         phase.scan_seconds.append(time.monotonic() - started)

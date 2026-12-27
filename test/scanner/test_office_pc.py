@@ -39,12 +39,13 @@ class MeasureTests(unittest.TestCase):
     def test_advice_follows_the_limits(self) -> None:
         alone = Phase([4, 6, 9], lowest_free_gb=3)
         both = 'okuma ve tarama birlikte calisabilir'
-        self.assertEqual(measure.give_advice(alone, Phase([9, 9, 9], 0, 1.0, [40])), both)
-        self.assertEqual(measure.give_advice(Phase([20]), Phase([30], 0, None, [40])), both)
-        self.assertIn('bilinmiyor', measure.give_advice(alone, None))
+        self.assertEqual(measure.give_advice(alone, Phase([6.6, 6.6], 0, 1.5, [40])), both)
+        self.assertEqual(measure.give_advice(Phase([20]), Phase([22], 0, None, [40])), both)
+        self.assertIn('yalniz okuma', measure.give_advice(alone, None))
+        self.assertIn('yalniz okuma', measure.give_advice(Phase([5], lowest_free_gb=1.4), Phase([5], 0, 3, [40])))
         for slow in (Phase(), Phase([20.1]), Phase([5], failed_pages=1)):
             self.assertIn('yalniz tarama', measure.give_advice(slow, Phase([5], 0, 3, [40])))
-        for loaded in (Phase([9.1], 0, 3, [40]), Phase([6], 0, 0.9, [40]), Phase([6], 1, 3, [40]), Phase([6], 0, 3, []),
+        for loaded in (Phase([6.7], 0, 3, [40]), Phase([6], 0, 1.4, [40]), Phase([6], 1, 3, [40]), Phase([6], 0, 3, []),
                 Phase([6], 0, 3, [120], 1)):
             self.assertIn('yalniz okuma', measure.give_advice(alone, loaded))
 
@@ -58,9 +59,20 @@ class MeasureTests(unittest.TestCase):
     def test_phase_counts_failures_and_scans_while_reading(self) -> None:
         scanned = threading.Event()
 
-        def scan(*_: object, **__: object) -> Mock:
-            scanned.set()
-            return Mock(returncode=0, stdout='Scanned files: 1\nInfected files: 0\n', stderr='')
+        class Scan:
+            returncode = 0
+
+            def __init__(self, *_: object, **__: object) -> None:
+                scanned.set()
+
+            def __enter__(self) -> Scan:
+                return self
+
+            def __exit__(self, *_: object) -> None:
+                pass
+
+            def communicate(self, timeout: float) -> tuple[str, str]:
+                return 'Scanned files: 1\nInfected files: 0\n', ''
 
         def read(page: object) -> bool:
             self.assertTrue(scanned.wait(5))
@@ -68,11 +80,13 @@ class MeasureTests(unittest.TestCase):
                 raise RuntimeError
             return page == 'good'
 
-        with tempfile.TemporaryDirectory() as directory, patch('measure_office_pc.subprocess.run', scan):
+        with tempfile.TemporaryDirectory() as directory, patch('measure_office_pc.subprocess.Popen', Scan), \
+                patch('measure_office_pc.read_peak_gb', return_value=1.2):
             config = measure.make_scan_config(Path(directory))
             phase = measure.run_phase(read, ['good', 'bad', 'crash'], (config, Path(directory) / 'document'))
         self.assertEqual((len(phase.page_seconds), phase.failed_pages, phase.failed_scans), (3, 2, 0))
         self.assertTrue(phase.scan_seconds)
+        self.assertEqual(phase.scan_peak_gb, 1.2)
 
     def test_refuses_while_the_real_scanner_runs(self) -> None:
         with patch('measure_office_pc.importlib.util.find_spec', return_value=object()), patch('builtins.print') as shown, \

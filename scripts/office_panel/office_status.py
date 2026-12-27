@@ -1,6 +1,7 @@
 """Reads and restarts the office PC services (scanner, print agent, local OCR). Never reads a secret or a document."""
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 import re
@@ -14,13 +15,19 @@ from pathlib import Path
 HOME = Path(os.environ.get('USERPROFILE') or Path.home())
 STATE_DIR = HOME / '.uluslarasiofis-scanner'
 STARTUP_DIR = Path(os.environ.get('APPDATA') or HOME) / 'Microsoft/Windows/Start Menu/Programs/Startup'
+PRINT_AGENT_DIR = HOME / '.topkapi-print-agent'
+PRINT_AGENT_STARTUP = STARTUP_DIR / 'TopkapiPrintAgent.vbs'
+FIRST_PC_NAME = 'okul-pc-runner-1'
 LOG_TAIL_BYTES = 65_536
 PRINT_HEARTBEAT_LIMIT = timedelta(minutes=3)
 # A cut-off scanner repeats its warning at least every 40 seconds; an idle healthy one logs nothing.
 SCANNER_WARNING_WINDOW = timedelta(seconds=90)
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
-RUNNING, WARNING, STOPPED, OFF = 'running', 'warning', 'stopped', 'off'
+# A restarted program needs this long before its log can show that it works again.
+SETTLING_TIME = timedelta(seconds=90)
+
+RUNNING, WARNING, STOPPED, OFF, STARTING = 'running', 'warning', 'stopped', 'off', 'starting'
 
 REASONS = {
     'auth_rejected': 'portal tarayıcı şifresini reddetti', 'dns_failed': 'internet adresi bulunamadı',
@@ -45,8 +52,7 @@ SERVICES = (
     Service('scanner', 'Belge tarama', 'topkapiscanner.vbs', r'scanner\runner.py', STATE_DIR / 'scanner.log',
         ('schtasks', '/Run', '/TN', 'TopkapiScanner')),
     Service('printer', 'Yazdırma', 'topkapiprintagent.vbs', 'run_production_agent.py',
-        HOME / '.topkapi-print-agent/scripts/print_agent/agent_production.log',
-        ('wscript.exe', str(STARTUP_DIR / 'TopkapiPrintAgent.vbs'))),
+        PRINT_AGENT_DIR / 'scripts/print_agent/agent_production.log', ('wscript.exe', str(PRINT_AGENT_STARTUP))),
 )
 
 # The instant reading link. It counts as switched on once its secret file exists; the file itself is never opened here.
@@ -55,8 +61,37 @@ READER = Service('ocr', 'Belge okuma', 'topkapiokuma.vbs', 'ocr_link.py', STATE_
     ('wscript.exe', str(READER_SCRIPT)))
 
 
+def has_print_agent() -> bool:
+    return PRINT_AGENT_DIR.exists() or PRINT_AGENT_STARTUP.exists()
+
+
 def list_services(state_dir: Path = STATE_DIR) -> tuple[Service, ...]:
-    return (*SERVICES, READER) if (state_dir / 'ocr-link.secret').exists() else SERVICES
+    """Only what is installed on this PC: the second office PC has no printer."""
+    services = SERVICES if has_print_agent() else tuple(item for item in SERVICES if item.key != 'printer')
+    return (*services, READER) if (state_dir / 'ocr-link.secret').exists() else services
+
+
+def is_switched_off(service: Service, state_dir: Path = STATE_DIR) -> bool:
+    """setup-office-pc.ps1 -Scanner Off leaves this marker; only -Scanner On may start the scanner again."""
+    return service.key == 'scanner' and (state_dir / 'scanner-off').exists()
+
+
+def friendly_name(pc_name: str) -> str:
+    number = re.fullmatch(r'okul-pc-runner-(\d+)', pc_name)
+    return f'Ofis Bilgisayarı {number[1]}' if number else 'Ofis Bilgisayarı'
+
+
+def read_pc_name(state_dir: Path = STATE_DIR) -> str:
+    """The scanner's name for this PC, by the same rule as run-scanner.bat."""
+    path = state_dir / 'runner-id.txt'
+    if not path.exists():
+        return FIRST_PC_NAME
+    try:
+        with path.open(encoding='utf-8-sig', errors='replace') as file:
+            name = file.readline().strip()
+    except OSError:
+        name = ''
+    return name if re.fullmatch(r'[A-Za-z0-9_-]{1,64}', name) else 'Bilgisayar adı hatalı (runner-id.txt)'
 
 
 @dataclass(frozen=True)
@@ -122,6 +157,19 @@ def format_when(moment: datetime, now: datetime) -> str:
     return moment.strftime('%H:%M' if moment.date() == now.date() else '%d.%m %H:%M')
 
 
+def count_today(lines: list[str], pattern: str, now: datetime) -> int | None:
+    """Count today's matching lines, or None unless the lines surely reach back to midnight (the log may be cut off)."""
+    moments = [(parse_time(line), line) for line in lines]
+    first = next((moment for moment, _ in moments if moment), None)
+    if first is None or first.date() >= now.date():
+        return None
+    return sum(1 for moment, line in moments if moment and moment.date() == now.date() and re.search(pattern, line))
+
+
+def join_facts(*facts: str) -> str:
+    return ' · '.join(fact for fact in facts if fact)
+
+
 def describe_scanner(lines: list[str], now: datetime) -> Status:
     """Turn the newest scanner log lines into one sentence; a warning counts only until something succeeds after it."""
     last_scan, problem = '', ''
@@ -146,7 +194,8 @@ def describe_scanner(lines: list[str], now: datetime) -> Status:
             problem = text if now - moment <= SCANNER_WARNING_WINDOW else ''
     if problem:
         return Status(WARNING, f'Sorun var: {problem}', last_scan)
-    return Status(RUNNING, 'Çalışıyor', last_scan)
+    today = count_today(lines, r'scan_result_recorded outcome=(clean|unsafe)', now)
+    return Status(RUNNING, 'Çalışıyor', join_facts(last_scan, f'Bugün {today} belge' if today else ''))
 
 
 def describe_printer(lines: list[str], now: datetime) -> Status:
@@ -166,16 +215,19 @@ def describe_printer(lines: list[str], now: datetime) -> Status:
 
 def describe_reader(lines: list[str], now: datetime) -> Status:
     """The link writes a line whenever it connects or fails, so the newest of those is its present state."""
-    status, last_read = Status(WARNING, 'Hazırlanıyor'), ''
+    status, last_read = Status(STARTING, 'Hazırlanıyor'), ''
     for line in lines:
         moment = parse_time(line)
         if moment is None:
             continue
         reason = re.search(r'reason=(\w+)', line)
         if 'read_ok' in line:
-            last_read = f'Son okuma {format_when(moment, now)}'
+            seconds = re.search(r'seconds=(\d+\.\d)', line)
+            last_read = f'Son okuma {format_when(moment, now)}' + (f' ({seconds[1].replace(".", ",")} sn)' if seconds else '')
+            # A page can only arrive over a working connection; the connection line itself may be out of the log's tail.
+            status = Status(RUNNING, 'Çalışıyor')
         elif 'engine_ready' in line:
-            status = Status(WARNING, 'Hazırlanıyor')
+            status = Status(STARTING, 'Hazırlanıyor')
         elif 'link_connected' in line:
             status = Status(RUNNING, 'Çalışıyor')
         elif reason and 'link_failed' in line:
@@ -183,29 +235,98 @@ def describe_reader(lines: list[str], now: datetime) -> Status:
             status = Status(WARNING, f'Sorun var: {text}')
         elif reason and 'link_stopped' in line:
             status = Status(WARNING, f'Sorun var: program açılamadı ({reason[1]})')
-    return Status(status.state, status.text, last_read)
+    today = count_today(lines, r'read_ok', now) if status.state == RUNNING else None
+    return Status(status.state, status.text, join_facts(last_read, f'Bugün {today} sayfa' if today else ''))
 
 
 DESCRIBERS = {'scanner': describe_scanner, 'printer': describe_printer, 'ocr': describe_reader}
 
 
-def read_service(service: Service, processes: list[Process], now: datetime) -> Status:
+def read_service(service: Service, processes: list[Process], now: datetime, state_dir: Path = STATE_DIR) -> Status:
     if find_workers(service, processes):
         return DESCRIBERS[service.key](read_log_tail(service.log), now)
+    if is_switched_off(service, state_dir):
+        return Status(OFF, 'Bilerek kapalı', 'Açmak için: setup-office-pc.ps1 -Scanner On')
     if find_supervisors(service, processes):
         return Status(WARNING, 'Kapandı, kendiliğinden yeniden açılıyor')
-    return Status(STOPPED, 'Çalışmıyor')
+    return Status(STOPPED, 'Durdu', 'Program çalışmıyor. Yeniden başlatın.')
 
 
 def read_ocr(processes: list[Process], state_dir: Path = STATE_DIR) -> Status:
     """Local OCR is started by the scanner when needed, so an idle engine is not a fault."""
     if not (state_dir / 'ocr-enabled').exists():
-        return Status(OFF, 'Kapalı')
+        return Status(OFF, 'Kapalı', 'Bu bilgisayarda açılmadı')
     if not (state_dir / 'ocr-venv/Scripts/python.exe').exists():
         return Status(WARNING, 'Sorun var: açık ama kurulu değil')
     if any('ocr_worker.py' in item.command for item in processes):
         return Status(RUNNING, 'Çalışıyor')
     return Status(RUNNING, 'Açık, belge bekliyor')
+
+
+@dataclass(frozen=True)
+class Card:
+    """What one card shows: a word in the pill, up to two short lines, and whether a restart is offered or urged."""
+    state: str
+    pill: str
+    lines: tuple[str, ...]
+    can_restart: bool
+    urgent: bool
+
+
+def settle(status: Status, restarted_at: datetime | None, now: datetime) -> Status:
+    """Right after a restart the log still shows the old trouble, so call it starting for a short while."""
+    if restarted_at is None or now - restarted_at > SETTLING_TIME or status.state not in (WARNING, STARTING):
+        return status
+    return Status(STARTING, 'Başlıyor', 'Birazdan hazır olur')
+
+
+def capitalize(text: str) -> str:
+    return text[:1].replace('i', 'İ').upper() + text[1:]
+
+
+def make_card(status: Status, restartable: bool) -> Card:
+    urgent = status.state in (WARNING, STOPPED)
+    pill, first = status.text, ''
+    if status.state == WARNING:
+        pill, first = 'Sorun var', capitalize(status.text.removeprefix('Sorun var: '))
+    elif status.state == RUNNING:
+        pill, first = 'Çalışıyor', '' if status.text == 'Çalışıyor' or status.detail else status.text
+    lines = tuple(line for line in (first, status.detail) if line)
+    if status.state == RUNNING and not lines:
+        lines = ('Belge bekliyor',)
+    return Card(status.state, pill, lines, restartable and status.state != OFF, restartable and urgent)
+
+
+def summarize(statuses: list[Status]) -> tuple[str, str]:
+    """Return (state, sentence) for the whole PC. A service that is off on purpose is not a problem."""
+    states = [status.state for status in statuses]
+    problems = states.count(WARNING) + states.count(STOPPED)
+    if problems:
+        return (STOPPED if STOPPED in states else WARNING), f'{problems} sorun var'
+    if STARTING in states or not states:
+        return STARTING, 'Hazırlanıyor'
+    return (RUNNING, 'Her şey çalışıyor') if RUNNING in states else (OFF, 'Çalışan servis yok')
+
+
+class MemoryStatus(ctypes.Structure):
+    _fields_ = [('length', ctypes.c_uint32), ('load', ctypes.c_uint32), *((name, ctypes.c_uint64) for name in
+        ('total', 'free', 'page_total', 'page_free', 'virtual_total', 'virtual_free', 'extended_free'))]
+
+
+def read_free_memory() -> float | None:
+    """Return free physical memory in GB, or None where Windows cannot be asked."""
+    status = MemoryStatus(length=ctypes.sizeof(MemoryStatus))
+    if os.name != 'nt' or not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+        return None
+    return status.free / 2**30
+
+
+def describe_memory(free_gb: float | None) -> str:
+    """A hint for the person at the PC, not a service problem; empty while there is enough memory."""
+    if free_gb is None or free_gb >= 1:
+        return ''
+    amount = f'{int(free_gb * 10) / 10:.1f}'.replace('.', ',')
+    return f'Boş bellek az ({amount} GB). Açık tarayıcı sekmelerini ve programları kapatın.'
 
 
 def start(service: Service) -> None:
@@ -233,8 +354,12 @@ def restart(
     service: Service,
     processes: Callable[[], list[Process]] = list_processes,
     sleep: Callable[[float], None] = time.sleep,
+    state_dir: Path = STATE_DIR,
 ) -> None:
     """Stop exactly this service (supervisor first, so it cannot respawn), check that it is gone, then start it once."""
+    if is_switched_off(service, state_dir):
+        raise RuntimeError('switched_off')
+
     def is_gone() -> bool:
         now = processes()
         return not find_supervisors(service, now) and not find_workers(service, now)
@@ -250,10 +375,20 @@ def restart(
 
 
 def start_missing(processes: list[Process], state_dir: Path = STATE_DIR) -> list[str]:
-    """Start only services with neither supervisor nor worker, so a second copy can never run beside the first."""
-    started = []
+    """Start only services with neither supervisor nor worker, so a second copy can never run beside the first.
+
+    One failed start does not keep the others down; it raises RuntimeError after all were tried.
+    """
+    started, failed = [], []
     for service in list_services(state_dir):
+        if is_switched_off(service, state_dir):
+            continue
         if not find_supervisors(service, processes) and not find_workers(service, processes):
-            start(service)
-            started.append(service.key)
+            try:
+                start(service)
+                started.append(service.key)
+            except Exception:
+                failed.append(service.key)
+    if failed:
+        raise RuntimeError(f'start_failed {",".join(failed)}')
     return started
