@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readOnOfficePc } from '../src/server/services/officeOcrReader.js';
+import { readOfficeReaders, readOnOfficePc } from '../src/server/services/officeOcrReader.js';
 import { connectPc, PC_1, PC_2, SECRET, SECRET_2, startRelay, until } from './simulations/office-ocr-helpers.mjs';
 
 const BOTH = { OFFICE_OCR_SECRET: SECRET, OFFICE_OCR_SECRET_2: SECRET_2 };
@@ -45,6 +45,9 @@ test('two PCs read at the same time, a reconnect replaces only its own link and 
     forged.webSocket.accept();
     const second = await connectPc(relay, SECRET_2, { name: 'two', hold: true });
     assert.deepEqual((await relay.status()).map(({ name, state }) => [name, state]), [[PC_1, 'reading'], [PC_2, 'ready']]);
+    // The staff page reads the same list through its own checks.
+    const readers = await readOfficeReaders({ OFFICE_OCR_READ: 'only', OFFICE_OCR: relay });
+    assert.deepEqual(readers.map(({ name, state }) => [name, state]), [[PC_1, 'reading'], [PC_2, 'ready']]);
     reads.push(relay.read(bytes('b')));
     await until(() => second.pages.length === 1);
     assert.deepEqual((await relay.status()).map(({ state }) => state), ['reading', 'reading']);
