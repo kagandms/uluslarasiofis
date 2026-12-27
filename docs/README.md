@@ -25,6 +25,7 @@
 
 ## Plans, evidence, and drafts
 
+- [Second office PC runbook (Turkish, for 2026-12-29)](ikinci-ofis-bilgisayari-kurulumu.md) — reading first, scanner installed but off; order of steps, prompts for the AI agent on that PC, undo.
 - [Office PC setup runbook (2026-12-07)](office-pc-migration-runbook-2026-12-07.md) — scanner and Print Agent v7 installed from scratch on a new office PC with rotated machine secrets; applied, print-tested and reboot-tested on 2026-12-07.
 - [Project assessment and to-do list (2026-12-08)](plans/2026-12-08-proje-degerlendirmesi-yapilacaklar.md) — prioritized read-only review findings (urgent: GöçNet registration-number pattern fixed to 2026); not implemented unless marked.
 - [Missing-document WhatsApp message and application speed-up plan (2026-12-08)](plans/2026-12-08-eksik-evrak-whatsapp-ve-basvuru-hizlandirma-plani.md) — approved, unimplemented plan against `ce10e24`: staff WhatsApp missing-document message with Göç-send block and reminders, 4-step application wizard, bulk drag-and-drop with document type recognition. Every part is demonstrated locally before release.
