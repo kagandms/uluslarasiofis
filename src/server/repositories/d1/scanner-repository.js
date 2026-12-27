@@ -213,12 +213,16 @@ export const FAILED_JOBS_WHERE = `
       AND NOT EXISTS (SELECT 1 FROM application_deletions AS deletions WHERE deletions.application_id = applications.id)
 `;
 
-/** @param {D1Database} database Binding. @param {{includeApplicantDetails?: boolean}} [options] Output options. @returns {Promise<object>} Counts and safe health metadata. */
-async function readStatus(database, { includeApplicantDetails = true } = {}) {
-    const [counts, runners, latest, failures, actionableTotal] = await Promise.all([
+// Range read on document_scan_jobs_lease: only live leases (about one per running PC) are touched.
+export const RUNNING_LEASES_SQL = "SELECT runner_id FROM document_scan_jobs WHERE status='leased' AND lease_until>?";
+
+/** @param {D1Database} database Binding. @param {{includeApplicantDetails?: boolean, now?: string}} [options] Output options. @returns {Promise<object>} Counts and safe health metadata. */
+async function readStatus(database, { includeApplicantDetails = true, now = new Date().toISOString() } = {}) {
+    const [counts, runners, leases, latest, failures, actionableTotal] = await Promise.all([
         database.prepare(`SELECT status,job_count AS count FROM document_scan_job_status_counts
             WHERE job_count > 0 ORDER BY status`).all(),
         database.prepare('SELECT * FROM scanner_heartbeats ORDER BY seen_at DESC LIMIT 10').all(),
+        database.prepare(RUNNING_LEASES_SQL).bind(now).all(),
         database.prepare("SELECT max(scanned_at) AS last_successful_scan FROM document_scan_jobs WHERE outcome='clean'").first(),
         database.prepare(`
             SELECT COALESCE(jobs.id, files.id) AS id,
@@ -254,6 +258,7 @@ async function readStatus(database, { includeApplicantDetails = true } = {}) {
         `).all(),
         database.prepare(`SELECT COUNT(*) AS total ${FAILED_JOBS_FROM} ${FAILED_JOBS_WHERE}`).first()
     ]);
+    const scanningIds = new Set((leases.results || []).map((lease) => lease.runner_id));
     const failedJobs = (failures.results || []).map((row) => {
         const base = {
             id: row.id,
@@ -285,7 +290,7 @@ async function readStatus(database, { includeApplicantDetails = true } = {}) {
     });
     return {
         jobs: counts.results,
-        runners: runners.results,
+        runners: (runners.results || []).map((runner) => ({ ...runner, scanning: scanningIds.has(runner.runner_id) })),
         ...latest,
         failed_jobs: failedJobs,
         actionable_failed_total: Number(actionableTotal?.total ?? failedJobs.length)

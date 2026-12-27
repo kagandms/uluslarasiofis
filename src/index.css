@@ -1984,6 +1984,79 @@ body.dark-mode .staff-login-card img {
     line-height: 1.45;
 }
 
+.staff-scanner-warning {
+    margin: 0.6rem 0 0;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid #fde68a;
+    border-left: 4px solid #f59e0b;
+    border-radius: 6px;
+    background: #fffbeb;
+    color: #92400e;
+    font-size: 0.83rem;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.staff-scanner-pcs {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+    gap: 0.6rem;
+    margin: 0 0 0.6rem;
+    padding: 0;
+    list-style: none;
+}
+
+.staff-scanner-pc {
+    min-width: 0;
+    padding: 0.6rem 0.75rem;
+    border: 1px solid var(--card-border, rgba(0, 0, 0, 0.1));
+    border-radius: 6px;
+}
+
+.staff-scanner-pc.is-warning {
+    border-left: 4px solid #f59e0b;
+}
+
+.staff-scanner-pc-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.15rem 0.5rem;
+    margin-bottom: 0.3rem;
+    color: var(--text-primary, #1e293b);
+    overflow-wrap: anywhere;
+}
+
+.staff-scanner-pc-heading small {
+    color: var(--text-secondary, #64748b);
+    font-size: 0.72rem;
+}
+
+.staff-scanner-pc dl,
+.staff-scanner-pc dd {
+    margin: 0;
+}
+
+.staff-scanner-pc dl > div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 0.35rem;
+    line-height: 1.55;
+}
+
+.staff-scanner-pc dd {
+    color: var(--text-primary, #1e293b);
+    font-weight: 600;
+}
+
+.staff-scanner-pc dd.is-good {
+    color: #065f46;
+}
+
+.staff-scanner-pc dd.is-bad {
+    color: #991b1b;
+}
+
 .staff-scanner-failure-item {
     border-radius: 6px;
     padding: 0.55rem 0.75rem;
@@ -2098,6 +2171,21 @@ body.dark-mode .staff-scanner-badge.badge-danger {
     background: rgba(239, 68, 68, 0.15);
     color: #f87171;
     border-color: rgba(239, 68, 68, 0.3);
+}
+
+body.dark-mode .staff-scanner-warning {
+    background: rgba(245, 158, 11, 0.12);
+    color: #fbbf24;
+    border-color: rgba(245, 158, 11, 0.25);
+    border-left-color: #f59e0b;
+}
+
+body.dark-mode .staff-scanner-pc dd.is-good {
+    color: #34d399;
+}
+
+body.dark-mode .staff-scanner-pc dd.is-bad {
+    color: #f87171;
 }
 
 body.dark-mode .staff-scanner-failure-item.is-warning {

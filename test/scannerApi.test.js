@@ -214,6 +214,19 @@ test('ready heartbeat accepts signature_updated_at up to 7 days old and rejects 
     assert.equal(database.prepare('SELECT count(*) AS count FROM scanner_heartbeats').first().count, 1);
 });
 
+test('the last heartbeat of a PC whose scanner is switched off on purpose is recorded as sent', async () => {
+    const { environment, database } = fixture();
+    const body = { runner_id: 'okul-pc-runner-2', health: 'engine_unavailable', engine_version: 'switched-off',
+        signature_version: null, signature_updated_at: null };
+
+    const response = await request(environment, 'heartbeat', { body });
+
+    assert.equal(response.status, 200);
+    const { seen_at, ...stored } = database.prepare('SELECT * FROM scanner_heartbeats').first();
+    assert.deepEqual(stored, body);
+    assert.ok(seen_at);
+});
+
 test('scan result accepts signature_updated_at 6 days old and rejects 8 days old', async () => {
     const staleFixture = fixture();
     const staleJob = await lease(staleFixture.environment);
