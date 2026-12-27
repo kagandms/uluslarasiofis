@@ -1,10 +1,14 @@
 {
-  // Separate small Worker: it only joins the portal and the office PC. It has no database, bucket or portal secret.
+  // Separate small Worker: it only joins the portal and the office PCs. It has no database, bucket or portal secret.
   "$schema": "../../node_modules/wrangler/config-schema.json",
   "name": "goc-okuma",
   "main": "./index.js",
   "compatibility_date": "2026-09-28",
   "workers_dev": true,
-  "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "OfficeOcrHub" }] },
+  "durable_objects": {
+    "bindings": [{ "name": "HUB", "class_name": "OfficeOcrHub" }],
+    // The default would keep the old code running for up to 5 minutes beside the new public side. The PCs reconnect in seconds.
+    "code_update_strategy": { "mode": "immediate" }
+  },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["OfficeOcrHub"] }]
 }

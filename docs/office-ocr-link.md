@@ -1,17 +1,21 @@
 # Instant reading on the office PC
 
-Status (2026-12-25): live. The office PC is the portal's only reader; the cloud readers (Google, Azure), their code and their secrets were removed at the owner's request.
+Status (2026-12-25): live with one PC. The shared queue for several PCs (2026-12-27) is tested locally and not released yet. The office PCs are the portal's only readers; the cloud readers (Google, Azure), their code and their secrets were removed at the owner's request.
 
 ## How it works
 
-`/api/ocr` (YKN, physical application, GÖÇNET, Ön Kontrol) → service binding → relay Worker `goc-okuma` (`workers/office-ocr/`) → WebSocket opened by the office PC → `scripts/scanner/ocr_link.py`.
+`/api/ocr` (YKN, physical application, GÖÇNET, Ön Kontrol) → service binding → relay Worker `goc-okuma` (`workers/office-ocr/`) → WebSocket opened by each office PC → `scripts/scanner/ocr_link.py`.
 
-- The PC connects outwards; no port is opened. The portal reaches the relay only through the binding (`PortalEntrypoint`); the public address accepts only the PC's own secret on `/link`.
+- Each PC connects outwards; no port is opened. The portal reaches the relay only through the binding (`PortalEntrypoint`); the public address accepts only a PC's own secret on `/link`.
 - Pages and text stay in memory. Logs hold only the outcome, a fixed reason code and the duration.
 - The relay is separate because the portal's release checks deliberately refuse Durable Object migrations.
-- One page is read at a time and up to 5 wait. The relay gives up after 50 seconds, because staff pages wait 60.
+- The secret decides which PC is connected: `OFFICE_OCR_SECRET` is `okul-pc-runner-1`, `OFFICE_OCR_SECRET_2` is `okul-pc-runner-2`. A reconnect replaces only the same PC's older connection. The PC program is the same for both and did not change.
+- Each PC reads one page at a time. A page goes to a free PC (the faster one first), otherwise it waits in one shared queue; staff pages go before pages sent with `priority: 'other'` (not used yet).
+- If a PC drops while reading, its page is given once more to a connected PC. A page unanswered for 25 seconds also goes to another PC, and the first answer counts.
+- The relay gives up after 50 seconds, because staff pages wait 60. It accepts only as many pages as the connected PCs can finish in 45 seconds at their measured speed (5 per PC at 9 seconds a page) and answers `busy` at once for the rest.
+- For the staff screen the relay stores each PC's name and last contact, nothing else.
 
-`OFFICE_OCR_READ` = `only` switches reading on; any other value, or no `OFFICE_OCR` binding, switches it off. When reading is off, or the PC is off or busy, staff are asked to try again or type the data in.
+`OFFICE_OCR_READ` = `only` switches reading on; any other value, or no `OFFICE_OCR` binding, switches it off. When reading is off, or every PC is off or busy, staff are asked to try again or type the data in.
 
 ## Speed (office PC, 2026-12-25)
 
@@ -33,9 +37,24 @@ Read on the office PC in memory only and compared with the application record an
 4. Start `scripts\scanner\TopkapiOkuma.vbs`. With the secret file present, the [office panel](office-panel.md) shows this program, can restart it, and its 5-minute task starts it after a reboot.
 5. The `goc` Worker needs the service binding `OFFICE_OCR` → `goc-okuma`, entrypoint `PortalEntrypoint`, and the text variable `OFFICE_OCR_READ` = `only`, exactly as in `wrangler.jsonc`. The release keeps live settings and never adds them; `scripts/ci/worker-settings.mjs` stops it while they are missing or different.
 
-There is no cloud fallback. If the office PC is lost for long, install the engine on another PC with steps 2-4; the relay keeps one connection, the latest. To stop the PC side, move `ocr-link.secret` away and end the program.
+There is no cloud fallback. If the office PC is lost for long, install the engine on another PC with steps 2-4; the relay keeps one connection per secret. For a second PC beside the first, follow the [second PC runbook](ikinci-ofis-bilgisayari-kurulumu.md). To stop the PC side, move `ocr-link.secret` away and end the program.
+
+## Take a PC's access away
+
+Delete its secret, then deploy the relay again. Cloudflare may keep running the old code for up to 5 minutes after a secret change alone; `wrangler.jsonc` asks for an immediate switch on deploy.
+
+## Peak simulation (2026-12-27, local, 9 seconds a page)
+
+100 pages arriving together, relay code in the local Worker runtime with fake PCs (`node test/simulations/office-ocr-peak.mjs`):
+
+| | One PC | Two equal | Second at half speed | One of two drops midway |
+| --- | --- | --- | --- | --- |
+| Answered within the live limits | 5 | 10 | 7 | 7 |
+| All 100 read, limits lifted | 15 min | 7.5 min | 10 min | 11.5 min |
+
+No page was lost or answered twice. Ten staff pages sent during the rush waited 22 seconds at most. A student feature therefore needs its own way out when the queue is full. `node test/simulations/office-ocr-client.mjs <python>` runs the real PC program against the relay.
 
 ## Checks
 
-`node --test test/officeOcrLink.test.js test/officeOcrRelay.test.js test/ocrRoute.test.js` (the second runs the relay in the local Worker runtime) and `python -B -m unittest discover -s test/scanner`.
+`node --test test/officeOcrLink.test.js test/officeOcrQueue.test.js test/officeOcrRelay.test.js test/ocrRoute.test.js` (`officeOcrRelay` runs the relay in the local Worker runtime) and `python -B -m unittest discover -s test/scanner`.
 `ocr-link.log` on the PC: `link_connected`, `read_ok`, `read_failed`, and `link_failed` with the [scanner's reason codes](office-local-ocr.md#scanner-log-reasons).
