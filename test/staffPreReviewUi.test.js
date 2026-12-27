@@ -299,6 +299,22 @@ test('runApplicationPreReview skips OCR when a text layer exists or the code is 
     assert.equal(result.ocr_pages_used, 0);
 });
 
+test('the 30-day form limit runs until today only while the application is still in the office', async () => {
+    const day = (ago) => new Date(Date.now() - ago * 86_400_000);
+    const [year, month, date] = day(60).toISOString().slice(0, 10).split('-');
+    const text = `Başvuru No: ${year}-${month}-12345 Ayşe Yılmaz P123456 Granting Country / Authority ${date}.${month}.${year}`;
+    const pages = [{ text }, { text }, { text }, { text }];
+    const hasDeadlineFlag = async (status, submittedAgo) => {
+        const { input } = createRunnerInput({ codes: ['residence_application_form'], fixtures: { residence_application_form: { pages } }, ocrFetch: async () => '' });
+        const application = { ...input.application, status, submitted_at: day(submittedAgo).toISOString() };
+        const result = await runApplicationPreReview({ ...input, application });
+        return result.by_code.residence_application_form.flags.some(({ code }) => code === 'form_deadline');
+    };
+    for (const status of ['submitted', 'under_review', 'resubmission_required']) assert.equal(await hasDeadlineFlag(status, 55), true, status);
+    for (const status of ['sent_to_migration', 'migration_approved', 'completed']) assert.equal(await hasDeadlineFlag(status, 55), false, status);
+    assert.equal(await hasDeadlineFlag('sent_to_migration', 20), true, 'sent 40 days after the form');
+});
+
 test('runApplicationPreReview flags a blank current page as high risk and does not spend OCR on it', async () => {
     const fixtures = { student_certificate: { pages: [{ text: '', blank: true }] } };
     const ocrCalls = [];
