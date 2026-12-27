@@ -135,6 +135,14 @@ test('residence form deadline: over 30 days is high risk, 25 to 30 days is a war
     assert.equal(form(isoDaysBefore(REF, 0)).level, 'clean');
 });
 
+test('residence form deadline of a sent-on application is judged by its submission day, not by today', () => {
+    const form = (formDate) => evaluateDocumentPreReview(
+        { code: 'residence_application_form', formDate, pageCount: 4 }, { ...ctx, submittedDate: isoDaysBefore(REF, 50) }).level;
+    assert.equal(form(isoDaysBefore(REF, 55)), 'clean', 'sent 5 days after the form');
+    assert.equal(form(isoDaysBefore(REF, 80)), 'clean', 'sent on day 30: nothing left to hurry for');
+    assert.equal(form(isoDaysBefore(REF, 81)), 'high_risk', 'sent on day 31');
+});
+
 test('registration number tolerates spaces around the dashes of a PDF text layer', () => {
     for (const text of ['Başvuru No: 2026 - 11 - 12345', '2026 -11- 12345', '2026-11 - 1234567']) {
         assert.equal(evaluateDocumentPreReview({ code: 'residence_application_form', pageCount: 4, extractedText: text }, ctx).level, 'clean', text);

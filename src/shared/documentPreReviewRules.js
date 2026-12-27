@@ -284,10 +284,12 @@ function checkResidenceApplicationForm(doc, env, flags) {
 
     const formDay = isoToDayNumber(doc.formDate);
     if (formDay !== null) {
-        const elapsed = env.refDay - formDay;
+        // Once the file is with the migration office, the deadline is judged by the day the student sent it, not by today.
+        const submittedDay = isoToDayNumber(env.ctx.submittedDate);
+        const elapsed = (submittedDay ?? env.refDay) - formDay;
         if (elapsed > 30) {
             flags.push(makeFlag('form_deadline', RISK_LEVELS.HIGH_RISK, MESSAGES.formDeadlineExceeded));
-        } else if (elapsed >= 25) {
+        } else if (elapsed >= 25 && submittedDay === null) {
             flags.push(makeFlag('form_deadline', RISK_LEVELS.WARNING, MESSAGES.formDeadlineNear));
         }
     }
@@ -524,7 +526,8 @@ function findDuplicateGroups(documents) {
 /**
  * Evaluates one document against the common and document-specific rules.
  * @param {object} docInput Document facts (code, pageCount, extracted fields, ...).
- * @param {object} [applicationContext] Application facts (fullName, passportNumber, applicationType, academicYear, referenceDate).
+ * @param {object} [applicationContext] Application facts (fullName, passportNumber, applicationType, academicYear, referenceDate,
+ * submittedDate: ISO day the student sent an application that has since gone to the migration office).
  * @returns {{ level: string, flags: Array<{ code: string, level: string, message: string }> }}
  */
 export function evaluateDocumentPreReview(docInput, applicationContext = {}) {

@@ -2,6 +2,7 @@ import { readResidenceFormDate, RESIDENCE_FORM_CODE } from '../shared/residenceF
 import { evaluateApplicationPreReview, evaluateDocumentPreReview } from '../shared/documentPreReviewRules.js';
 import { DETECTION_CONFIDENCE_THRESHOLD, detectDocumentKind } from '../shared/documentKindDetector.js';
 import { buildPdfJsDocumentOptions } from '../shared/pdfjs-options.js';
+import { toIstanbulIsoDate } from '../shared/tebligatPage.js';
 import { isCanvasMostlyBlank } from '../services/pdfMergerService.js';
 
 /** Upper bound on OCR calls (one page each) per pre-review run. */
@@ -206,6 +207,9 @@ function applyDetectedKind(docInput, fileName = '') {
     }
 }
 
+// Statuses in which the office has already sent the file on, so its 30-day limit no longer runs.
+const SENT_ON_STATUSES = Object.freeze(new Set(['sent_to_migration', 'migration_approved', 'completed']));
+
 /**
  * Builds the pure rule-engine application context from a staff application record.
  */
@@ -215,7 +219,8 @@ function buildApplicationContext(application) {
         fullName: fullName || undefined,
         passportNumber: application.passport_number || undefined,
         applicationType: application.application_type || undefined,
-        hostIsMarried: application.host_is_married || undefined
+        hostIsMarried: application.host_is_married || undefined,
+        submittedDate: SENT_ON_STATUSES.has(application.status) ? toIstanbulIsoDate(application.submitted_at) || undefined : undefined
     };
 }
 
