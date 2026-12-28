@@ -37,6 +37,19 @@ if %ERRORLEVEL% neq 0 (
 if not exist "%SCANNER_STATE_DIR%" mkdir "%SCANNER_STATE_DIR%"
 if not exist "%SCANNER_DATABASE_DIR%" mkdir "%SCANNER_DATABASE_DIR%"
 
+:: A second office PC has its own name in runner-id.txt. A broken file stops here:
+:: two PCs under one name would hide a stopped one. No file means the first PC.
+if exist "%SCANNER_STATE_DIR%\runner-id.txt" set "SCANNER_RUNNER_ID="
+if exist "%SCANNER_STATE_DIR%\runner-id.txt" for /f "delims=" %%i in ('python -c "import os, re; name = open(os.environ['SCANNER_STATE_DIR'] + '/runner-id.txt', encoding='utf-8-sig', errors='replace').readline().strip(); print(name if re.fullmatch('[A-Za-z0-9_-]{1,64}', name) else '')"') do set "SCANNER_RUNNER_ID=%%i"
+if not defined SCANNER_RUNNER_ID (
+    echo [HATA] runner-id.txt bos veya gecersiz! Tarayici baslatilmadi.
+    echo Konum: %SCANNER_STATE_DIR%\runner-id.txt
+    echo Ilk satirda yalniz bu bilgisayarin adi olmali: harf, rakam, - ve _ ; en cok 64 karakter.
+    echo Duzeltmek icin scripts\scanner\setup-office-pc.ps1 dosyasini -RunnerId ile yeniden calistirin.
+    pause
+    exit /b 1
+)
+
 :: Check secret file
 if not exist "%SCANNER_SECRET_FILE%" (
     echo [HATA] scanner.secret dosyasi bulunamadi!
@@ -70,8 +83,8 @@ if not exist "%SCANNER_STATE_DIR%\freshclam.conf" (
     ) > "%SCANNER_STATE_DIR%\freshclam.conf"
 )
 
-:: Check if signatures exist
-if not exist "%SCANNER_DATABASE_DIR%\daily.cvd" if not exist "%SCANNER_DATABASE_DIR%\daily.cld" (
+:: Check if signatures exist; telling the portal that scanning is off needs none
+if not "%~1"=="--announce-off" if not exist "%SCANNER_DATABASE_DIR%\daily.cvd" if not exist "%SCANNER_DATABASE_DIR%\daily.cld" (
     echo [BILGI] Ilk calisma: Virus imzalari indiriliyor, bu birkac dakika surebilir...
     freshclam --config-file="%SCANNER_STATE_DIR%\freshclam.conf"
 )
@@ -82,5 +95,9 @@ echo Hedef Sunucu: %SCANNER_ORIGIN%
 echo Runner ID:    %SCANNER_RUNNER_ID%
 echo.
 
-python scripts\scanner\runner.py %*
+:: On a PC where reading comes first, scanning gives way; clamscan inherits the priority
+set "SCANNER_START="
+if exist "%SCANNER_STATE_DIR%\scanner-low-priority" set "SCANNER_START=start "" /b /wait /belownormal"
+
+%SCANNER_START% python scripts\scanner\runner.py %*
 if "%~1"=="" pause

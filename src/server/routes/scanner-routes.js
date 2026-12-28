@@ -3,6 +3,7 @@ import { requireStaff } from '../auth/staffAuth.js';
 import { hashScannerValue, MAX_SCAN_BYTES, requireScannerIdentifier, validateScannerResult } from '../domain/scanner-policy.js';
 import { createScannerRepository } from '../repositories/d1/scanner-repository.js';
 import { readJsonBody } from '../http/requestBody.js';
+import { readOfficeReaders } from '../services/officeOcrReader.js';
 import { MAX_OCR_BODY_BYTES, summarizeOfficeOcr, validateOfficeOcr } from '../domain/office-ocr.js';
 import { requireMethod, requireSameOrigin } from './shared.js';
 
@@ -164,7 +165,10 @@ export async function handleStaffScannerRequest(request,environment,requestId) {
     const staff = await requireStaff(request,environment,['reviewer','admin']);
     const repository = createScannerRepository(environment.DB);
     const now = new Date().toISOString();
-    if (request.method==='GET') return repository.readStatus();
+    if (request.method==='GET') {
+        const [status,readers] = await Promise.all([repository.readStatus({ now }),readOfficeReaders(environment)]);
+        return { ...status,readers };
+    }
     await repository.reconcile(now);
     const body = await readJsonBody(request,1024);
     if (Object.keys(body).length!==1) throw new ApiError(400,'INVALID_SCANNER_INPUT','Tarama isteği doğrulanamadı.');

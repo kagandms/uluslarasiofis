@@ -90,22 +90,126 @@ function formatScanTime(isoString) {
     }
 }
 
-const SIGNATURE_WARNING_AGE_MS = 172_800_000;
-const SIGNATURE_WARNING_TEXT = 'Virüs veritabanı 2 günden eski';
+const DAY_MS = 86_400_000;
+const CONTACT_LIMIT_MS = 120_000;
+const SIGNATURE_WARNING_AGE_MS = 2 * DAY_MS;
+// Matches the runner's SCANNER_MAX_SIGNATURE_AGE_SECONDS default and upper bound (7 days).
+const SIGNATURE_LIMIT_AGE_MS = 7 * DAY_MS;
+// Office PCs warn while stopped. Other or long unseen names (old test and stand-in machines) show only while active.
+const OFFICE_PC_ID = /^okul-pc-runner-(\d+)$/;
+const OFFICE_PC_KEPT_MS = 30 * DAY_MS;
+// The PC's last heartbeat carries this engine version when its scanner is switched off on purpose.
+const SWITCHED_OFF = 'switched-off';
+const CHECK_PANEL = 'ofis panelini kontrol edin';
 
-function readHostSummary(runners) {
-    const latestRunner = runners[0];
-    if (!latestRunner) return 'Tarama hostundan henüz sinyal alınmadı.';
-    if (Date.now() - Date.parse(latestRunner.seen_at) > 120_000) return 'Tarama hostu çevrimdışı; işler kuyrukta korunuyor.';
-    // Matches the runner's SCANNER_MAX_SIGNATURE_AGE_SECONDS default and upper bound (7 days).
-    const signatureAge = Date.now() - Date.parse(latestRunner.signature_updated_at);
-    if (latestRunner.health !== 'ready' || !latestRunner.signature_updated_at || signatureAge > 604_800_000) {
-        return 'Tarama motoru hazır değil veya imzalar bayat; güvenli sonuç üretilemiyor.';
+const SCAN_LABELS = { scanning: 'Tarıyor', ready: 'Hazır', stopped: 'Durdu', not_ready: 'Hazır değil', switched_off: 'Bilerek kapalı', none: 'Kapalı' };
+const READ_LABELS = { ready: 'Bağlı', reading: 'Okuyor', offline: 'Bağlantı kesildi', none: 'Kurulu değil', unknown: 'Bilinmiyor' };
+const GOOD_STATES = new Set(['scanning', 'ready', 'reading']);
+const BAD_STATES = new Set(['stopped', 'not_ready', 'offline']);
+
+function readAge(isoString, now) {
+    return isoString ? now - Date.parse(isoString) : NaN;
+}
+
+function formatAge(age) {
+    if (!Number.isFinite(age)) return 'Bilinmiyor';
+    if (age < 60_000) return 'az önce';
+    if (age < 3_600_000) return `${Math.floor(age / 60_000)} dk önce`;
+    if (age < DAY_MS) return `${Math.floor(age / 3_600_000)} saat önce`;
+    return `${Math.floor(age / DAY_MS)} gün önce`;
+}
+
+function readScanState(runner, now) {
+    if (!runner) return 'none';
+    if (runner.engine_version === SWITCHED_OFF) return 'switched_off';
+    // A long scan delays the heartbeat, so a running lease also counts as contact.
+    if (!runner.scanning && !(readAge(runner.seen_at, now) <= CONTACT_LIMIT_MS)) return 'stopped';
+    if (runner.health !== 'ready' || !(readAge(runner.signature_updated_at, now) <= SIGNATURE_LIMIT_AGE_MS)) return 'not_ready';
+    return runner.scanning ? 'scanning' : 'ready';
+}
+
+/** Merges scanners and readers by name into the PCs worth showing. */
+function readOfficePcs(status, now) {
+    const runners = new Map((status.runners || []).map((runner) => [runner.runner_id, runner]));
+    const readers = new Map((status.readers || []).map((reader) => [reader.name, reader]));
+    return [...new Set([...runners.keys(), ...readers.keys()])].map((id) => {
+        const [runner, reader] = [runners.get(id), readers.get(id)];
+        const officeNumber = OFFICE_PC_ID.exec(id)?.[1];
+        const lastContact = [runner?.seen_at, reader?.last_seen_at].filter(Boolean)
+            .sort((left, right) => Date.parse(right) - Date.parse(left))[0] || null;
+        const scan = readScanState(runner, now);
+        const read = reader?.state || (status.readers ? 'none' : 'unknown');
+        const isReading = read === 'ready' || read === 'reading';
+        const isActive = isReading || runner?.scanning || readAge(runner?.seen_at, now) <= CONTACT_LIMIT_MS;
+        const isKept = Boolean(officeNumber) && (isReading || readAge(lastContact, now) <= OFFICE_PC_KEPT_MS);
+        return {
+            id, scan, read, lastContact, isReading, isActive, isKept,
+            name: officeNumber ? `Ofis Bilgisayarı ${officeNumber}` : id,
+            canScan: scan === 'scanning' || scan === 'ready',
+            health: runner?.health,
+            signatureAt: runner?.signature_updated_at,
+            signatureAge: readAge(runner?.signature_updated_at, now),
+            // A link that dropped a moment ago usually reconnects by itself.
+            isReaderLost: read === 'offline' && readAge(reader.last_seen_at, now) > CONTACT_LIMIT_MS
+                && readAge(reader.last_seen_at, now) <= OFFICE_PC_KEPT_MS
+        };
+    }).filter((pc) => pc.isKept || pc.isActive)
+        .sort((left, right) => Number(right.isKept) - Number(left.isKept) || String(left.id).localeCompare(right.id, 'tr', { numeric: true }));
+}
+
+function describeEngineProblem(pc) {
+    if (pc.signatureAge > SIGNATURE_LIMIT_AGE_MS) return 'virüs veritabanı 7 günden eski';
+    if (pc.health === 'signature_stale') return 'virüs veritabanı çok eski';
+    return pc.health === 'update_failed' ? 'virüs veritabanı güncellenemiyor' : 'tarama motoru hazır değil';
+}
+
+/** Describes one PC's problems without relative times, so an unchanged problem gives unchanged text. @returns {{label: string, text: string}|null} */
+function readPcProblem(pc, pcs) {
+    if (!pc.isKept) return null;
+    const isStopped = pc.scan === 'stopped';
+    const isScanLost = isStopped || pc.scan === 'not_ready';
+    const labels = [];
+    const sentences = [];
+    if (isStopped && pc.isReaderLost) {
+        labels.push('bağlantı yok');
+        sentences.push(`Belge tarama ve okuma durdu. Bilgisayarı açın; açıksa ${CHECK_PANEL}.`);
+    } else {
+        if (isStopped) {
+            labels.push('belge taraması durdu');
+            sentences.push(`Belge taraması durdu. ${pc.isReading ? `Bilgisayar açık; ${CHECK_PANEL}.` : `Bilgisayarı açın; açıksa ${CHECK_PANEL}.`}`);
+        } else if (pc.scan === 'not_ready') {
+            const problem = describeEngineProblem(pc);
+            labels.push(problem);
+            sentences.push(`${problem[0].toLocaleUpperCase('tr')}${problem.slice(1)}; bu bilgisayar tarama yapmıyor. İnterneti ve ${CHECK_PANEL}.`);
+        } else if (pc.canScan && pc.signatureAge > SIGNATURE_WARNING_AGE_MS) {
+            labels.push('Virüs veritabanı 2 günden eski');
+            sentences.push(`Virüs veritabanı 2 günden eski; güncelleme gecikiyor, tarama sürüyor. İnterneti ve ${CHECK_PANEL}.`);
+        }
+        if (pc.isReaderLost) {
+            labels.push('belge okuma bağlantısı kesildi');
+            sentences.push(`Belge okuma bağlantısı kesildi${pc.canScan ? '; bu bilgisayarda tarama sürüyor' : ''}. Bilgisayarı ve ${CHECK_PANEL}.`);
+        }
     }
-    if (signatureAge > SIGNATURE_WARNING_AGE_MS) {
-        return `Tarama hostu hazır. ${SIGNATURE_WARNING_TEXT}; güncelleme gecikiyor, tarama sürüyor.`;
+    if (labels.length === 0) return null;
+    const others = pcs.filter((other) => other !== pc);
+    const continuing = [
+        ...(isScanLost ? [['tarama', others.some((other) => other.canScan)]] : []),
+        ...(pc.isReaderLost ? [['okuma', others.some((other) => other.isReading)]] : [])
+    ];
+    const kept = continuing.filter(([, isKept]) => isKept);
+    if (kept.length > 0) {
+        sentences.push(kept.length === continuing.length ? 'Diğer bilgisayar çalışmaya devam ediyor.'
+            : `Diğer bilgisayarda yalnız belge ${kept[0][0]} sürüyor.`);
     }
-    return 'Tarama hostu hazır. Durum bu yenilemenin anını gösterir.';
+    return { name: pc.name, label: labels.join(', '), text: sentences.join(' ') };
+}
+
+function readHostSummary(status, pcs) {
+    if (!status.runners?.length) return 'Tarama hostundan henüz sinyal alınmadı.';
+    if (pcs.some((pc) => pc.canScan)) return 'Tarama hostu hazır. Durum bu yenilemenin anını gösterir.';
+    return pcs.some((pc) => pc.scan === 'not_ready')
+        ? 'Tarama motoru hazır değil veya imzalar bayat; güvenli sonuç üretilemiyor.'
+        : 'Tarama hostu çevrimdışı; işler kuyrukta korunuyor.';
 }
 
 /** Mounts operator health and audited retries with compact toggleable presentation. @param {HTMLElement} root Mount. @param {object} api Transport adapter. @returns {void} Registers controls. */
@@ -170,6 +274,12 @@ export function initializeScannerManager(root, api = createScannerApi()) {
     header.append(titleGroup, actions);
     root.append(header);
 
+    // Stays in the page and changes only with its text, so a poll without news is not announced again.
+    const warnings = document.createElement('div');
+    warnings.className = 'staff-scanner-warnings';
+    warnings.setAttribute('role', 'status');
+    root.append(warnings);
+
     const detailsCollapse = document.createElement('div');
     detailsCollapse.className = 'staff-scanner-details-collapse';
     detailsCollapse.setAttribute('aria-hidden', 'true');
@@ -180,6 +290,12 @@ export function initializeScannerManager(root, api = createScannerApi()) {
 
     const detailsRoot = document.createElement('div');
     detailsRoot.className = 'staff-scanner-details';
+
+    const summary = document.createElement('p');
+    summary.className = 'staff-scanner-summary-text';
+    summary.setAttribute('aria-live', 'polite');
+    const detailsBody = document.createElement('div');
+    detailsRoot.append(summary, detailsBody);
 
     detailsInner.append(detailsRoot);
     detailsCollapse.append(detailsInner);
@@ -194,12 +310,70 @@ export function initializeScannerManager(root, api = createScannerApi()) {
         toggleLabel.textContent = isDetailsOpen ? 'Ayrıntıları Gizle' : 'Ayrıntılar';
     });
 
+    function setText(element, text) {
+        if (element.textContent !== text) element.textContent = text;
+    }
+
+    function renderWarnings(items) {
+        if ([...warnings.children].map((item) => item.textContent).join('\n')
+            === items.map(({ name, text }) => `${name}: ${text}`).join('\n')) return;
+        warnings.replaceChildren(...items.map(({ name, text }) => {
+            const item = document.createElement('p');
+            item.className = 'staff-scanner-warning';
+            const pcName = document.createElement('strong');
+            pcName.textContent = `${name}:`;
+            item.append(pcName, ` ${text}`);
+            return item;
+        }));
+    }
+
+    function createPcCard(pc, hasProblem, now) {
+        const card = document.createElement('li');
+        card.className = 'staff-scanner-pc';
+        card.classList.toggle('is-warning', hasProblem);
+        const heading = document.createElement('div');
+        heading.className = 'staff-scanner-pc-heading';
+        const name = document.createElement('strong');
+        name.textContent = pc.name;
+        heading.append(name);
+        if (pc.name !== pc.id) {
+            const id = document.createElement('small');
+            id.textContent = pc.id;
+            heading.append(id);
+        }
+        const facts = document.createElement('dl');
+        const addFact = (label, value, { state, at } = {}) => {
+            const fact = document.createElement('div');
+            const term = document.createElement('dt');
+            term.textContent = `${label}: `;
+            const description = document.createElement('dd');
+            description.textContent = value;
+            if (GOOD_STATES.has(state)) description.className = 'is-good';
+            if (BAD_STATES.has(state)) description.className = 'is-bad';
+            if (at) description.title = formatScanTime(at);
+            fact.append(term, description);
+            facts.append(fact);
+        };
+        addFact('Belge tarama', SCAN_LABELS[pc.scan], { state: pc.scan });
+        addFact('Belge okuma', READ_LABELS[pc.read], { state: pc.read });
+        addFact('Son bağlantı', formatAge(readAge(pc.lastContact, now)), { at: pc.lastContact });
+        if (!['switched_off', 'none'].includes(pc.scan)) {
+            addFact('Virüs veritabanı', formatAge(pc.signatureAge), { at: pc.signatureAt });
+        }
+        card.append(heading, facts);
+        return card;
+    }
+
     function renderStatus(status) {
+        const now = Date.now();
         const backlog = (status.jobs || [])
             .filter((item) => ['queued', 'leased'].includes(item.status))
             .reduce((total, item) => total + item.count, 0);
-        const hostSummary = readHostSummary(status.runners || []);
-        const isOfflineOrStale = hostSummary.includes('çevrimdışı') || hostSummary.includes('bayat');
+        const pcs = readOfficePcs(status, now);
+        const problems = pcs.map((pc) => readPcProblem(pc, pcs));
+        const warningItems = problems.filter(Boolean);
+        const hostSummary = readHostSummary(status, pcs);
+        const isOffline = Boolean(status.runners?.length) && !pcs.some((pc) => pc.canScan);
         const failedJobs = status.failed_jobs || [];
         // failed_jobs is capped at 50 current records; the full count comes from actionable_failed_total (or job counter fallback).
         const failedTotal = typeof status.actionable_failed_total === 'number'
@@ -207,12 +381,13 @@ export function initializeScannerManager(root, api = createScannerApi()) {
             : ((status.jobs || []).find((item) => item.status === 'failed')?.count ?? failedJobs.length);
         const sampleNotice = failedTotal > failedJobs.length ? ` (ilk ${failedJobs.length} kayıt gösteriliyor)` : '';
 
-        if (isOfflineOrStale) {
+        if (isOffline) {
             badge.className = 'staff-scanner-badge badge-danger';
             badge.textContent = '⚠️ Tarama Servisi Çevrimdışı';
-        } else if (hostSummary.includes(SIGNATURE_WARNING_TEXT)) {
+        } else if (warningItems.length > 0) {
             badge.className = 'staff-scanner-badge badge-amber';
-            badge.textContent = `⚠️ ${SIGNATURE_WARNING_TEXT}`;
+            badge.textContent = warningItems.length === 1 ? `⚠️ ${warningItems[0].name}: ${warningItems[0].label}`
+                : `⚠️ Sorun var: ${warningItems.map(({ name }) => name).join(', ')}`;
         } else if (backlog > 0) {
             badge.className = 'staff-scanner-badge badge-warning';
             badge.textContent = `⏳ ${backlog} Belge Kuyrukta`;
@@ -224,13 +399,18 @@ export function initializeScannerManager(root, api = createScannerApi()) {
             badge.textContent = '🟢 Tarama Servisi Aktif (0 bekleyen)';
         }
 
-        detailsRoot.replaceChildren();
+        renderWarnings([...warningItems, ...(isOffline ? pcs.filter((pc) => pc.isKept && pc.scan === 'switched_off') : [])
+            .map(({ name }) => ({ name, text: 'Yedek tarayıcısı kapalı; açma adımı kurulum rehberinde.' }))]);
 
-        const summary = document.createElement('p');
-        summary.className = 'staff-scanner-summary-text';
-        summary.textContent = `Kuyrukta veya işlemde: ${backlog}. Doğrulanamayan dosya: ${failedTotal}${sampleNotice}. ${hostSummary} Son başarılı tarama: ${formatScanTime(status.last_successful_scan)}`;
-        summary.setAttribute('aria-live', 'polite');
-        detailsRoot.append(summary);
+        setText(summary, `Kuyrukta veya işlemde: ${backlog}. Doğrulanamayan dosya: ${failedTotal}${sampleNotice}. ${hostSummary} Son başarılı tarama: ${formatScanTime(status.last_successful_scan)}`);
+        detailsBody.replaceChildren();
+        if (pcs.length > 0) {
+            const cards = document.createElement('ul');
+            cards.className = 'staff-scanner-pcs';
+            cards.setAttribute('aria-label', 'Ofis bilgisayarları');
+            cards.append(...pcs.map((pc, index) => createPcCard(pc, Boolean(problems[index]), now)));
+            detailsBody.append(cards);
+        }
 
         if (failedJobs.length > 0) {
             const failuresContainer = document.createElement('div');
@@ -318,12 +498,12 @@ export function initializeScannerManager(root, api = createScannerApi()) {
                 row.append(info, rowActions);
                 failuresContainer.append(row);
             });
-            detailsRoot.append(failuresContainer);
+            detailsBody.append(failuresContainer);
         } else {
             const cleanText = document.createElement('p');
             cleanText.className = 'staff-scanner-clean-text';
             cleanText.textContent = 'Tüm taranan belgeler güvenli ve onaylı.';
-            detailsRoot.append(cleanText);
+            detailsBody.append(cleanText);
         }
 
         schedulePoll(backlog > 0 ? QUEUED_POLL_INTERVAL_MS : IDLE_POLL_INTERVAL_MS);
@@ -388,10 +568,11 @@ export function initializeScannerManager(root, api = createScannerApi()) {
             } catch (error) {
                 badge.className = 'staff-scanner-badge badge-danger';
                 badge.textContent = 'Tarama durumu alınamadı';
-                detailsRoot.replaceChildren();
+                renderWarnings([]);
+                setText(summary, '');
                 const err = document.createElement('p');
                 err.textContent = 'Tarama durumu alınamadı. Yenileyin; belgeler güvenli kabul edilmedi.';
-                detailsRoot.append(err);
+                detailsBody.replaceChildren(err);
                 if (isAuthError(error)) {
                     pollingSuspendedForAuth = true;
                 } else {
@@ -526,7 +707,7 @@ export function initializeScannerManager(root, api = createScannerApi()) {
             await api.retry(jobId);
             await loadStatus();
         } catch {
-            detailsRoot.append(document.createTextNode('Tarama yeniden başlatılamadı. Güncel durumu yenileyin.'));
+            detailsBody.append(document.createTextNode('Tarama yeniden başlatılamadı. Güncel durumu yenileyin.'));
         } finally {
             button.disabled = false;
         }

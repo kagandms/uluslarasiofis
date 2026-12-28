@@ -1,71 +1,62 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isLinkAuthorized, MAX_WAITING_PAGES, OfficeLink, STALE_LINK_MS } from '../workers/office-ocr/office-link.js';
+import { identifyPc, listOfficePcs, LIMITS } from '../workers/office-ocr/office-link.js';
 import { readOnOfficePc, toTextAnnotations } from '../src/server/services/officeOcrReader.js';
+import { createOffice, createSocket, PC_1, PC_2, readId, SECRET, SECRET_2 } from './simulations/office-ocr-helpers.mjs';
 
-const SECRET = 's'.repeat(43);
 const PAGE = new Uint8Array([1, 2, 3]);
 
-function createSocket() {
-    return { readyState: 1, sent: [], closed: null, send(frame) { this.sent.push(frame); },
-        close(code) { this.readyState = 3; this.closed = code; },
-        serializeAttachment(value) { this.attachment = value; }, deserializeAttachment() { return this.attachment; } };
-}
-
-function createLink(options = {}) {
-    const sockets = [];
-    const clock = { time: 1_000_000 };
-    const context = { getWebSockets: () => sockets.filter((socket) => socket.readyState === 1),
-        acceptWebSocket: (socket) => sockets.push(socket), getWebSocketAutoResponseTimestamp: (socket) => socket.seenAt ?? null };
-    return { clock, link: new OfficeLink(context, { now: () => clock.time, ...options }) };
-}
-
-const readId = (frame) => new TextDecoder().decode(frame.subarray(0, 36));
-
-test('only the exact office secret may open the link', async () => {
+test('the secret alone decides which PC may open the link', async () => {
     const request = (value) => new Request('https://link.test/link', { headers: value ? { Authorization: value } : {} });
-    assert.equal(await isLinkAuthorized(request(`Bearer ${SECRET}`), SECRET), true);
-    for (const value of [null, 'Bearer ', `Bearer ${'t'.repeat(43)}`, `Bearer ${SECRET}x`]) {
-        assert.equal(await isLinkAuthorized(request(value), SECRET), false);
-    }
-    assert.equal(await isLinkAuthorized(request('Bearer '), undefined), false);
+    const both = { OFFICE_OCR_SECRET: SECRET, OFFICE_OCR_SECRET_2: SECRET_2 };
+    const name = async (value, environment = both) => (await identifyPc(request(value), environment))?.name ?? null;
+    assert.equal(await name(`Bearer ${SECRET}`), PC_1);
+    assert.equal(await name(`Bearer ${SECRET_2}`), PC_2);
+    for (const value of [null, 'Bearer ', `Bearer ${'t'.repeat(43)}`, `Bearer ${SECRET}x`]) assert.equal(await name(value), null);
+    // A missing or malformed secret switches off that PC only.
+    assert.equal(await name(`Bearer ${SECRET_2}`, { OFFICE_OCR_SECRET: SECRET }), null);
+    assert.equal(await name('Bearer short', { ...both, OFFICE_OCR_SECRET: 'short' }), null);
+    assert.equal(await name(`Bearer ${SECRET_2}`, { ...both, OFFICE_OCR_SECRET: 'short' }), PC_2);
+    assert.equal(await name('Bearer undefined', {}), null);
+    // The same value in two slots names the first PC only.
+    const same = { OFFICE_OCR_SECRET: SECRET, OFFICE_OCR_SECRET_2: SECRET };
+    assert.deepEqual([...(await listOfficePcs(same)).keys()], [PC_1]);
+    assert.equal(await name(`Bearer ${SECRET}`, same), PC_1);
 });
 
-test('pages and answers are matched by id even when answers arrive out of order', async () => {
-    const { link } = createLink();
-    const socket = createSocket();
-    link.connect(socket);
+test('a PC gets one page at a time and only its own answer counts', async () => {
+    const { link, connect } = createOffice();
+    const socket = connect();
     const reads = [link.read(PAGE), link.read(PAGE)];
-    const [first, second] = socket.sent.map(readId);
+    assert.equal(socket.sent.length, 1);
+    const first = readId(socket.sent[0]);
     assert.deepEqual([...socket.sent[0].subarray(36)], [...PAGE]);
     link.receive(socket, 'pong');
     link.receive(createSocket(), JSON.stringify({ id: first, ok: true, lines: [['forged', 0, 0, 1, 1]] }));
-    link.receive(socket, JSON.stringify({ id: second, ok: true, lines: [['two', 0, 0, 1, 1]] }));
+    link.receive(socket, JSON.stringify({ id: 'other', ok: true, lines: [] }));
+    assert.equal(socket.sent.length, 1);
     link.receive(socket, JSON.stringify({ id: first, ok: false }));
+    link.receive(socket, JSON.stringify({ id: readId(socket.sent[1]), ok: true, lines: [['two', 0, 0, 1, 1]] }));
     assert.deepEqual(await Promise.all(reads), [{ status: 'failed' }, { status: 'ok', lines: [['two', 0, 0, 1, 1]] }]);
 });
 
 test('an absent, silent, lost, slow or crowded PC answers with a status instead of hanging', async () => {
-    const { link, clock } = createLink({ timeoutMs: 20 });
+    const { link, clock, connect, answer } = createOffice();
     assert.deepEqual(await link.read(PAGE), { status: 'offline' });
-    const old = createSocket();
-    link.connect(old);
-    const interrupted = link.read(PAGE);
-    const current = createSocket();
-    link.connect(current);
-    assert.deepEqual(await interrupted, { status: 'offline' });
-    assert.equal(old.closed, 1012);
-    const crowded = Array.from({ length: MAX_WAITING_PAGES }, () => link.read(PAGE));
+    assert.deepEqual(await link.read(new Uint8Array()), { status: 'failed' });
+    const socket = connect();
+    const crowded = Array.from({ length: 5 }, () => link.read(PAGE));
     assert.deepEqual(await link.read(PAGE), { status: 'busy' });
+    await clock.advance(LIMITS.timeoutMs);
     assert.deepEqual(await Promise.all(crowded), crowded.map(() => ({ status: 'timeout' })));
-    assert.deepEqual(await link.read(PAGE), { status: 'busy' });
-    for (const frame of current.sent) link.receive(current, JSON.stringify({ id: readId(frame), ok: false }));
-    clock.time += STALE_LINK_MS;
+    assert.equal(socket.sent.length, 1);
+    answer(socket);
+    await clock.advance(LIMITS.staleMs);
     assert.deepEqual(await link.read(PAGE), { status: 'offline' });
-    current.seenAt = new Date(clock.time - 1000);
-    const alive = link.read(PAGE);
-    link.disconnect(current);
-    assert.deepEqual(await alive, { status: 'offline' });
+    socket.seenAt = new Date(clock.time - 1000);
+    const alive = [link.read(PAGE), link.read(PAGE)];
+    link.disconnect(socket);
+    assert.deepEqual(await Promise.all(alive), [{ status: 'offline' }, { status: 'offline' }]);
 });
 
 test('lines become proportional word boxes in the layout the parsers use', () => {

@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 
 const BAT_PATH = new URL('../scripts/scanner/run-scanner.bat', import.meta.url);
 const batContent = fs.readFileSync(BAT_PATH, 'utf8');
@@ -65,4 +68,67 @@ test('run-scanner.bat forwards all arguments to runner.py and only pauses withou
     !trailingLines.some((line) => /^pause$/i.test(line)),
     'Unconditional pause after runner.py must not be present'
   );
+});
+
+const readScript = (name) => fs.readFileSync(new URL(`../scripts/scanner/${name}`, import.meta.url), 'utf8');
+const ID_COMMAND = batContent.match(/in \('python -c "([^"]+)"'\) do set "SCANNER_RUNNER_ID=%%i"/)?.[1];
+
+test('run-scanner.bat is the first PC by default and takes another name only from runner-id.txt', () => {
+  const marker = 'if exist "%SCANNER_STATE_DIR%\\runner-id.txt" ';
+  const steps = ['set "SCANNER_RUNNER_ID=okul-pc-runner-1"', `${marker}set "SCANNER_RUNNER_ID="`, `${marker}for /f "delims=" %%i in (`,
+    'if not defined SCANNER_RUNNER_ID (', '    echo [HATA] runner-id.txt', '    pause', '    exit /b 1', ')', '%SCANNER_START% python'];
+  // Cleared before reading and refused when still empty: a broken file never falls back to the first PC's name.
+  let position = -1;
+  for (const step of steps) {
+    position = batLines.findIndex((line, index) => index > position && line.startsWith(step));
+    assert.ok(position >= 0, `${step} must follow the step before it`);
+  }
+  assert.equal(batContent.match(/okul-pc-runner-1/g).length, 1);
+  assert.doesNotMatch(batContent, /\bgoto\b/i, 'cmd can miss a label in a file with LF line endings');
+  assert.doesNotMatch(ID_COMMAND, /[%!^]/, 'cmd would change these characters');
+});
+
+test('the runner-id.txt reader accepts one clean name and nothing else', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-id-'));
+  const read = (content) => {
+    fs.writeFileSync(path.join(directory, 'runner-id.txt'), content);
+    return execFileSync('python3', ['-B', '-c', ID_COMMAND], { env: { ...process.env, SCANNER_STATE_DIR: directory }, encoding: 'utf8' }).trim();
+  };
+  try {
+    for (const good of ['pc-2', 'pc-2\r\n', '\ufeffpc-2 \nother']) assert.equal(read(good), 'pc-2');
+    for (const bad of ['', '\r\npc-2', 'pc 2', 'pc!2', 'pc&2', 'ofis-\u015f', 'a'.repeat(65), Buffer.from('\ufeffpc-2', 'utf16le')]) assert.equal(read(bad), '');
+  } finally {
+    fs.rmSync(directory, { recursive: true });
+  }
+});
+
+test('run-scanner.bat lowers the priority only with the marker and skips the first download when announcing off', () => {
+  assert.ok(batContent.includes('set "SCANNER_START="\nif exist "%SCANNER_STATE_DIR%\\scanner-low-priority" set "SCANNER_START=start "" /b /wait /belownormal"\n'));
+  assert.ok(batLines.includes('%SCANNER_START% python scripts\\scanner\\runner.py %*'));
+  assert.match(batContent, /if not "%~1"=="--announce-off" if not exist "%SCANNER_DATABASE_DIR%\\daily\.cvd"/);
+});
+
+test('TopkapiScanner.vbs obeys the off marker, runs hidden and keeps the log bounded', () => {
+  const vbs = readScript('TopkapiScanner.vbs');
+  assert.match(vbs, /^[\x00-\x7f]*$/);
+  assert.match(vbs, /Do Until files\.FileExists\(stateFolder & "\\scanner-off"\)\r?\n\s+TrimLog\r?\n\s+shell\.Run .*run-scanner\.bat < NUL >> " & Chr\(34\) & logFile & Chr\(34\) & " 2>&1", 0, True\r?\n\s+WScript\.Sleep 30000\r?\nLoop/);
+  assert.match(vbs, /Size > MAX_LOG_BYTES/);
+});
+
+test('setup-office-pc.ps1 protects the first PC, secrets and the off switch', () => {
+  const setup = readScript('setup-office-pc.ps1');
+  assert.match(setup, /^[\x00-\x7f]*$/);
+  assert.doesNotMatch(setup.replace(/^\s*#.*$/gm, ''), /Get-Content|ReadAllText|MaxValue|-RepetitionDuration/);
+  const guard = setup.indexOf("Join-Path $StateDir 'TopkapiScanner.vbs'");
+  for (const change of ['Unregister-ScheduledTask', 'New-Item -', 'WriteAllText', 'Remove-Item', 'taskkill', 'Register-ScheduledTask -TaskName']) {
+    assert.ok(guard > 0 && setup.indexOf(change) > guard, `${change} must come after the first-PC guard`);
+  }
+  assert.match(setup, /if \(\$RunnerId -eq 'okul-pc-runner-1'\) \{ Stop-Setup/);
+  assert.match(setup, /if \(-not \$HasScannerTask\) \{ New-Item -ItemType File -Force \$OffMarker/);
+  const off = setup.slice(setup.indexOf("if ($Scanner -eq 'Off')"));
+  assert.ok(off.indexOf('$OffMarker') < off.indexOf('taskkill') && off.indexOf('taskkill') < off.indexOf('--announce-off'));
+  assert.equal(setup.match(/Start-ScheduledTask/g).length, 1, 'only -Scanner On starts the scanner');
+  assert.equal(setup.match(/IgnoreNew/g).length, 1);
+  assert.match(setup, /-ExecutionTimeLimit \(\[TimeSpan\]::Zero\)/);
+  assert.match(setup, /-Priority 5 /);
 });

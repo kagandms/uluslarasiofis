@@ -2,6 +2,10 @@
 const READ_LIMIT_MS = 52_000;
 const MAX_LINES = 3000;
 const MAX_LINE_CHARS = 1000;
+// The staff page waits for this answer, so a slow relay counts as unknown.
+const STATUS_LIMIT_MS = 2_000;
+const MAX_READERS = 20;
+const READER_STATES = new Set(['ready', 'reading', 'offline']);
 
 function isLine(line) {
     return Array.isArray(line) && line.length === 5 && typeof line[0] === 'string' && line[0].length <= MAX_LINE_CHARS
@@ -56,4 +60,30 @@ export async function readOnOfficePc(imageBytes, environment, { limitMs = READ_L
     console.log(JSON.stringify({ event: 'office_ocr_read', status, duration_ms: Date.now() - startedAt }));
     if (status === 'empty') return { responses: [{ textAnnotations: [] }] };
     return status === 'ok' ? toTextAnnotations(lines) : null;
+}
+
+function isReader(reader) {
+    const seenAt = reader?.last_seen_at;
+    return typeof reader?.name === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(reader.name) && READER_STATES.has(reader.state)
+        && (seenAt === null || (typeof seenAt === 'string' && seenAt.length <= 32 && Number.isFinite(Date.parse(seenAt))));
+}
+
+/**
+ * Lists the office PCs' reading links for the staff page. Returns null when reading is off or the relay gives no valid
+ * answer in time (an older relay has no `status` method), so "unknown" is never shown as "offline".
+ * @returns {Promise<Array<{name: string, state: string, last_seen_at: string|null}>|null>}
+ */
+export async function readOfficeReaders(environment, { limitMs = STATUS_LIMIT_MS } = {}) {
+    if (environment.OFFICE_OCR_READ !== 'only' || !environment.OFFICE_OCR) return null;
+    let timer;
+    try {
+        const limit = new Promise((resolve) => { timer = setTimeout(() => resolve(null), limitMs); });
+        const readers = await Promise.race([environment.OFFICE_OCR.status(), limit]);
+        if (!Array.isArray(readers) || readers.length > MAX_READERS || !readers.every(isReader)) return null;
+        return readers.map(({ name, state, last_seen_at }) => ({ name, state, last_seen_at }));
+    } catch {
+        return null;
+    } finally {
+        clearTimeout(timer);
+    }
 }

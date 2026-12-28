@@ -4,7 +4,7 @@ import json
 import sys
 import tempfile
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -54,12 +54,24 @@ class LogTests(unittest.TestCase):
 
     def test_reader_shows_its_newest_connection_state(self) -> None:
         lines = ['2026-12-25 14:00:00,1 INFO link_connected', '2026-12-25 14:01:00,1 INFO read_ok seconds=2.1']
-        self.assertEqual(office.describe_reader(lines, NOW), office.Status('running', 'Çalışıyor', 'Son okuma 14:01'))
+        self.assertEqual(office.describe_reader(lines, NOW), office.Status('running', 'Çalışıyor', 'Son okuma 14:01 (2,1 sn)'))
         lines.append('2026-12-25 14:02:00,1 WARNING link_failed reason=auth_rejected')
         self.assertIn('okuma şifresini reddetti', office.describe_reader(lines, NOW).text)
         lines.append('2026-12-25 14:02:02,1 INFO link_connected')
         self.assertEqual(office.describe_reader(lines, NOW).state, 'running')
-        self.assertEqual(office.describe_reader([], NOW).state, 'warning')
+        self.assertEqual(office.describe_reader([], NOW).state, 'starting')
+        # In a long log the connection line is no longer in the part that is read.
+        self.assertEqual(office.describe_reader(lines[1:2], NOW).state, 'running')
+
+    def test_daily_count_needs_a_log_that_reaches_back_to_midnight(self) -> None:
+        yesterday = '2026-12-24 18:00:00,1 INFO signature_update_complete'
+        scan = '2026-12-25 13:5{}:00,1 INFO scan_result_recorded outcome={} code=x'
+        scans = [scan.format(1, 'clean'), scan.format(2, 'failed'), scan.format(3, 'unsafe')]
+        self.assertEqual(office.describe_scanner([yesterday, *scans], NOW).detail, 'Son tarama 13:53: zararlı bulundu · Bugün 2 belge')
+        self.assertNotIn('Bugün', office.describe_scanner(['cut line', *scans], NOW).detail)
+        self.assertNotIn('Bugün', office.describe_scanner([yesterday], NOW).detail)
+        read = '2026-12-25 14:01:00,1 INFO read_ok seconds=4.8'
+        self.assertEqual(office.describe_reader([yesterday, read, read], NOW).detail, 'Son okuma 14:01 (4,8 sn) · Bugün 2 sayfa')
 
 
 class ProcessTests(unittest.TestCase):
@@ -111,6 +123,61 @@ class ProcessTests(unittest.TestCase):
             start.assert_called_once_with(office.READER)
         self.assertTrue(office.READER_SCRIPT.exists())
 
+    def test_printer_is_listed_only_where_the_print_agent_is_installed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            agent, startup = root / 'agent', root / 'TopkapiPrintAgent.vbs'
+            with patch('office_status.PRINT_AGENT_DIR', agent), patch('office_status.PRINT_AGENT_STARTUP', startup):
+                self.assertEqual(office.list_services(root), (SCANNER,))
+                (root / 'ocr-link.secret').touch()
+                self.assertEqual(office.list_services(root), (SCANNER, office.READER))
+                startup.touch()
+                self.assertEqual(office.list_services(root), (SCANNER, PRINTER, office.READER))
+                startup.unlink()
+                agent.mkdir()
+                self.assertEqual(office.list_services(root), (SCANNER, PRINTER, office.READER))
+
+    def test_one_failed_start_does_not_keep_the_others_down(self) -> None:
+        tried = []
+
+        def start(service: office.Service) -> None:
+            tried.append(service.key)
+            if service.key != 'ocr':
+                raise OSError
+
+        with tempfile.TemporaryDirectory() as directory, patch('office_status.has_print_agent', return_value=True), \
+                patch('office_status.start', start):
+            root = Path(directory)
+            (root / 'ocr-link.secret').touch()
+            with self.assertRaisesRegex(RuntimeError, 'start_failed scanner,printer'):
+                office.start_missing([], root)
+        self.assertEqual(tried, ['scanner', 'printer', 'ocr'])
+
+    def test_switched_off_scanner_is_never_started_and_a_running_one_is_not_hidden(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, patch('office_status.start') as start, \
+                patch('office_status.run_hidden') as run, patch('office_status.read_log_tail', return_value=[]):
+            root = Path(directory)
+            (root / 'scanner-off').touch()
+            (root / 'ocr-link.secret').touch()
+            self.assertEqual(office.start_missing([PRINTER_PY], root), ['ocr'])
+            start.assert_called_once_with(office.READER)
+            with self.assertRaisesRegex(RuntimeError, 'switched_off'):
+                office.restart(SCANNER, lambda: ALL, Mock(), root)
+            run.assert_not_called()
+            self.assertEqual(office.read_service(SCANNER, [], NOW, root), office.Status('off', 'Bilerek kapalı', 'Açmak için: setup-office-pc.ps1 -Scanner On'))
+            self.assertEqual(office.read_service(SCANNER, ALL, NOW, root).state, 'running')
+            self.assertEqual(office.read_service(PRINTER, [], NOW, root).state, 'stopped')
+
+    def test_pc_name_comes_from_the_runner_id_file(self) -> None:
+        wrong = 'Bilgisayar adı hatalı (runner-id.txt)'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertEqual(office.read_pc_name(root), 'okul-pc-runner-1')
+            for content, expected in ((b'okul-pc-runner-2\r\n', 'okul-pc-runner-2'), (b'\xef\xbb\xbfpc_2 \nx', 'pc_2'),
+                    (b'', wrong), ('pc-2'.encode('utf-16'), wrong)):
+                (root / 'runner-id.txt').write_bytes(content)
+                self.assertEqual(office.read_pc_name(root), expected)
+
     def test_ocr_states(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -121,6 +188,44 @@ class ProcessTests(unittest.TestCase):
             python.parent.mkdir(parents=True)
             python.touch()
             self.assertIn('bekliyor', office.read_ocr([], root).text)
+
+
+class PresentationTests(unittest.TestCase):
+    def test_overall_sentence(self) -> None:
+        fine, off, warning, stopped, starting = (office.Status(state, 'x') for state in ('running', 'off', 'warning', 'stopped', 'starting'))
+        for statuses, expected in (([fine, off], ('running', 'Her şey çalışıyor')), ([fine, warning], ('warning', '1 sorun var')),
+                ([stopped, warning, starting], ('stopped', '2 sorun var')), ([fine, starting], ('starting', 'Hazırlanıyor')),
+                ([off, off], ('off', 'Çalışan servis yok')), ([], ('starting', 'Hazırlanıyor'))):
+            self.assertEqual(office.summarize(statuses), expected)
+
+    def test_cards_urge_a_restart_only_for_a_problem(self) -> None:
+        card = office.make_card(office.Status('warning', 'Sorun var: internet adresi bulunamadı', 'Son tarama 13:53: temiz'), True)
+        self.assertEqual(card, office.Card('warning', 'Sorun var', ('İnternet adresi bulunamadı', 'Son tarama 13:53: temiz'), True, True))
+        self.assertEqual(office.make_card(office.Status('running', 'Çalışıyor'), True),
+            office.Card('running', 'Çalışıyor', ('Belge bekliyor',), True, False))
+        self.assertEqual(office.make_card(office.Status('running', 'Açık, belge bekliyor'), False).lines, ('Açık, belge bekliyor',))
+        off = office.make_card(office.Status('off', 'Bilerek kapalı', 'Açmak için: x'), True)
+        self.assertEqual((off.pill, off.can_restart, off.urgent), ('Bilerek kapalı', False, False))
+        stopped = office.make_card(office.read_service(SCANNER, [], NOW, Path('/none')), True)
+        self.assertEqual((stopped.pill, stopped.urgent), ('Durdu', True))
+
+    def test_old_trouble_right_after_a_restart_is_called_starting(self) -> None:
+        old = office.Status('warning', 'Sorun var: x')
+        self.assertEqual(office.settle(old, NOW - timedelta(seconds=60), NOW).state, 'starting')
+        self.assertEqual(office.settle(old, NOW - timedelta(seconds=100), NOW), old)
+        self.assertEqual(office.settle(old, None, NOW), old)
+        for state in ('running', 'stopped', 'off'):
+            self.assertEqual(office.settle(office.Status(state, 'x'), NOW, NOW).state, state)
+
+    def test_low_memory_hint(self) -> None:
+        for enough in (None, 1.0, 5.2):
+            self.assertEqual(office.describe_memory(enough), '')
+        self.assertIn('(0,5 GB)', office.describe_memory(0.52))
+        self.assertIn('(0,9 GB)', office.describe_memory(0.99))
+
+    def test_friendly_name(self) -> None:
+        self.assertEqual(office.friendly_name('okul-pc-runner-2'), 'Ofis Bilgisayarı 2')
+        self.assertEqual(office.friendly_name('deneme'), 'Ofis Bilgisayarı')
 
 
 if __name__ == '__main__':

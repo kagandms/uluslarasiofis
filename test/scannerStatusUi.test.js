@@ -385,7 +385,7 @@ test('staff scanner panel warns, without going offline, when signatures are olde
         module.initializeScannerManager(root, {
             readStatus: async () => ({
                 jobs: [], failed_jobs: [], last_successful_scan: null,
-                runners: [{ runner_id: 'mac', health: 'ready', seen_at: new Date(nowMs).toISOString(),
+                runners: [{ runner_id: 'okul-pc-runner-1', health: 'ready', seen_at: new Date(nowMs).toISOString(),
                     signature_updated_at: new Date(nowMs - ageDays * 86_400_000).toISOString() }]
             }),
             retry: async () => {}

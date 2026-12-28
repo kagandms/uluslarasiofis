@@ -247,6 +247,7 @@ def parse_options() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description='Private outbound-only document scanner')
     parser.add_argument('--once', action='store_true', help='One job; signatures must already be updated')
     parser.add_argument('--status', action='store_true', help='Read safe queue health')
+    parser.add_argument('--announce-off', action='store_true', help='Tell the portal this scanner is off on purpose')
     parser.add_argument('--update', action='store_true', help='Update signatures then exit')
     return parser.parse_args()
 
@@ -254,6 +255,11 @@ def parse_options() -> argparse.Namespace:
 def run_selected_action(config: ScannerConfig, options: argparse.Namespace) -> int:
     """Run the requested action; returns zero only when the local operation completed."""
     transport = ScannerTransport(config)
+    if options.announce_off:
+        # The portal tells this apart from a broken engine by the version text; the next normal heartbeat replaces it.
+        transport.request('heartbeat', make_heartbeat(config, EngineHealth('engine_unavailable', 'switched-off')))
+        LOGGER.info('switched_off_announced')
+        return 0
     clean_crash_residue(config.state_directory / 'tmp')
     if options.update:
         return 0 if update_signatures(config) else 1
