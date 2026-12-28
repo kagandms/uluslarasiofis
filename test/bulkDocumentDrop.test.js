@@ -823,3 +823,79 @@ test('multi-page textless PDF shows the split hint with the split-pages button, 
     assert.equal(mount.querySelector('[data-scanned-pdf-hint]'), null);
     controller.destroy();
 });
+
+const CERTIFICATE_TEXT = 'YÜKSEKÖĞRETİM KURULU BAŞKANLIĞI ÖĞRENCİ BELGESİ İstanbul Topkapı Üniversitesi Aktif 2026-2027';
+const listOffered = (select) => [...select.options].map(({ value }) => value).filter(Boolean);
+
+test('an uploaded slot is neither offered nor suggested, says so, and comes back when it opens again', async (context) => {
+    const { window, mount } = createDom(context);
+    const controller = mountBulkDocumentDrop(mount, {
+        requirements: SAMPLE_REQUIREMENTS, locale: 'tr', closedCodes: ['student_certificate'],
+        readFileText: async (file) => (file.name === 'ogrenci.pdf' ? CERTIFICATE_TEXT : '')
+    });
+    await controller.addFiles([makeFile(window, 'ogrenci.pdf'), makeFile(window, 'baska.pdf')]);
+    const select = (index) => mount.querySelectorAll('[data-bulk-select]')[index];
+    const note = () => mount.querySelector('[data-already-uploaded]');
+    assert.equal(select(0).value, '');
+    assert.ok(!listOffered(select(0)).includes('student_certificate') && !listOffered(select(1)).includes('student_certificate'));
+    assert.equal(note().textContent, 'Bu belge zaten yüklendi: Öğrenci belgesi. Değiştirmek için kendi kutusunu kullanın.');
+    assert.equal(select(0).getAttribute('aria-describedby'), note().id);
+
+    select(1).value = 'passport';
+    select(1).dispatchEvent(new window.Event('change', { bubbles: true }));
+    mount.querySelector('[data-bulk-select]').focus();
+    controller.setClosedCodes(['student_certificate', 'residence_permit_fee']);
+    assert.equal(controller.getItems().find(({ file }) => file.name === 'baska.pdf').assignedCode, 'passport', 'other choices stay');
+    assert.ok(window.document.activeElement.matches('[data-bulk-select]'), 'the cursor stays in the list');
+    assert.ok(!listOffered(select(0)).includes('residence_permit_fee'));
+
+    controller.setClosedCodes([]);
+    assert.equal(controller.getItems()[0].assignedCode, 'student_certificate', 'after a delete the suggestion is back');
+    assert.equal(note(), null);
+    controller.setClosedCodes(['passport']);
+    assert.equal(controller.getItems()[1].assignedCode, '', 'uploaded in its own box meanwhile');
+    controller.setClosedCodes([]);
+    assert.equal(controller.getItems()[1].assignedCode, 'passport');
+});
+
+test('pages of a combined PDF follow the same rule, also for "all pages"', async (context) => {
+    const { window, mount } = createDom(context);
+    const controller = mountBulkDocumentDrop(mount, {
+        requirements: SAMPLE_REQUIREMENTS, locale: 'tr', closedCodes: ['student_certificate'],
+        readFileText: async () => ({ text: '', pageTexts: [CERTIFICATE_TEXT, 'KİRA SÖZLEŞMESİ Kiraya veren Kiracı Kiralanan taşınmaz kira bedeli', ''], pageCount: 3 })
+    });
+    await controller.addFiles([await makeMultiPagePdfFile(window, 'hepsi.pdf', [[300, 400], [300, 400], [300, 400]])]);
+    if (!mount.querySelector('[data-page-select]')) mount.querySelector('[data-action="split-pages"]').click();
+    for (const select of mount.querySelectorAll('[data-page-select], [data-assign-all-select]')) {
+        assert.ok(!listOffered(select).includes('student_certificate'));
+    }
+    assert.equal(controller.getItems()[0].pages[0].assignedCode, '');
+    assert.equal(mount.querySelectorAll('[data-already-uploaded]').length, 1);
+});
+
+test('while files are being sent their slot may close, and a failed one keeps its choice', async (context) => {
+    const { window, mount } = createDom(context);
+    let controller = null;
+    controller = mountBulkDocumentDrop(mount, {
+        requirements: SAMPLE_REQUIREMENTS, locale: 'tr', readFileText: async () => '',
+        onAssign: async (code, files) => {
+            controller.setClosedCodes(['passport', 'residence_permit_fee']);
+            await Promise.resolve();
+            if (code === 'passport') return { uploadedFiles: files, failedFiles: [] };
+            controller.setClosedCodes(['passport']);
+            return { uploadedFiles: [], failedFiles: files };
+        }
+    });
+    await controller.addFiles([makeFile(window, 'a.pdf'), makeFile(window, 'b.pdf'), makeFile(window, 'c.pdf')]);
+    for (const [index, code] of [[0, 'passport'], [1, 'residence_permit_fee']]) {
+        const { id } = controller.getItems()[index];
+        const select = mount.querySelector(`[data-bulk-select][data-file-id="${id}"]`);
+        select.value = code;
+        select.dispatchEvent(new window.Event('change', { bubbles: true }));
+    }
+    mount.querySelector('[data-action="confirm-assignments"]').click();
+    await waitFor('the result', () => !mount.querySelector('.bulk-drop-error').hidden);
+    assert.deepEqual(controller.getItems().map(({ file, assignedCode }) => [file.name, assignedCode]), [['b.pdf', 'residence_permit_fee'], ['c.pdf', '']]);
+    const [first] = mount.querySelectorAll('[data-bulk-select]');
+    assert.ok(!listOffered(first).includes('passport'));
+});

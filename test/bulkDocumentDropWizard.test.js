@@ -464,6 +464,22 @@ test('a slot chosen for one dropped file is not offered to the others, so only t
     assert.equal(uploadedFile?.type, 'application/pdf');
     assert.equal((await PDFDocument.load(await uploadedFile.arrayBuffer())).getPageCount(), 1);
     assert.equal(state.uploads.passport.state, 'complete');
+    const waiting = () => root.querySelector('[data-bulk-select]');
+    const isOffered = () => [...waiting().options].some((option) => option.value === 'passport');
+    assert.equal(waiting().dataset.fileId, fileIds[1], 'the other file is still there');
+    assert.equal(isOffered(), false, 'the uploaded passport is not offered any more');
+    api.deleteStudentDocument = async () => {
+        Object.assign(requirements[0], { filename: null, upload_status: null, revision_number: null, revision_status: null, scan_status: null });
+    };
+    root.querySelector('[data-action="document-delete"]').click();
+    await settle(20);
+    assert.equal(isOffered(), true, 'after a delete it is offered again');
+    const input = root.querySelector('.application-document-card input[type="file"]');
+    Object.defineProperty(input, 'files', { value: [pdf1], configurable: true });
+    input.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await settle(20);
+    assert.equal(state.uploads.passport.state, 'complete');
+    assert.equal(isOffered(), false, 'an upload in its own box counts too');
 });
 
 test('both photos may target the photo slot; an image-only photo slot keeps the first and reports the rest, and per-slot upload keeps working', async (context) => {

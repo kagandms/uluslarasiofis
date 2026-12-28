@@ -4,7 +4,6 @@ import { RESIDENCE_FORM_CODE } from '../shared/residenceFormCheck.js';
 import { getResidenceFormPrefillMessages } from './i18n/residence-form-prefill-messages.js';
 import { createFormPagesNotice, formatFormPagesText } from './residenceFormPrefill.js';
 
-const CURRENT_FORM_URL = `/api/public/applications/current/documents/${RESIDENCE_FORM_CODE}/preview`;
 // A download on a slow phone may take long, but a check that never ends must not keep the student.
 const CHECK_TIMEOUT_MS = 45_000;
 const REVIEW_RETRY_DELAY_MS = 1000;
@@ -21,17 +20,19 @@ export const FORM_RECEIVED_MESSAGES = Object.freeze({
     ar: Object.freeze({ checking: 'وصل ملفك.', incomplete: 'وصل ملفك. نموذجك غير مكتمل بعد.' })
 });
 
-/** The student's own uploaded form; the owner cookie authorizes the request. */
-async function downloadCurrentForm(signal) {
-    const response = await fetch(CURRENT_FORM_URL, { credentials: 'same-origin', cache: 'no-store', signal });
-    if (!response.ok) throw new Error('The uploaded form could not be downloaded.');
+/** The student's own uploaded document; the owner cookie authorizes the request. */
+export async function downloadCurrentDocument(code, signal) {
+    const response = await fetch(`/api/public/applications/current/documents/${code}/preview`, { credentials: 'same-origin', cache: 'no-store', signal });
+    if (!response.ok) throw new Error('The uploaded document could not be downloaded.');
     const blob = await response.blob();
     const type = (response.headers.get('Content-Type') || blob.type).split(';')[0].trim();
-    return new File([blob], `${RESIDENCE_FORM_CODE}.pdf`, { type });
+    return new File([blob], `${code}.pdf`, { type });
 }
 
+const downloadCurrentForm = (signal) => downloadCurrentDocument(RESIDENCE_FORM_CODE, signal);
+
 /** Runs `work` for at most `CHECK_TIMEOUT_MS`; also ends when the work itself does not listen to the signal. */
-async function runWithinTimeLimit(work) {
+export async function runWithinTimeLimit(work) {
     const controller = new AbortController();
     let timer;
     const timeout = new Promise((_, reject) => {

@@ -427,17 +427,17 @@ const NOTIFICATION_TIP_STATUSES = Object.freeze([
 ]);
 
 const STATUS_NOTIFICATION_TIPS = Object.freeze({
-    tr: 'Otomatik durum bildirimleri için "Başvurumu Sorgula" sayfasından Telegram veya e-posta bildirimlerini açabilirsiniz.',
-    en: 'For automatic status alerts, you can enable Telegram or e-mail notifications on the "Track my application" page.',
-    ru: 'Для автоматических уведомлений о статусе включите оповещения в Telegram или по e-mail на странице «Проверить статус заявки».',
-    tk: 'Ýagdaý üýtgeşmeleri barada awtomatik habar almak üçin «Arzamyň ýagdaýyny barla» sahypasyndan Telegram ýa-da e-poçta habarnamalaryny açyp bilersiňiz.',
-    ar: 'لتلقي تنبيهات تلقائية عند تغيّر الحالة، يمكنك تفعيل إشعارات تيليجرام أو البريد الإلكتروني في صفحة «تتبّع طلبي».'
+    tr: 'Başvurunuz Göç İdaresine iletilince, Göç İdaresi onaylayınca veya bir belgeyi yeniden yüklemeniz gerekince size kendiliğinden e-posta göndeririz.',
+    en: 'We automatically e-mail you when your application is forwarded to the Migration Authority, when the Migration Authority approves it, or when you need to upload a document again.',
+    ru: 'Мы автоматически отправим вам письмо, когда заявка будет передана в Миграционное управление, когда управление её одобрит или когда нужно будет повторно загрузить документ.',
+    tk: 'Arzaňyz Migrasiýa edarasyna iberilende, Migrasiýa edarasy ony tassyklanda ýa-da resminamany täzeden ýüklemeli bolanyňyzda size awtomatik e-poçta ibereris.',
+    ar: 'نرسل إليك بريدًا إلكترونيًا تلقائيًا عند إرسال طلبك إلى إدارة الهجرة، وعند موافقة إدارة الهجرة عليه، وعندما تحتاج إلى رفع مستند مرة أخرى.'
 });
 
 /**
  * Renders a deterministic, privacy-minimized status summary from a public tracking lookup result.
  * Never echoes raw DTO strings, rejection reasons, free-text office messages, or personal fields.
- * In-progress statuses end with a short Telegram / e-mail notification tip.
+ * In-progress statuses end with the notices that are sent by themselves; see migrationMailService and resubmissionMailService.
  * @param {{found?: boolean, application?: {status?: string}|null, documents?: Array<{status?: string}>}|null} result Public tracking lookup result.
  * @param {string} [language='tr'] Portal language (`tr`, `en`, `ru`, `tk`, `ar`).
  * @returns {string} Fixed-template localized summary pointing to the localized tracking page name.

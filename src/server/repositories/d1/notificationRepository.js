@@ -224,7 +224,7 @@ export function createNotificationRepository(database) {
                     sent_at, delivered_at, read_at,
                     (SELECT o.status FROM notification_outbox o WHERE o.notification_id = notifications.id) AS outbox_status,
                     (SELECT o.last_error_code FROM notification_outbox o WHERE o.notification_id = notifications.id) AS outbox_error_code
-                FROM notifications WHERE application_id = ? ORDER BY created_at DESC LIMIT ?
+                FROM notifications WHERE application_id = ? AND is_manual = 1 ORDER BY created_at DESC LIMIT ?
             `).bind(applicationId, limit).all();
             return readQueryRows(rows).map(mapNotification);
         },
@@ -235,7 +235,7 @@ export function createNotificationRepository(database) {
                     sent_at, delivered_at, read_at,
                     (SELECT o.status FROM notification_outbox o WHERE o.notification_id = notifications.id) AS outbox_status,
                     (SELECT o.last_error_code FROM notification_outbox o WHERE o.notification_id = notifications.id) AS outbox_error_code
-                FROM notifications WHERE application_id = ? AND id = ?
+                FROM notifications WHERE application_id = ? AND id = ? AND is_manual = 1
             `).bind(applicationId, notificationId).first();
         },
         async findByProviderMessageId(providerMessageId) {
@@ -277,8 +277,9 @@ export function createNotificationRepository(database) {
                     locked_at = ?, lease_token = ?, dispatch_started_at = NULL, updated_at = ?
                 WHERE id = (
                     SELECT id FROM notification_outbox
-                    WHERE (status IN ('pending', 'retry') AND next_attempt_at <= ?)
-                        OR (status = 'processing' AND locked_at <= ? AND dispatch_started_at IS NULL)
+                    WHERE ((status IN ('pending', 'retry') AND next_attempt_at <= ?)
+                        OR (status = 'processing' AND locked_at <= ? AND dispatch_started_at IS NULL))
+                        AND notification_id IN (SELECT id FROM notifications WHERE is_manual = 1)
                     ORDER BY next_attempt_at, created_at LIMIT 1
                 )
                 RETURNING id, notification_id, attempt_count, lease_token
@@ -305,6 +306,7 @@ export function createNotificationRepository(database) {
             const stale = await database.prepare(`
                 SELECT id, notification_id FROM notification_outbox
                 WHERE status = 'processing' AND dispatch_started_at IS NOT NULL AND locked_at <= ?
+                    AND notification_id IN (SELECT id FROM notifications WHERE is_manual = 1)
                 ORDER BY locked_at LIMIT 1
             `).bind(input.staleBefore).first();
             if (!stale) return false;

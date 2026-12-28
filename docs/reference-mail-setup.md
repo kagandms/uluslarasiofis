@@ -83,6 +83,17 @@ Kod önce kapalı hâliyle yayınlanır. Yayın denetimi canlı ayarların `wran
 
 Kapatmak için `RESUBMISSION_MAIL_ENABLED` değerini `false` yapın ve `wrangler.jsonc` ile eşitleyin.
 
+## Göç İdaresi e-postaları (Cloudflare)
+
+Durum (2026-12-28): kod hazır, **kapalı**; canlı ayar yapılmadı, gerçek gönderim denenmedi. Migration gerekmez.
+
+- Başvuru `sent_to_migration` olunca "Başvurunuz Göç İdaresine iletildi", `migration_approved` olunca "Göç İdaresi başvurunuzu onayladı" cümlesi ve başvuru numarası gider. Başka bilgi veya bağlantı yoktur. Diğer durumlarda e-posta gitmez.
+- Her başvuruya her durum için bir kez gider. Bu duruma daha önce geçmiş kayda (denetim kaydına göre) ve geri alma işlemlerinde gönderilmez. Beklerken durum değiştiyse eski e-posta atlanır.
+- Personelin tekli durum değişikliğinde ve toplu GöçNet/YÖKSİS eşitlemesinde çalışır. Fiziksel başvuruda e-posta adresi ve ITU kodu olmadığı için gönderilmez.
+- Kuyruk `notifications` / `notification_outbox` tablolarındadır (`is_manual = 0`); adres ve gövde saklanmaz. Sınır veya kesin ret sonrası 5 dakikalık zamanlanmış çalışma yeniden dener; belirsiz sonuç yinelenmez.
+- Günde en fazla 100 e-posta gider, kalanı bekler. Gmail yedeği kullanılmaz; böylece numara ve hatırlatma e-postalarının payına dokunmaz.
+- **Açmak için:** `goc` Worker'ında `MIGRATION_MAIL_ENABLED` değişkenini `true` yapın, aynı değeri `wrangler.jsonc` içinde `env.production.vars` altına yazın ve yayın belgesindeki yapılandırma değişikliği yolunu izleyin. Kapalıyken yapılan geçişler için sonradan e-posta gitmez. Öğrenci metinleri bu e-postaları duyurduğu için ayar yayınla birlikte açılmalıdır.
+
 ### Sınırlar
 
 - Workers Paid ayda 3.000 e-postayı içerir, sonrası 1.000 e-posta başına 0,35 ABD dolarıdır. Yeni hesaplarda günlük limit düşük başlar ve sayı belgede yazmaz; yaz döneminden önce **Settings > Limits > Request increase** ile artış istenebilir.

@@ -11,10 +11,11 @@ import { calculateGssRegistrationDeadline, calculateUnder18, readIstanbulDate, r
 import { CURRENT_ACADEMIC_YEAR_START_DATE } from '../shared/academic-calendar.js';
 import { createMultiPageDocumentPdf } from './multiFileDocument.js';
 import { attachUploadNotice } from './residenceFormNotice.js';
-import { createDocumentCard, createDocumentPreviewLink, openRequirementDocumentComposer, updateDocumentUploadProgress } from './documentUploadCard.js';
+import { createDocumentCard, createDocumentPreviewLink, getDocumentStatusKey, openRequirementDocumentComposer, updateDocumentUploadProgress } from './documentUploadCard.js';
 import { createApplicationPdfDownloadControl } from '../ui/applicationPdfDownloadControl.js';
 import { createApplicationRatingSection } from './applicationRating.js';
 import { mountBulkDocumentDrop } from './bulkDocumentDrop.js';
+import { createHealthInsurancePages } from './healthInsurancePages.js';
 import { softenDetails } from './softMotion.js';
 import { HOME_TRANSITION_MESSAGES, scheduleStepWaitOverlay, showStepWaitOverlay } from './stepWaitOverlay.js';
 import {
@@ -22,7 +23,7 @@ import {
     createBulkDocumentTextReader,
     createBulkDocumentThumbnailReader
 } from './bulkDocumentText.js';
-import { RESIDENCE_FORM_CODE } from '../shared/residenceFormCheck.js';
+import { checkHealthInsurancePages, HEALTH_INSURANCE_CODE, RESIDENCE_FORM_CODE } from '../shared/residenceFormCheck.js';
 import {
     addReplaceFormAction,
     applyPrefillToContactForm,
@@ -1185,6 +1186,17 @@ function readPendingDetail(document, state, code) {
     return code === RESIDENCE_FORM_CODE ? state.formUpload?.describe(readActiveLocale(document)).text || '' : '';
 }
 
+/** What a required document that is not ready still needs, in a few words. */
+function describePendingDocument(document, state, code) {
+    const messages = readMessages(document);
+    const requirement = state.requirements.find((entry) => entry.code === code);
+    const task = state.uploads[code];
+    if (state.deleting[code] || ['selected', 'preparing', 'uploading', 'verifying'].includes(task?.state)) return messages.documentIssueProcessing;
+    if (isUploadInFlight(task) || (code === RESIDENCE_FORM_CODE && state.isFormFileOutdated)) return messages.documentIssueFailed;
+    if (requirement?.upload_status !== 'finalized' && requirement?.cleanup_status !== 'pending') return messages.documentIssueMissing;
+    return readPendingDetail(document, state, code) || messages[getDocumentStatusKey(requirement, null)];
+}
+
 function renderDocumentReadiness(document, state) {
     const messages = readMessages(document);
     const readiness = calculateDocumentReadiness(state.requirements, state.uploads, state.deleting, readBlockedDocuments(state));
@@ -1206,8 +1218,7 @@ function renderDocumentReadiness(document, state) {
             link.href = `#document-${requirement.code}`;
             link.dataset.action = 'focus-document';
             link.dataset.targetDocument = requirement.code;
-            const detail = readPendingDetail(document, state, requirement.code);
-            link.textContent = `${messages[requirement.label_key] || requirement.code}${detail && ` — ${detail}`}`;
+            link.textContent = `${messages[requirement.label_key] || requirement.code} — ${describePendingDocument(document, state, requirement.code)}`;
             item.append(link);
             missing.append(item);
         });
@@ -1496,7 +1507,7 @@ function isReviewFieldValid(field, application) {
     return typeof value === 'string' && value.trim().length > 0 && value.trim().length <= 255;
 }
 
-/** @param {object} application Current owner application. @param {Array<object>} requirements Current server document requirements. @param {object} uploads Local upload tasks. @param {object} deleting Local delete operations. @param {object} blocked Codes of uploaded documents that are not complete yet. @returns {{canSubmit: boolean, issues: Array<{kind: string, step: number, code: string|null, messageKey: string|null}>}} */
+/** @param {object} application Current owner application. @param {Array<object>} requirements Current server document requirements. @param {object} uploads Local upload tasks. @param {object} deleting Local delete operations. @param {object} blocked Codes of uploaded documents that are not complete yet. @returns {{canSubmit: boolean, issues: Array<{kind: string, step: number, code: string|null, messageKey: string|null, field?: string}>}} */
 export function getReviewReadiness(application, requirements, uploads = {}, deleting = {}, blocked = {}) {
     const fields = [
         ['student_number', 'studentNumber', 0],
@@ -1508,7 +1519,7 @@ export function getReviewReadiness(application, requirements, uploads = {}, dele
         ['address_evidence_type', 'addressEvidenceQuestion', 1]
     ];
     const issues = fields.filter(([field]) => !isReviewFieldValid(field, application))
-        .map(([, messageKey, step]) => ({ kind: 'field', step, code: null, messageKey }));
+        .map(([field, messageKey, step]) => ({ kind: 'field', step, code: null, messageKey, field }));
     if (application.application_type === 'transition') {
         [
             ['transition_foreign_id', 'transitionForeignId'],
@@ -1517,25 +1528,27 @@ export function getReviewReadiness(application, requirements, uploads = {}, dele
             ['transition_change_province', 'transitionChangeProvince'],
             ['transition_contact_preference', 'transitionContactPreference']
         ].filter(([field]) => !isReviewFieldValid(field, application))
-            .forEach(([, messageKey]) => issues.push({ kind: 'field', step: 1, code: null, messageKey }));
+            .forEach(([field, messageKey]) => issues.push({ kind: 'field', step: 1, code: null, messageKey, field }));
     }
     listMissingDocumentAnswers(application).forEach((field) => {
-        issues.push({ kind: 'field', step: 1, code: null, messageKey: DOCUMENT_QUESTION_KEYS[field] });
+        issues.push({ kind: 'field', step: 1, code: null, messageKey: DOCUMENT_QUESTION_KEYS[field], field });
     });
     const gssDeadline = calculateGssRegistrationDeadline(CURRENT_ACADEMIC_YEAR_START_DATE);
     if ((application.final_document_policy === 0 || application.document_policy_version === 1)
         && application.insurance_basis === 'gss_pending' && gssDeadline && readIstanbulDate() > gssDeadline) {
-        issues.push({ kind: 'field', step: 1, code: null, messageKey: 'gssDeadlineExpired' });
+        issues.push({ kind: 'field', step: 1, code: null, messageKey: 'gssDeadlineExpired', field: 'insurance_basis' });
     }
     if (!isFingerprintUploadEligible(application)) {
-        issues.push({ kind: 'field', step: 1, code: null, messageKey: 'fingerprintQuestion' });
+        issues.push({ kind: 'field', step: 1, code: null, messageKey: 'fingerprintQuestion',
+            field: application.fingerprint_status === 'registered' ? 'fingerprint_code' : 'fingerprint_status' });
     }
     if (![0, 1, true, false].includes(application.is_under_18)) {
         const under18Step = isReviewFieldValid('date_of_birth', application) ? 1 : 0;
-        issues.push({ kind: 'field', step: under18Step, code: null, messageKey: 'under18Question' });
+        issues.push({ kind: 'field', step: under18Step, code: null, messageKey: 'under18Question',
+            field: under18Step === 1 ? 'residence_application_date' : 'date_of_birth' });
     }
     if (application.contact_acknowledgement?.accepted_current !== true) {
-        issues.push({ kind: 'field', step: 0, code: null, messageKey: 'contactResponsibilityAcknowledgement' });
+        issues.push({ kind: 'field', step: 0, code: null, messageKey: 'contactResponsibilityAcknowledgement', field: 'contact_acknowledgement_accepted' });
     }
     if (!application.declaration?.accepted_current) issues.push({ kind: 'declaration', step: 3, code: null, messageKey: null });
     const documents = calculateDocumentReadiness(requirements, uploads, deleting, blocked);
@@ -1549,11 +1562,17 @@ function renderReviewReadiness(document, state, { declarationChecked = false } =
     const visibleIssues = declarationChecked
         ? readiness.issues.filter((issue) => issue.kind !== 'declaration')
         : readiness.issues;
-    if (!visibleIssues.length) {
+    const insuranceWarning = createInsurancePagesWarning(document, state, messages);
+    if (!visibleIssues.length && !insuranceWarning) {
         return { section: null, canSubmit: true };
     }
     const section = document.createElement('section');
     section.className = 'review-readiness-summary';
+    if (!visibleIssues.length) {
+        section.classList.add('is-warning-only');
+        section.append(insuranceWarning);
+        return { section, canSubmit: true };
+    }
     section.append(createTranslatedElement(document, 'h3', 'reviewReadinessHeading', messages.reviewReadinessHeading));
     const list = document.createElement('ul');
     visibleIssues.forEach((issue) => {
@@ -1564,14 +1583,51 @@ function renderReviewReadiness(document, state, { declarationChecked = false } =
         link.dataset.action = 'go-step';
         link.dataset.step = String(issue.step);
         link.dataset.issueKind = issue.kind;
+        if (issue.field) link.dataset.targetField = issue.field;
+        if (issue.code) link.dataset.targetDocument = issue.code;
         link.textContent = issue.kind === 'declaration' ? messages.reviewMissingDeclaration
-            : issue.kind === 'document' ? `${messages[issue.messageKey] || issue.code} — ${readPendingDetail(document, state, issue.code) || messages.reviewDocumentsPending}`
+            : issue.kind === 'document' ? `${messages[issue.messageKey] || issue.code} — ${describePendingDocument(document, state, issue.code)}`
                 : messages.reviewMissingField.replace('{field}', messages[issue.messageKey] || issue.messageKey);
         item.append(link);
         list.append(item);
     });
     section.append(list);
+    if (insuranceWarning) section.append(insuranceWarning);
     return { section, canSubmit: false };
+}
+
+/** A short policy only gets a hint: the office decides, so it does not stop the student. */
+function createInsurancePagesWarning(document, state, messages) {
+    const count = state.insurancePages?.readCount() ?? null;
+    if (checkHealthInsurancePages({ pageCount: count }).length === 0) return null;
+    const warning = document.createElement('p');
+    warning.className = 'review-readiness-warning';
+    const link = document.createElement('button');
+    link.type = 'button';
+    link.className = 'review-readiness-link';
+    link.dataset.action = 'go-step';
+    link.dataset.step = '2';
+    link.dataset.issueKind = 'warning';
+    link.dataset.targetDocument = HEALTH_INSURANCE_CODE;
+    link.textContent = messages.reviewInsurancePages.replace('{count}', String(count));
+    warning.append(link);
+    return warning;
+}
+
+const ATTENTION_MS = 2500;
+
+/** Brings what the student has to complete into view, puts the cursor on it and marks it for a moment. */
+function showIssueTarget(root, { field, code }) {
+    const control = code
+        ? [...root.querySelectorAll('.application-document-card')].find((card) => card.dataset.documentCode === code)?.querySelector('h3')
+        : [...root.querySelectorAll(field === 'student_phone' ? '[data-phone-visible]' : `[name="${field}"]`)].find((input) => input.type !== 'hidden');
+    if (!control) return false;
+    const box = control.closest(code ? '.application-document-card' : 'fieldset, .application-form-field, .contact-acknowledgement, .declaration-label, label') || control;
+    control.focus({ preventScroll: true });
+    scrollToStart(box);
+    box.classList.add('needs-attention');
+    root.ownerDocument.defaultView.setTimeout(() => box.classList.remove('needs-attention'), ATTENTION_MS);
+    return true;
 }
 
 function updateReviewReadinessUi(root, state) {
@@ -1970,6 +2026,8 @@ function renderWizard(root, state) {
         state._focusSubmissionConfirmation = false;
     } else if (state._focusPrefill) {
         focusPrefilledStep(root, state, stage);
+    } else if (state._focusIssue && showIssueTarget(root, state._focusIssue)) {
+        state._focusStepHeading = false;
     } else if (state._focusStepHeading) {
         (isIntake ? stage.querySelector('.residence-intake-title') : heading)?.focus({ preventScroll: true });
         // Focus stays on the heading, so no phone keyboard opens and Tab still leads into the fields.
@@ -1982,6 +2040,8 @@ function renderWizard(root, state) {
     }
     state._isFirstRender = false;
     state._focusPrefill = false;
+    state._focusIssue = null;
+    if (state.step === 3) state.insurancePages.sync();
     if (deliverForm) void uploadResidenceForm(root, state, state.api, deliverForm, 'auto');
 }
 
@@ -2186,6 +2246,7 @@ function createDocumentsStep(document, state) {
         const openPreview = readPreviewOpener(state);
         state.bulkDropController = mountBulkDocumentDrop(bulkDropMount, {
             requirements: buildBulkDropRequirements(state.requirements, messages),
+            closedCodes: listClosedDocumentCodes(state),
             locale,
             readFileText,
             renderThumbnails,
@@ -2204,7 +2265,18 @@ function createDocumentsStep(document, state) {
     return form;
 }
 
+/** Documents that need no other file now. One with a failed upload or missing pages stays open. */
+function listClosedDocumentCodes(state) {
+    const blocked = readBlockedDocuments(state);
+    return state.requirements.filter((requirement) => {
+        const task = state.uploads[requirement.code];
+        if (['selected', 'preparing', 'uploading', 'verifying'].includes(task?.state)) return true;
+        return isFinalizedRequirementReady(requirement) && !isUploadInFlight(task) && !blocked[requirement.code];
+    }).map(({ code }) => code);
+}
+
 function updateDocumentReadiness(root, state) {
+    state.bulkDropController?.setClosedCodes(listClosedDocumentCodes(state));
     const current = root.querySelector('[data-document-readiness]');
     if (!current) return;
     const { section, readiness } = renderDocumentReadiness(root.ownerDocument, state);
@@ -2456,6 +2528,7 @@ async function finalizeTask(code, task, state, api, root) {
         await refreshRequirements(state, api);
         task.state = 'complete';
         if (task.preparedForm) state.formUpload.commit(task.preparedForm);
+        if (code === HEALTH_INSURANCE_CODE && task.file) state.insurancePages.remember(task.file);
         if (code === RESIDENCE_FORM_CODE) {
             state.isFormFileOutdated = false;
             markFormReplacement(root.ownerDocument.defaultView, state.application, false);
@@ -2840,10 +2913,13 @@ async function handleWizardClick(root, state, api, event) {
     const code = button.closest('[data-document-code]')?.dataset.documentCode || button.dataset.targetDocument;
     if (button.dataset.action === 'previous') await handlePrevious(root, state);
     if (button.dataset.action === 'focus-document' && code) {
-        const card = [...root.querySelectorAll('.application-document-card')]
-            .find((entry) => entry.dataset.documentCode === code);
-        card?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        card?.querySelector('h3')?.focus({ preventScroll: true });
+        // The jump of the link itself would stop the scrolling on its way.
+        event.preventDefault();
+        showIssueTarget(root, { code });
+    }
+    if (button.dataset.action === 'go-step' && button.dataset.issueKind === 'declaration' && state.step === 3) {
+        showIssueTarget(root, { field: 'declaration_accepted' });
+        return;
     }
     if (button.dataset.action === 'go-step') {
         state.formValues = readVisibleFields(root, { ...(state.application || {}), ...(state.formValues || {}) });
@@ -2851,12 +2927,10 @@ async function handleWizardClick(root, state, api, event) {
         state.step = targetStep === null ? 0 : targetStep;
         rememberWizardStep(root.ownerDocument.defaultView, state.application, state.step);
         state.errorKey = null;
-        if (state.step === 3 && button.dataset.issueKind === 'declaration') {
-            root.querySelector('[name="declaration_accepted"]')?.focus();
-            return;
-        }
         state._animateNextRender = true;
         state._focusStepHeading = true;
+        const { targetField: field, targetDocument } = button.dataset;
+        state._focusIssue = field || targetDocument ? { field, code: targetDocument } : null;
         renderWizard(root, state);
     }
     if (button.dataset.action === 'residence-form-show') openResidenceFormPreview(root, state);
@@ -3129,6 +3203,7 @@ export async function initializeApplicationWizard(root, api, options = {}) {
         residenceForm: null,
         formPreview: null,
         _focusPrefill: false,
+        _focusIssue: null,
         _animateNextRender: true,
         _isFirstRender: true,
         navigateHome: (path) => root.ownerDocument.defaultView.location.assign(path),
@@ -3143,6 +3218,16 @@ export async function initializeApplicationWizard(root, api, options = {}) {
         api
     };
     state.formUpload = createFormUploadState(root, state);
+    state.insurancePages = createHealthInsurancePages({
+        loadPdfJs: readPdfJsLoader(state),
+        readRevision: () => {
+            const requirement = state.requirements.find(({ code }) => code === HEALTH_INSURANCE_CODE);
+            // Staff already looked at an approved one.
+            return requirement && isFinalizedRequirementReady(requirement) && requirement.revision_status !== 'approved'
+                && requirement.review_status !== 'approved' ? String(requirement.revision_number) : null;
+        },
+        onChange: () => { if (state.step === 3) updateReviewReadinessUi(root, state); }
+    });
     const guardUnsavedNavigation = (event) => {
         if (!['unsaved', 'saving', 'failed'].includes(state.saveStatus)) return;
         event.preventDefault();

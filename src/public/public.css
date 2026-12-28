@@ -650,7 +650,14 @@ html[dir="rtl"] .public-home-link:hover {
 .review-readiness-summary ul { display: grid; gap: 0.35rem; margin: 0; padding-inline-start: 1.3rem; }
 .document-readiness-summary a,
 .review-readiness-link { color: var(--public-burgundy); font: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 0.15em; }
-.review-readiness-link { padding: 0.3rem; border: 0; background: transparent; cursor: pointer; text-align: start; }
+.document-readiness-summary a { display: inline-block; padding-block: 0.35rem; }
+.review-readiness-summary li > .review-readiness-link { vertical-align: top; }
+.review-readiness-warning { margin: 0; padding: 0.45rem 0.6rem; border: 1px solid #eed2a2; border-radius: 0.55rem; background: #fff5e5; line-height: 1.5; }
+.review-readiness-warning .review-readiness-link { color: #60430e; }
+.review-readiness-summary.is-warning-only { padding: 0; border: 0; background: none; }
+/* What an item of the list above points at, for a moment. */
+.application-wizard .needs-attention { outline: 3px solid #d49a35; outline-offset: 4px; border-radius: 0.55rem; background-color: #fff5e5; }
+.review-readiness-link { min-height: 2.75rem; padding: 0 0.3rem 0.3rem; border: 0; background: transparent; cursor: pointer; text-align: start; }
 .application-submission-confirmation { display: grid; gap: 0.6rem; padding: 1rem 1.1rem; border: 1px solid #8dbb9a; border-radius: 0.75rem; background: var(--public-success-soft); color: #185b34; }
 .application-submission-confirmation h3,
 .application-submission-confirmation p { margin: 0; color: inherit; }

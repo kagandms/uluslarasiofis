@@ -34,6 +34,7 @@ import { enqueueStaffNotification, previewStaffNotification, readStaffNotificati
 import { handleMetaWhatsAppWebhook } from './services/metaWhatsAppWebhook.js';
 import { handleTelegramWebhook } from './routes/telegramWebhookRoutes.js';
 import { createMetaWhatsAppProvider } from './services/metaWhatsAppProvider.js';
+import { runMigrationMailBatch } from './services/migrationMailService.js';
 import { runNotificationDispatchBatch } from './services/notificationDispatcher.js';
 import { handleStaffApplicationDeletion } from './routes/staffApplicationDeletionRoutes.js';
 import { backupD1ToR2, backupD1ToR2IfStale, getLatestBackupMetadata } from './services/d1BackupService.js';
@@ -124,7 +125,7 @@ async function routeApi(request, environment, requestId, cache, executionContext
     if (pathname === '/api/staff/work-hours' || pathname.startsWith('/api/staff/work-hours/')) return handleStaffWorkHours(request, environment, requestId);
     if (pathname === '/api/staff/assistant') return handleStaffAssistant(request, environment, requestId);
     if (pathname.startsWith('/api/staff/yoksis-document-audit/')) {
-        return handleStaffYoksisDocumentAudit(request, environment, requestId);
+        return handleStaffYoksisDocumentAudit(request, environment, requestId, executionContext);
     }
     if (['/api/staff/physical-access', '/api/staff/physical-access/session'].includes(pathname)) return readPhysicalAccess(request, environment);
     if (pathname === '/api/public/physical-intakes/tracking-lookup') return lookupPhysicalTracking(request, environment);
@@ -271,7 +272,7 @@ async function routeApi(request, environment, requestId, cache, executionContext
         } catch {
             throw new ApiError(404, 'APPLICATION_NOT_FOUND', 'Başvuru bulunamadı.');
         }
-        return transitionStaffApplicationStatus({ request, environment, applicationId, requestId });
+        return transitionStaffApplicationStatus({ request, environment, applicationId, requestId, executionContext });
     }
     const staffDocumentMatch = pathname.match(/^\/api\/staff\/applications\/([^/]+)\/documents\/([^/]+)\/(preview|download|approve|unapprove|request-resubmission)$/);
     if (staffDocumentMatch) {
@@ -455,6 +456,8 @@ const worker = {
             try { await cleanupMobileTransfers(environment); }
             catch (error) { console.error('Temporary photo cleanup failed.', { errorName: error.name }); }
         }
+        // Mails that a daily limit or a refused send left in the queue.
+        await runMigrationMailBatch(environment);
         if (!scheduledWork.shouldRunDailyMaintenance) return;
         if (environment.DB && environment.DOCUMENTS && typeof environment.DOCUMENTS.put === 'function') {
             try {
