@@ -23,6 +23,8 @@ import { waitFor } from './helpers/wait-for.js';
 const TR = RESIDENCE_FORM_PREFILL_MESSAGES.tr;
 const FORM_CODE = 'residence_application_form';
 const DRAFT_KEY = 'portal_draft_contact_fields';
+const OWN_NUMBER = '20260001';
+const OWN_PASSPORT = 'N1234567';
 const NOTICE = {
     available: true, version: 'v1', content_by_locale: Object.fromEntries(SUPPORTED_LOCALES.map((locale) => [locale, `Notice ${locale}`]))
 };
@@ -382,6 +384,23 @@ test('the chosen form can be shown, and its window never outlives the step', asy
     page.click('residence-form-restart');
     assert.equal(page.document.querySelector('.residence-form-preview'), null);
     assert.ok(page.find('[data-action="back"]'));
+});
+
+test('the step and the upload screen replace each other softly, a language change does not', async (context) => {
+    const page = await openPage(context, createServer());
+    const isAnimated = () => page.find('.application-wizard').matches('.is-soft[data-animate="true"]');
+    const changeLanguage = () => page.document.dispatchEvent(new page.window.Event('public:locale-changed'));
+    changeLanguage();
+    assert.equal(isAnimated(), false);
+    await page.uploadPdf(await formFile());
+    assert.equal(isAnimated(), true, 'Topi to the details');
+    changeLanguage();
+    assert.equal(isAnimated(), false);
+    page.click('residence-form-restart');
+    assert.equal(isAnimated(), true, 'details to the upload');
+    changeLanguage();
+    page.click('back');
+    assert.equal(isAnimated(), true, 'back to the details');
 });
 
 test('a cancelled read leaves nothing behind', async (context) => {
@@ -1111,4 +1130,210 @@ test('blocked documents are optional for the readiness count', () => {
     const requirements = [createRequirement(FORM_CODE, true)];
     assert.equal(calculateDocumentReadiness(requirements).canContinue, true);
     assert.equal(calculateDocumentReadiness(requirements, {}, {}, { [FORM_CODE]: true }).canContinue, false);
+});
+
+// --- Another form for a saved draft ---------------------------------------------------------------------------------
+
+/** A draft in its first step, with an uploaded form. Every save is recorded; `rejectSave` can refuse one. */
+async function openSavedDraft(context, { application = {}, ...options } = {}) {
+    const saved = { ...createCompleteApplication({ student_number: OWN_NUMBER, passport_number: OWN_PASSPORT, step: 0, ...application }) };
+    const server = createServer({ application: saved, stored: await formFile() });
+    server.patches = [];
+    server.rejectSave = () => null;
+    server.api.updateCurrentApplication = async ({ lock_version: version, ...fields }) => {
+        server.patches.push(fields);
+        if (version !== server.application.lock_version) throw Object.assign(new Error('Stale.'), { code: 'APPLICATION_UPDATE_CONFLICT', status: 409 });
+        const code = server.rejectSave(fields);
+        if (code) {
+            // As the real server: the number is saved before the other values are looked at.
+            if (code !== 'APPLICATION_ALREADY_ACTIVE' && fields.student_number) {
+                server.application.student_number = fields.student_number;
+                server.application.lock_version += 1;
+            }
+            throw Object.assign(new Error('Refused.'), { code, status: 409 });
+        }
+        Object.assign(server.application, fields, { lock_version: version + 1 });
+        return structuredClone(server.application);
+    };
+    const page = await openPage(context, server, options);
+    assert.equal(page.state.step, 0);
+    return { page, server };
+}
+
+const otherForm = (values = {}, options = {}) => formFile({
+    values: { studentNumber: OWN_NUMBER, passportNumber: OWN_PASSPORT, firstName: 'DENİZ', surname: 'YENİ', ...values }, ...options
+}, 'yeni.pdf');
+
+async function chooseOtherForm(page, file) {
+    page.click('residence-form-restart');
+    page.choose(page.find('[data-intake-input="pdf"]'), [file]);
+}
+
+const waitForPanel = (page) => waitFor('the values of the new form', () => page.find('[data-prefill-panel]'));
+
+test('a saved draft takes another form, and nothing is sent before Continue', async (context) => {
+    const { page, server } = await openSavedDraft(context);
+    assert.equal(page.find('[data-action="residence-form-restart"]').textContent, TR.restartWithOther);
+    await chooseOtherForm(page, await otherForm());
+    await waitForPanel(page);
+
+    assert.equal(page.field('first_name').value, 'DENİZ');
+    assert.equal(page.badge('first_name'), 'form');
+    assert.equal(page.badge('student_number'), 'typed', 'a value that stays the same has no mark');
+    assert.equal(page.find('.residence-prefill-suggestion'), null);
+    assert.equal(page.find('[data-save-status]').dataset.i18n, 'autosave_unsaved');
+    page.type('last_name', 'ELLE');
+    page.type('application_type', 'renewal');
+    page.window.dispatchEvent(new page.window.Event('pagehide'));
+    await page.state.autosave.flush();
+    assert.deepEqual(server.patches, []);
+    assert.equal(server.uploads.length, 0);
+    assert.equal(page.storage.getItem(DRAFT_KEY), null, 'a saved draft leaves nothing for a new application');
+    page.type('application_type', 'initial');
+
+    page.submit();
+    await waitFor('step 2', () => page.state.step === 1);
+    assert.equal(server.application.first_name, 'DENİZ');
+    assert.equal(server.application.last_name, 'ELLE');
+    assert.equal(server.application.fingerprint_code, SYNTHETIC_FINGERPRINT_CODE);
+    assert.equal(server.uploads.length, 0, 'the document is replaced in its own step');
+    page.submit();
+    await waitFor('the new document', () => server.uploads.length === 1 && page.state.uploads[FORM_CODE]?.state === 'complete');
+    assert.equal(server.form.revision_number, 2);
+    assert.equal(page.state.isFormFileOutdated, false);
+});
+
+test('a value that the new form does not have stays as saved, also after one more form', async (context) => {
+    const { page, server } = await openSavedDraft(context);
+    await chooseOtherForm(page, await otherForm());
+    await waitForPanel(page);
+    await chooseOtherForm(page, await otherForm({ firstName: '', surname: 'ÜÇÜNCÜ' }, { printedCode: false }));
+    await waitFor('the third form', () => page.field('last_name')?.value === 'ÜÇÜNCÜ');
+    assert.equal(page.field('first_name').value, 'AYLİN');
+    assert.equal(page.state.formValues.fingerprint_code, 'KOD1');
+    assert.equal(page.state.formValues.fingerprint_status, 'registered');
+    assert.deepEqual(server.patches, []);
+});
+
+test('going back, a cancel and a language change leave the draft as it was', async (context) => {
+    const { page, server } = await openSavedDraft(context);
+    page.click('residence-form-restart');
+    page.click('back');
+    assert.equal(page.document.activeElement.dataset.action, 'residence-form-restart');
+    await chooseOtherForm(page, await otherForm());
+    page.document.documentElement.lang = 'ar';
+    page.document.dispatchEvent(new page.window.Event('public:locale-changed'));
+    assert.equal(page.find('.residence-intake').dir, 'rtl');
+    page.click('back');
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(page.field('first_name').value, 'AYLİN');
+    assert.equal(page.find('[data-prefill-panel]'), null);
+    assert.deepEqual(server.patches, []);
+});
+
+test('a form of another student is only taken after a warning', async (context) => {
+    const { page, server } = await openSavedDraft(context);
+    const foreign = await otherForm({ studentNumber: '20269999', passportNumber: 'Z9999999' });
+    await chooseOtherForm(page, foreign);
+    await waitFor('the warning', () => page.find('[data-action="accept-form"]'));
+    assert.equal(page.document.activeElement.textContent, TR.mismatchTitle);
+    assert.deepEqual([...page.root.querySelectorAll('.residence-intake-differences li')].map((item) => item.textContent),
+        [`Öğrenci numarası: ${OWN_NUMBER} ≠ 20269999`, `Pasaport numarası: ${OWN_PASSPORT} ≠ Z9999999`]);
+    page.document.documentElement.lang = 'en';
+    page.document.dispatchEvent(new page.window.Event('public:locale-changed'));
+    assert.equal(page.find('.residence-intake-title').textContent, RESIDENCE_FORM_PREFILL_MESSAGES.en.mismatchTitle);
+    page.click('back');
+    assert.equal(page.field('student_number').value, OWN_NUMBER);
+    assert.equal(page.find('[data-prefill-panel]'), null);
+
+    await chooseOtherForm(page, foreign);
+    await waitFor('the warning', () => page.find('[data-action="accept-form"]'));
+    page.click('accept-form');
+    await waitForPanel(page);
+    assert.equal(page.field('student_number').value, '20269999');
+    assert.equal(page.badge('student_number'), 'form');
+    assert.deepEqual(server.patches, []);
+});
+
+for (const [code, key] of [['APPLICATION_ALREADY_ACTIVE', 'applicationAlreadyActive'], ['PASSPORT_IDENTITY_ALREADY_ACTIVE', 'passportIdentityAlreadyActive'],
+    ['APPLICATION_TYPE_CHANGE_BLOCKED', 'applicationTypeChangeBlocked']]) {
+    test(`${code}: the entries stay on the screen, the draft on the server stays the same and can be saved after a correction`, async (context) => {
+        const { page, server } = await openSavedDraft(context);
+        await chooseOtherForm(page, await otherForm({ studentNumber: '20269999' }));
+        await waitFor('the warning', () => page.find('[data-action="accept-form"]'));
+        page.click('accept-form');
+        await waitForPanel(page);
+        server.rejectSave = ({ first_name: name }) => (name ? code : null);
+        page.submit();
+        await waitFor('the message', () => page.find(`.application-wizard > [role="alert"][data-i18n="${key}"]`));
+        assert.equal(page.state.step, 0);
+        assert.equal(page.field('student_number').value, '20269999');
+        assert.equal(page.field('first_name').value, 'DENİZ');
+        assert.equal(server.application.student_number, OWN_NUMBER);
+        assert.equal(server.application.first_name, 'AYLİN');
+        const count = server.patches.length;
+        page.window.dispatchEvent(new page.window.Event('online'));
+        page.window.dispatchEvent(new page.window.Event('pagehide'));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        assert.equal(server.patches.length, count, 'refused values never go out by themselves');
+
+        server.rejectSave = () => null;
+        page.type('student_number', OWN_NUMBER);
+        page.submit();
+        await waitFor('step 2', () => page.state.step === 1);
+        assert.equal(server.application.first_name, 'DENİZ');
+        assert.equal(server.application.student_number, OWN_NUMBER);
+    });
+}
+
+test('a draft that changed in another tab is not overwritten', async (context) => {
+    const { page, server } = await openSavedDraft(context);
+    await chooseOtherForm(page, await otherForm());
+    await waitForPanel(page);
+    Object.assign(server.application, { first_name: 'DİĞER SEKME', lock_version: 7 });
+    page.submit();
+    await waitFor('the message', () => page.find('[data-i18n="applicationUpdateConflict"]'));
+    assert.equal(server.application.first_name, 'DİĞER SEKME');
+    assert.equal(page.field('first_name').value, 'DENİZ');
+    assert.equal(server.uploads.length, 0);
+});
+
+test('a failed upload keeps the old document, blocks the step and is still known after a reload', async (context) => {
+    const { page, server } = await openSavedDraft(context);
+    await chooseOtherForm(page, await otherForm());
+    await waitForPanel(page);
+    server.api.putStudentDocumentDirect = async () => { throw Object.assign(new Error('Offline.'), { code: 'UPLOAD_NETWORK_ERROR' }); };
+    page.submit();
+    await waitFor('step 2', () => page.state.step === 1);
+    page.submit();
+    await waitFor('the failure', () => page.state.uploads[FORM_CODE]?.state === 'failed_upload');
+    assert.equal(server.form.revision_number, 1);
+    assert.ok(page.formCard().querySelector('[data-action="document-retry"]'));
+    assert.equal(page.isContinueOpen(), false);
+
+    server.api.putStudentDocumentDirect = async () => {};
+    server.application.step = 2;
+    const reloaded = await openPage(context, server, { storage: page.storage, isReload: true });
+    assert.equal(reloaded.state.step, 2);
+    assert.equal(reloaded.state.uploads[FORM_CODE].errorKey, 'reselectFile');
+    assert.equal(reloaded.isContinueOpen(), false);
+    reloaded.choose(reloaded.formCard().querySelector('input[type="file"]'), [await otherForm()]);
+    await reloaded.waitForUpload(1);
+    await waitFor('the open step', () => reloaded.isContinueOpen());
+    const again = await openPage(context, server, { storage: page.storage, isReload: true });
+    assert.equal(again.state.uploads[FORM_CODE], undefined);
+});
+
+test('a form that cannot be read changes no value but still replaces the document', async (context) => {
+    const { page, server } = await openSavedDraft(context);
+    page.click('residence-form-restart');
+    page.choose(page.find('[data-intake-input="gallery"]'), Array.from({ length: 4 }, (_, index) => photoFile(`${index}.jpg`)));
+    page.click('finish-photos');
+    await waitForPanel(page);
+    assert.equal(page.find('.residence-prefill-summary').textContent, TR.manualInfoPhoto);
+    assert.equal(page.field('first_name').value, 'AYLİN');
+    assert.deepEqual(server.patches, []);
+    page.submit();
+    await waitFor('step 2', () => page.state.step === 1);
+    assert.equal(page.state.isFormFileOutdated, true);
 });

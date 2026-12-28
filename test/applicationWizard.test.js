@@ -2711,6 +2711,7 @@ test('opening a new application scrolls to its fields only after the privacy not
         }, { startNewApplication: true });
         assert.deepEqual(targets, acknowledged ? [{ className: 'application-step-fields', block: 'start' }] : []);
         assert.ok(root.querySelector('.application-privacy-notice'), 'the notice stays on the page');
+        assert.ok(root.querySelector('.application-privacy-notice > .soft-details-box > [data-privacy-notice]'), 'and opens softly');
         assert.equal(document.activeElement, document.body, 'no field is focused, so no phone keyboard opens');
         document.dispatchEvent(new document.defaultView.Event('public:locale-changed'));
         assert.equal(targets.length, acknowledged ? 1 : 0, 'later re-renders never move the page');
@@ -2718,13 +2719,42 @@ test('opening a new application scrolls to its fields only after the privacy not
     }
 });
 
-test('the second step scrolls to its fields with focus on its heading, while an error keeps the focus on the error', async () => {
+test('every step after the first has one way back, beside its heading, and nothing below its main button', async () => {
+    const { document, root, state } = await createFingerprintWizard('registered', 'FP-A/42');
+    const targets = recordScrollTargets(document);
+    const readRow = () => {
+        const row = root.querySelector('.application-step-heading');
+        const wizard = root.querySelector('.application-wizard');
+        assert.equal(wizard.lastElementChild.className, 'application-step-fields', 'nothing follows the step');
+        assert.equal(root.querySelectorAll('[data-action="previous"]').length, state.step > 0 ? 1 : 0);
+        const next = row.nextElementSibling.className;
+        return { parts: [...row.children].map((element) => element.tagName), next };
+    };
+    assert.deepEqual(readRow(), { parts: ['BUTTON', 'H2'], next: 'application-step-fields' }, 'step 2');
+    await advanceWizardToReview(root, state);
+    assert.equal(state.step, 3);
+    assert.deepEqual(readRow(), { parts: ['BUTTON', 'H2'], next: 'application-step-bar' }, 'step 4');
+    for (const [step, target] of [[2, 'application-wizard'], [1, 'application-step-heading'], [0, 'application-step-heading']]) {
+        targets.length = 0;
+        const back = root.querySelector('[data-action="previous"]');
+        assert.equal(back.textContent, 'Geri');
+        assert.equal(back.type, 'button');
+        back.click();
+        assert.equal(state.step, step);
+        assert.equal(targets[0].className, target);
+        assert.equal(document.activeElement, root.querySelector('.application-step-heading h2'));
+    }
+    assert.deepEqual(readRow(), { parts: ['H2'], next: 'application-step-fields' }, 'step 1 has no way back');
+    document.defaultView.close();
+});
+
+test('the second step scrolls to its heading right above the fields and focuses it, while an error keeps the focus on the error', async () => {
     const { document, root, state, api } = await createFingerprintWizard('registered', 'FP-A/42');
     root.querySelector('[data-action="previous"]').click();
     const targets = recordScrollTargets(document);
     await submitWizard(root);
     assert.equal(state.step, 1);
-    assert.deepEqual(targets, [{ className: 'application-step-fields', block: 'start' }]);
+    assert.deepEqual(targets, [{ className: 'application-step-heading', block: 'start' }]);
     assert.equal(document.activeElement.tagName, 'H2');
 
     api.readCurrentStudentDocumentRequirements = async () => { throw Object.assign(new Error('Load failed.'), { code: 'SERVER_ERROR' }); };

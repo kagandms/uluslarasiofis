@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { JSDOM } from 'jsdom';
+import { PUBLIC_MESSAGES as APPLICATION_MESSAGES } from '../src/public/i18n/messages.js';
+import { RECOVERY_MESSAGES } from '../src/public/i18n/recovery-messages.js';
+import { showReferenceNumberNotice } from '../src/public/referenceNumberNotice.js';
 import { openPublicGuideModal } from '../src/public/publicGuideModal.js';
 
 function withDocument(run) {
@@ -111,4 +114,25 @@ test('public guide walks through the screenshot steps and localizes its labels',
         assert.equal(document.querySelector('.public-guide-figure img').getAttribute('src'), '/guide/en/iletisim.jpg');
         document.querySelector('.public-modal-close').click();
     });
+});
+
+test('a lost application number leads to the reminder on the home page, under the name it has there', async () => {
+    const guide = await readFile(new URL('../src/public/publicGuideModal.js', import.meta.url), 'utf8');
+    const readNotice = (locale) => {
+        const dom = new JSDOM('<!doctype html><body></body>');
+        showReferenceNumberNotice(dom.window.document, { referenceNumber: 'ITU-26-TEST', locale });
+        const text = [...dom.window.document.querySelectorAll('li')].at(-1).textContent;
+        dom.window.close();
+        return text;
+    };
+    const lines = guide.slice(guide.indexOf("image: 'devam-et'")).split('\n');
+    for (const [locale, { recoveryToggleAction: name }] of Object.entries(RECOVERY_MESSAGES)) {
+        const texts = [
+            APPLICATION_MESSAGES[locale].applicationAlreadyActive,
+            APPLICATION_MESSAGES[locale].passportIdentityAlreadyActive,
+            readNotice(locale),
+            lines.filter((line) => line.trim().startsWith(`${locale}: '`)).at(-1)
+        ];
+        for (const text of texts) assert.match(text, new RegExp(`[“«]${name.replace(/[()]/gu, '\\$&')}[”»]`, 'u'), locale);
+    }
 });

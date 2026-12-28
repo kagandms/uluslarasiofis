@@ -127,7 +127,8 @@
 }
 
 .residence-intake-example:not([open]) .residence-intake-example-close,
-.residence-intake-example[open] .residence-intake-example-open { display: none; }
+.residence-intake-example[data-closing] .residence-intake-example-close,
+.residence-intake-example[open]:not([data-closing]) .residence-intake-example-open { display: none; }
 
 .residence-intake-example-large {
     display: block;
@@ -473,6 +474,26 @@ body.is-residence-intake .residence-intake-example-small { width: 6.5rem; }
     /* The link keeps its name through aria-label; the logo is enough to see. */
     body.is-residence-intake .public-brand-copy { display: none; }
 }
+
+.residence-intake-differences {
+    display: grid;
+    gap: 0.35rem;
+    margin: 0;
+    padding: 0.75rem 0.9rem;
+    border: 1px solid #eed2a2;
+    border-radius: 0.55rem;
+    background: #fff5e5;
+    color: #60430e;
+    font-weight: 650;
+    line-height: 1.45;
+    list-style: none;
+    overflow-wrap: anywhere;
+}
+
+/* The upload screen and the step it fills replace each other at the pace of the screens inside, see softMotion.js. */
+.application-wizard.is-soft[data-animate="true"] > .application-step-heading,
+.application-wizard.is-soft[data-animate="true"] > section { animation: wizard-step-enter 300ms ease both; }
+.application-wizard.is-soft[data-animate="true"] #application-step-form { animation: none; }
 
 /* Step 1: check and complete */
 .residence-prefill-panel {

@@ -201,14 +201,15 @@ a { color: inherit; }
 .application-privacy-notice-gate { display: grid; gap: 1rem; max-width: 58rem; margin: 2rem auto; }
 .application-privacy-notice-gate h2 { margin: 0; color: var(--public-burgundy); font-size: 1.35rem; }
 .application-privacy-notice { border: 1px solid #d9b8c1; border-radius: 0.75rem; background: #fdf8f9; }
-.application-privacy-notice[open] { padding-bottom: 1rem; }
+/* One box that softMotion.js opens and closes; it holds the margins of its content. */
+.soft-details-box { display: flow-root; }
 .application-privacy-notice-summary { min-height: 3rem; padding: 0.75rem 1rem; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; cursor: pointer; list-style: none; color: var(--public-burgundy); font-size: 1.1rem; font-weight: 700; }
 .application-privacy-notice-summary::-webkit-details-marker { display: none; }
 .application-privacy-notice-summary::after { content: "▾"; flex-shrink: 0; font-size: 1.2rem; line-height: 1; transition: transform 160ms ease; }
-.application-privacy-notice[open] > .application-privacy-notice-summary::after { transform: rotate(180deg); }
+.application-privacy-notice[open]:not([data-closing]) > .application-privacy-notice-summary::after { transform: rotate(180deg); }
 .application-privacy-notice-summary:hover { background: #f8eef1; border-radius: 0.75rem; }
-.application-privacy-notice[open] > .application-privacy-notice-summary { border-bottom: 1px solid #e8d4da; border-radius: 0.75rem 0.75rem 0 0; }
-.application-privacy-notice[open] > .application-privacy-notice-content { margin: 0.75rem 1rem 0; }
+.application-privacy-notice[open]:not([data-closing]) > .application-privacy-notice-summary { box-shadow: inset 0 -1px #e8d4da; border-radius: 0.75rem 0.75rem 0 0; }
+.application-privacy-notice .application-privacy-notice-content { margin: 0.75rem 1rem 1rem; }
 .application-privacy-notice-summary:focus-visible { outline: 2px solid var(--public-burgundy); outline-offset: 2px; border-radius: 0.35rem; }
 .application-step-grid { display: grid; gap: 0.85rem; align-items: start; }
 @media (min-width: 40rem) {
@@ -226,15 +227,19 @@ a { color: inherit; }
 .application-progress li.is-complete { border-color: #3d7b58; color: #315f45; }
 .application-progress li.is-complete::before { content: "✓ "; font-weight: 700; color: #166534; }
 .application-wizard h2 { margin: 0; color: var(--public-burgundy); font-size: 1.35rem; }
+/* Back stands with the heading of its step: grey, unlike the outlined "home" link at the top of the page. */
+.application-step-heading { display: flex; align-items: center; gap: 0.5rem 0.9rem; }
+.application-step-heading h2 { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+.application-step-back { flex: 0 0 auto; gap: 0.4rem; min-width: 2.75rem; border: 1px solid #cbd0d8; }
+.application-step-back::before { content: "←"; content: "←" / ""; font-size: 1.05rem; line-height: 1; }
+html[dir="rtl"] .application-step-back::before { content: "→"; content: "→" / ""; }
 .application-step-form, #application-step-form { display: grid; gap: 1rem; }
 .application-form-field { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem 0.35rem; color: #343943; font-weight: 650; }
 .application-form-field > input, .application-form-field > select, .application-form-field > small, .application-form-field > .phone-field { flex: 0 0 100%; }
 .credentials-banner-important { margin: 0.5rem 0; padding: 0.6rem 0.8rem; border-left: 4px solid var(--public-burgundy); background: #fdf2f4; color: #5c0e26; font-weight: 700; line-height: 1.5; }
-.application-privacy-notice[open] > .application-privacy-notice-content { animation: notice-open 280ms cubic-bezier(0.16, 1, 0.3, 1) both; }
-@keyframes notice-open { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: translateY(0); } }
 .application-wizard[data-animate="true"] > #application-step-form,
 .application-wizard[data-animate="true"] > section { animation: wizard-slide-in 420ms cubic-bezier(0.16, 1, 0.3, 1) both; }
-.application-wizard[data-animate="true"] > h2 { animation: wizard-slide-in 360ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.application-wizard[data-animate="true"] > .application-step-heading { animation: wizard-slide-in 360ms cubic-bezier(0.16, 1, 0.3, 1) both; }
 @keyframes wizard-slide-in { from { opacity: 0; transform: translateX(28px); } to { opacity: 1; transform: translateX(0); } }
 .application-form-field input, .application-form-field select { width: 100%; min-height: 2.6rem; padding: 0.6rem 0.75rem; border: 1px solid #cbd0d8; border-radius: 0.55rem; background: #fff; color: inherit; font: inherit; transition: border-color 140ms ease, box-shadow 140ms ease; }
 .application-form-field input:focus-visible, .application-form-field select:focus-visible, .application-upload-control input:focus-visible, .application-button:focus-visible { outline: 2px solid var(--public-burgundy); outline-offset: 2px; }
@@ -1853,7 +1858,7 @@ html[dir="rtl"] .inquiry-section {
     overflow-wrap: anywhere;
 }
 
-/* Wizard "Devam et": as wide and tall as the "Geri" bar below it (owner feedback 2026-12-09). */
+/* Wizard "Devam et": one wide, tall bar at the end of the step (owner feedback 2026-12-09). */
 #application-step-form > button[type="submit"].application-button-primary {
     width: 100%;
     min-height: 3.25rem;

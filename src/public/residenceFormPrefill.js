@@ -1,5 +1,6 @@
 import { getResidenceFormPrefillMessages } from './i18n/residence-form-prefill-messages.js';
 import { PILOT_UX_MESSAGES } from './i18n/pilotUxMessages.js';
+import { enterSoftly, slideBox, softenDetails, waitForEntrance } from './softMotion.js';
 import { createTopi, ensureTopiStyles, setTopiState } from './topiMascot.js';
 
 const FORM_SITE_URL = 'https://e-ikamet.goc.gov.tr';
@@ -75,7 +76,7 @@ function applyLanguage(element, locale) {
 // --- Entry, photo and waiting screens -------------------------------------------------------------------------------
 
 function createFreshState() {
-    return { isChooserOpen: false, error: null, photos: [], read: null };
+    return { isChooserOpen: false, error: null, photos: [], read: null, mismatch: null };
 }
 
 /**
@@ -123,8 +124,10 @@ function stopUnwantedPhotoCheck(session) {
 /**
  * Checks new photos one after the other, so only one is decoded at a time. Like a read it belongs to the session, so a
  * language change neither stops nor repeats it. A check that fails or takes too long gives no warning.
+ * `ready` lets the photo screen come in first: a check holds the page for a moment.
  */
-function queuePhotoChecks(session, photos, checkPhoto, document) {
+function queuePhotoChecks(session, photos, checkPhoto, document, ready) {
+    session.photoChecks = session.photoChecks.then(() => ready);
     const isWanted = (photo) => session.photos.includes(photo) && !session.read;
     for (const photo of photos) {
         session.photoChecks = session.photoChecks.then(async () => {
@@ -265,6 +268,8 @@ function describeRead(session, now) {
  *   Reads a PDF. Further stages come while pictures are read, see `readResidenceFormPhotos`.
  * @param {(files: File[], options: object) => Promise<{ status: string }>} [options.readPhotos] Reads photos; without it they are only taken.
  * @param {(result: { source: 'pdf'|'photo', files: File[], outcome: object|null }) => void} options.onComplete Called once, when step 1 may open.
+ * @param {(result: { outcome: object|null }) => { label: string, saved: string, form: string }[]} [options.listDifferences] What shows
+ *   that the form is somebody else's; the student is then asked before `onComplete`.
  * @param {() => void} [options.onBack] Offers a way back to the details; given only when step 1 was open before.
  * @param {(file: File, options: { document: Document, signal: AbortSignal }) => Promise<{ isBlurred?: boolean }|'blurred'|null>} [options.checkPhoto]
  *   Looks at a new photo; by default `checkPhotoQuality`, on the device.
@@ -272,7 +277,7 @@ function describeRead(session, now) {
  * @param {() => number} [options.now] Running clock in milliseconds.
  * @returns {{ destroy: () => void }}
  */
-export function mountResidenceFormIntake(root, { locale, session, readForm, readPhotos, checkPhoto = checkPhotoOnDevice, onComplete, onBack = null, isTouchDevice, now = Date.now }) {
+export function mountResidenceFormIntake(root, { locale, session, readForm, readPhotos, checkPhoto = checkPhotoOnDevice, onComplete, listDifferences = () => [], onBack = null, isTouchDevice, now = Date.now }) {
     const document = root.ownerDocument;
     const view = document.defaultView;
     const messages = getResidenceFormPrefillMessages(locale);
@@ -284,6 +289,8 @@ export function mountResidenceFormIntake(root, { locale, session, readForm, read
     let replacedPhoto = null;
     let waiting = null;
     let isOver = false;
+    let shownScreen = null;
+    let backButton = null;
 
     const container = createElement(document, 'section', 'residence-intake');
     applyLanguage(container, locale);
@@ -344,7 +351,7 @@ export function mountResidenceFormIntake(root, { locale, session, readForm, read
         details.append(summary, createImage(document, {
             src: EXAMPLE_LARGE_URL, alt: messages.exampleLargeAlt, width: 1241, height: 1754, className: 'residence-intake-example-large'
         }));
-        return details;
+        return softenDetails(details);
     }
 
     function createPhotoButtons() {
@@ -378,7 +385,7 @@ export function mountResidenceFormIntake(root, { locale, session, readForm, read
             createElement(document, 'p', '', messages.noFormText),
             link
         );
-        return details;
+        return softenDetails(details);
     }
 
     function renderEntry() {
@@ -494,6 +501,26 @@ export function mountResidenceFormIntake(root, { locale, session, readForm, read
         screen.replaceChildren(title, bubble, topi, bar, estimate, actions);
     }
 
+    /** The form is read, but it seems to be another student's: nothing is taken over before the student says so. */
+    function renderMismatch() {
+        const text = createElement(document, 'p', 'residence-intake-intro', messages.mismatchText);
+        text.id = 'residence-intake-mismatch';
+        const title = createTitle(messages.mismatchTitle);
+        title.setAttribute('aria-describedby', text.id);
+        const list = createElement(document, 'ul', 'residence-intake-differences');
+        for (const { label, saved, form } of listDifferences(session.mismatch)) {
+            const item = document.createElement('li');
+            item.append(`${label}: `, createElement(document, 'bdi', '', saved), ' ≠ ', createElement(document, 'bdi', '', form));
+            list.append(item);
+        }
+        const actions = createElement(document, 'div', 'residence-intake-actions');
+        actions.append(
+            createActionButton(document, 'back', messages.backToDetails, 'primary'),
+            createActionButton(document, 'accept-form', messages.mismatchContinue)
+        );
+        screen.replaceChildren(title, list, text, actions);
+    }
+
     /** Rewrites a text only when it changed, so a screen reader does not repeat it. */
     function setText(element, text) {
         if (element.textContent !== text) element.textContent = text;
@@ -534,6 +561,7 @@ export function mountResidenceFormIntake(root, { locale, session, readForm, read
         if (waiting.actions.querySelector('[data-action="write"]')) return;
         const write = createActionButton(document, 'write', messages.writeAction, 'primary');
         waiting.actions.prepend(write);
+        enterSoftly(write);
         if (shouldFocus) write.focus();
     }
 
@@ -545,10 +573,19 @@ export function mountResidenceFormIntake(root, { locale, session, readForm, read
 
     function complete() {
         const { source, files, outcome } = session.read;
-        isOver = true;
+        const result = { source, files, outcome };
         view.clearTimeout(timer);
         Object.assign(session, createFreshState());
-        onComplete({ source, files, outcome });
+        if (listDifferences(result).length) {
+            session.mismatch = result;
+            render('.residence-intake-title');
+        } else finish(result);
+    }
+
+    function finish(result) {
+        isOver = true;
+        Object.assign(session, createFreshState());
+        onComplete(result);
     }
 
     function updateWaiting({ shouldFocus = true } = {}) {
@@ -600,6 +637,8 @@ export function mountResidenceFormIntake(root, { locale, session, readForm, read
         if (session.read) {
             renderWaiting();
             updateWaiting({ shouldFocus: Boolean(focusSelector) });
+        } else if (session.mismatch) {
+            renderMismatch();
         } else if (session.photos.length > 0) {
             renderPhotos();
         } else {
@@ -607,6 +646,12 @@ export function mountResidenceFormIntake(root, { locale, session, readForm, read
         }
         releasePhotoUrls((photo) => !session.read && session.photos.includes(photo));
         if (focusSelector && !isOver) screen.querySelector(focusSelector)?.focus();
+        // Only another screen comes in softly: not the first one, and not the same one with a new photo or an error.
+        const current = session.read ? 'waiting' : session.mismatch ? 'mismatch' : session.photos.length > 0 ? 'photos' : 'entry';
+        if (shownScreen && shownScreen !== current) enterSoftly(screen);
+        // That screen has the way back beside its other answer.
+        if (backButton) backButton.hidden = current === 'mismatch';
+        shownScreen = current;
     }
 
     function showError(key, values = {}) {
@@ -629,18 +674,18 @@ export function mountResidenceFormIntake(root, { locale, session, readForm, read
         const free = PAGE_COUNT - session.photos.length;
         session.photos.push(...added.slice(0, free));
         stopUnwantedPhotoCheck(session);
-        queuePhotoChecks(session, candidates.filter((photo) => session.photos.includes(photo)), checkPhoto, document);
         if (isTooLarge) showError('errorPhotoTooLarge', { limit: MAX_PHOTO_MB });
         else if (added.length > free) showError('errorTooManyPhotos', { limit: PAGE_COUNT });
         else {
             session.error = null;
             render(session.photos.length < MIN_PHOTOS ? '.residence-intake-title' : '[data-action="finish-photos"]');
         }
+        queuePhotoChecks(session, candidates.filter((photo) => session.photos.includes(photo)), checkPhoto, document, waitForEntrance(screen));
     }
 
     function handleFiles(files, kind) {
         // A cancelled picker changes nothing; a file that arrives during a read belongs to an abandoned picker.
-        if (files.length === 0 || isOver || session.read) return;
+        if (files.length === 0 || isOver || session.read || session.mismatch) return;
         const [first] = files;
         if (files.length === 1 && isPdf(first)) {
             if (first.size > MAX_PDF_MB * BYTES_PER_MB) showError('errorPdfTooLarge', { limit: MAX_PDF_MB });
@@ -663,9 +708,12 @@ export function mountResidenceFormIntake(root, { locale, session, readForm, read
             session.isChooserOpen = !session.isChooserOpen;
             button.setAttribute('aria-expanded', String(session.isChooserOpen));
             const options = screen.querySelector('#residence-intake-options');
-            options.hidden = !session.isChooserOpen;
-            // On a short screen the options open below the edge; moves only as far as needed.
-            if (session.isChooserOpen) options.scrollIntoView?.({ block: 'nearest' });
+            slideBox(options, session.isChooserOpen, {
+                control: button,
+                setShown(isShown) { options.hidden = !isShown; },
+                // On a short screen the options open below the edge; moves only as far as needed.
+                shouldFollow: true
+            });
         },
         'choose-pdf': () => pick('pdf'),
         'choose-camera': () => pick('camera'),
@@ -700,6 +748,7 @@ export function mountResidenceFormIntake(root, { locale, session, readForm, read
             render('[data-action="toggle-chooser"]');
         },
         write: complete,
+        'accept-form': () => finish(session.mismatch),
         back() {
             isOver = true;
             view.clearTimeout(timer);
@@ -734,9 +783,9 @@ export function mountResidenceFormIntake(root, { locale, session, readForm, read
     session.onPhotoWarning = showPhotoWarning;
     container.append(screen, photoCount, photoNotice, ...Object.values(inputs));
     if (onBack) {
-        const back = createActionButton(document, 'back', messages.backToDetails);
-        back.classList.add('residence-intake-back');
-        container.append(back);
+        backButton = createActionButton(document, 'back', messages.backToDetails);
+        backButton.classList.add('residence-intake-back');
+        container.append(backButton);
     }
     root.replaceChildren(container);
     render();
@@ -814,7 +863,8 @@ function createFormNotices(document, locale, { isExpired, isNearDeadline }) {
     return [createElement(document, 'p', 'residence-prefill-warning', (PILOT_UX_MESSAGES[locale] || PILOT_UX_MESSAGES.tr)[key])];
 }
 
-function readSummaryText(messages, filled, missing) {
+function readSummaryText(messages, filled, missing, changed = null) {
+    if (changed !== null) return format(changed ? messages.summaryReplaced : messages.summaryUnchanged, { changed });
     const values = { total: filled + missing, filled, missing };
     if (missing === 0) return format(messages.summaryAll, values);
     return format(filled === 0 ? messages.summaryNone : messages.summarySome, values);
@@ -845,6 +895,18 @@ function createPrefillPanel(document, { locale, messages, prefill, summary }) {
     actions.append(createActionButton(document, 'residence-form-restart', isRead ? messages.restartWithOther : messages.restartWithPdf));
     panel.append(actions);
     return panel;
+}
+
+/**
+ * The way to another form in the first step of a saved draft.
+ * @param {HTMLFormElement} form Result of the wizard's `createContactStep`.
+ * @param {string} locale
+ */
+export function addReplaceFormAction(form, locale) {
+    const document = form.ownerDocument;
+    const actions = createElement(document, 'div', 'residence-prefill-actions');
+    actions.append(createActionButton(document, 'residence-form-restart', getResidenceFormPrefillMessages(locale).restartWithOther));
+    form.prepend(actions);
 }
 
 function createFieldGroup(document, id, title, names, context) {
@@ -890,6 +952,7 @@ function createFieldGroup(document, id, title, names, context) {
  * @param {{ missing: string[], filled: string[] }} options.prefill.order Fixed grouping, so a field does not move while it is typed in.
  * @param {string} [options.prefill.fullName]
  * @param {boolean} [options.prefill.hasFile] False after a reload: the file itself is never stored, so it cannot be shown.
+ * @param {number|null} [options.prefill.changedCount] Set when the form replaces the details of a saved draft.
  * @param {boolean} [options.prefill.isExpired]
  * @param {boolean} [options.prefill.isNearDeadline]
  */
@@ -902,7 +965,7 @@ export function applyPrefillToContactForm(form, { locale, prefill }) {
         return;
     }
     const { missing, filled } = prefill.order;
-    const panel = createPrefillPanel(document, { locale, messages, prefill, summary: readSummaryText(messages, filled.length, missing.length) });
+    const panel = createPrefillPanel(document, { locale, messages, prefill, summary: readSummaryText(messages, filled.length, missing.length, prefill.changedCount) });
     const context = { form, locale, messages, prefill };
     const groups = [];
     if (missing.length) groups.push(createFieldGroup(document, 'missing', messages.groupMissing, missing, context));

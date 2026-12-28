@@ -133,6 +133,44 @@ export function mergeResidenceForm({ previous = null, values = {}, source, field
 }
 
 /**
+ * Puts another form over the details of a saved draft. Every value of the form wins, a value it does not have stays as
+ * saved; nothing is sent from here.
+ * @param {{ saved: object, previous?: object|null, values?: object, source: string, fields?: object|null, dotCertainFields?: string[], locale: string }} input
+ *   `saved` is the application on the server; `previous` belongs to a form that was chosen but never saved.
+ * @returns {{ prefill: object, values: object }} As `mergeResidenceForm`; `applied` are the changed fields, `unchanged` the others the form has.
+ */
+export function mergeReplacementForm({ saved, previous = null, values = {}, source, fields = null, dotCertainFields = [], locale }) {
+    const names = [...PREFILL_FIELD_NAMES, ...LATER_FIELD_NAMES];
+    const base = { ...values };
+    for (const name of names) {
+        if (!previous?.applied.includes(name) || !isSameValue(name, base, previous.values)) continue;
+        writeValue(name, base, saved[name] ?? '');
+        if (name === 'fingerprint_code') base.fingerprint_status = saved.fingerprint_status ?? null;
+    }
+    const empty = Object.fromEntries(names.map((name) => [name, '']));
+    const { prefill } = mergeResidenceForm({ values: empty, source, fields, dotCertainFields, locale });
+    const unchanged = prefill.applied.filter((name) => isSameValue(name, saved, prefill.values));
+    prefill.applied.filter((name) => !isSameValue(name, base, prefill.values))
+        .forEach((name) => writeValue(name, base, prefill.values[name]));
+    return {
+        prefill: { ...prefill, applied: prefill.applied.filter((name) => !unchanged.includes(name)), unchanged, order: groupFields(base) },
+        values: { ...base, contact_acknowledgement_accepted: false }
+    };
+}
+
+const normalizeIdentity = (value) => String(value ?? '').replace(/[\s-]/gu, '').toLocaleUpperCase('en');
+
+/**
+ * Whether a form belongs to somebody else than the saved application.
+ * @returns {{ name: 'student_number'|'passport_number', saved: string, form: string }[]} The numbers that differ.
+ */
+export function listIdentityDifferences(saved, fields) {
+    return ['student_number', 'passport_number']
+        .map((name) => ({ name, saved: String(saved[name] ?? '').trim(), form: String(fields?.[name] ?? '').trim() }))
+        .filter((entry) => entry.saved && entry.form && normalizeIdentity(entry.saved) !== normalizeIdentity(entry.form));
+}
+
+/**
  * @param {object} prefill See `mergeResidenceForm`.
  * @param {string} name
  * @param {object} values Current step values.
@@ -141,7 +179,8 @@ export function mergeResidenceForm({ previous = null, values = {}, source, field
 export function readPrefillState(prefill, name, values) {
     if (readCurrent(name, values) === '') return 'empty';
     if (!prefill.values[name]) return 'typed';
-    if (isSameValue(name, values, prefill.values)) return 'form';
+    // What the form only repeats was already saved, so it needs no mark.
+    if (isSameValue(name, values, prefill.values)) return prefill.unchanged?.includes(name) ? 'typed' : 'form';
     return prefill.applied.includes(name) ? 'edited' : 'typed';
 }
 
@@ -182,7 +221,7 @@ export function describePrefill(prefill, values, { applicationTypeLabel, hasFile
     const fields = Object.fromEntries(PREFILL_FIELD_NAMES.map((name) => {
         const state = readPrefillState(prefill, name, values);
         const comparison = readComparison(prefill, name);
-        if (state !== 'typed' || !prefill.values[name]) return [name, { state, comparison }];
+        if (state !== 'typed' || !prefill.values[name] || isSameValue(name, values, prefill.values)) return [name, { state, comparison }];
         return [name, { state, comparison, suggestion: name === 'application_type' ? applicationTypeLabel : readShown(name, prefill.values) }];
     }));
     const ageKeys = checkResidenceFormAge(prefill.values.residence_application_date || null, now);
@@ -193,6 +232,7 @@ export function describePrefill(prefill, values, { applicationTypeLabel, hasFile
         order: prefill.order,
         fullName: `${prefill.values.first_name} ${prefill.values.last_name}`.trim(),
         hasFile,
+        changedCount: prefill.unchanged ? PREFILL_FIELD_NAMES.filter((name) => prefill.applied.includes(name)).length : null,
         isExpired: ageKeys.includes('residenceFormExpired'),
         isNearDeadline: ageKeys.includes('residenceFormNearDeadline')
     };

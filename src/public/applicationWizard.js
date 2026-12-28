@@ -15,6 +15,7 @@ import { createDocumentCard, createDocumentPreviewLink, openRequirementDocumentC
 import { createApplicationPdfDownloadControl } from '../ui/applicationPdfDownloadControl.js';
 import { createApplicationRatingSection } from './applicationRating.js';
 import { mountBulkDocumentDrop } from './bulkDocumentDrop.js';
+import { softenDetails } from './softMotion.js';
 import { HOME_TRANSITION_MESSAGES, scheduleStepWaitOverlay, showStepWaitOverlay } from './stepWaitOverlay.js';
 import {
     createBulkDocumentPreviewOpener,
@@ -23,6 +24,7 @@ import {
 } from './bulkDocumentText.js';
 import { RESIDENCE_FORM_CODE } from '../shared/residenceFormCheck.js';
 import {
+    addReplaceFormAction,
     applyPrefillToContactForm,
     createFingerprintCodeHelp,
     createFormPreviewDialog,
@@ -37,6 +39,8 @@ import {
 } from './residenceFormPrefill.js';
 import {
     describePrefill,
+    listIdentityDifferences,
+    mergeReplacementForm,
     mergeResidenceForm,
     notePrefillMatches,
     readComparison,
@@ -635,10 +639,48 @@ function updateContactContinueButton(root) {
 
 /** Step 1 after the form upload. Once the draft exists on the server, the step works as it always did. */
 function isPrefillStep(state) {
-    return Boolean(state.residenceForm && !state.application && state.step === 0);
+    return Boolean(state.residenceForm && state.step === 0 && (!state.application || isReplacementPending(state)));
+}
+
+/** A saved draft whose student chose another form: its values are only on the screen until "Continue". */
+function isReplacementPending(state) {
+    return Boolean(state.application && state.residenceForm?.isReplacement && !state.residenceForm.isSaved);
+}
+
+function canReplaceForm(state) {
+    return state.application?.status === 'draft' && state.step === 0;
+}
+
+const REPLACEMENT_KEY_PREFIX = 'residence_form_replacement:';
+
+/**
+ * Remembers that the details of a new form are saved while the old file is still among the documents. The file itself is
+ * never stored, so after a reload the student has to choose it again instead of sending the old one unnoticed.
+ */
+function markFormReplacement(view, application, isOpen) {
+    try {
+        const key = `${REPLACEMENT_KEY_PREFIX}${application.id}`;
+        if (isOpen) getDraftStorage(view)?.setItem(key, '1');
+        else getDraftStorage(view)?.removeItem(key);
+    } catch {
+        // Without a storage the mark lasts as long as the page.
+    }
+}
+
+function restoreFormReplacement(view, state) {
+    try {
+        state.isFormFileOutdated = getDraftStorage(view)?.getItem(`${REPLACEMENT_KEY_PREFIX}${state.application.id}`) === '1';
+    } catch {
+        state.isFormFileOutdated = false;
+    }
+    if (!state.isFormFileOutdated) return;
+    state.uploads[RESIDENCE_FORM_CODE] = {
+        state: 'failed_upload', progress: 0, file: null, intentId: null, abortController: null, errorKey: 'reselectFile'
+    };
 }
 
 function isResidenceFormIntakeOpen(state) {
+    if (canReplaceForm(state)) return state.isIntakeReopened;
     return state.isNewApplicationIntake && !state.application && state.step === 0 && !state.skipResidenceFormIntake
         && (!state.residenceForm || state.isIntakeReopened);
 }
@@ -686,16 +728,25 @@ function mountIntake(root, state, mountPoint) {
             const { readResidenceFormPhotos } = await import('./residenceFormPhotoReader.js');
             return readResidenceFormPhotos(files, { ...options, document });
         },
-        onBack: state.residenceForm ? () => {
+        listDifferences: ({ outcome }) => (state.application ? listIdentityDifferences(state.application, outcome?.fields) : [])
+            .map(({ name, saved, form }) => ({
+                label: readMessages(document)[name === 'student_number' ? 'studentNumber' : 'passportNumber'], saved, form
+            })),
+        onBack: state.residenceForm || state.application ? () => {
             state.isIntakeReopened = false;
+            state._animateNextRender = true;
             renderWizard(root, state);
             root.querySelector('[data-action="residence-form-restart"]')?.focus({ preventScroll: true });
         } : null,
         onComplete: ({ source, files, outcome }) => {
+            if (state.application) {
+                void takeReplacementForm(root, state, { source, files, outcome });
+                return;
+            }
             const { prefill, values } = mergeResidenceForm({
                 previous: state.residenceForm?.prefill,
                 values: state.formValues || {},
-                source: outcome?.status === 'filled' ? outcome.source ?? source : (source === 'pdf' ? 'unreadable' : source),
+                source: readPrefillSource(source, outcome),
                 fields: outcome?.fields,
                 dotCertainFields: outcome?.dotCertainFields,
                 locale: readActiveLocale(document)
@@ -711,9 +762,48 @@ function mountIntake(root, state, mountPoint) {
             state.errorRequestId = null;
             saveContactDraftFields(document.defaultView, values, prefill);
             state._focusPrefill = true;
+            state._animateNextRender = true;
             renderWizard(root, state);
         }
     });
+}
+
+function readPrefillSource(source, outcome) {
+    return outcome?.status === 'filled' ? outcome.source ?? source : (source === 'pdf' ? 'unreadable' : source);
+}
+
+/** Shows the values of another form over a saved draft. Nothing is sent before the student continues. */
+async function takeReplacementForm(root, state, { source, files, outcome }) {
+    const document = root.ownerDocument;
+    // What was typed before the form was chosen; when it cannot be saved it stays on the screen like the new values.
+    if (!await state.autosave.flush()) resetAutosave(root, state);
+    if (!state.isIntakeReopened) return;
+    const { prefill, values } = mergeReplacementForm({
+        saved: state.application,
+        previous: isReplacementPending(state) ? state.residenceForm.prefill : null,
+        values: { ...state.application, ...(state.formValues || {}) },
+        source: readPrefillSource(source, outcome),
+        fields: outcome?.fields,
+        dotCertainFields: outcome?.dotCertainFields,
+        locale: readActiveLocale(document)
+    });
+    values.is_under_18 = deriveUnder18(values.date_of_birth, values.residence_application_date) ?? values.is_under_18;
+    state.formValues = values;
+    state.residenceForm = { prefill, files, isReplacement: true, isSaved: false };
+    state.isIntakeReopened = false;
+    state.errorKey = null;
+    state.errorRequestId = null;
+    state.saveStatus = 'unsaved';
+    state._focusPrefill = true;
+    state._animateNextRender = true;
+    renderWizard(root, state);
+}
+
+/** Forgets values that could not be sent, so they never go out later without the student. */
+function resetAutosave(root, state) {
+    state.autosave.dispose();
+    state.autosave = createAutosave(state, state.api, root);
+    state.autosaveDuplicate = false;
 }
 
 function focusPrefilledStep(root, state, stage) {
@@ -1088,7 +1178,7 @@ export function calculateDocumentReadiness(requirements, uploads = {}, deleting 
 
 /** An uploaded residence form with missing or unknown pages does not count as uploaded. */
 function readBlockedDocuments(state) {
-    return { [RESIDENCE_FORM_CODE]: state.formUpload?.describe('tr').isBlocking === true };
+    return { [RESIDENCE_FORM_CODE]: state.isFormFileOutdated || state.formUpload?.describe('tr').isBlocking === true };
 }
 
 function readPendingDetail(document, state, code) {
@@ -1531,6 +1621,19 @@ function updateSaveStatus(root, state) {
     if (state.saveStatus !== 'failed' || !state.application) status.querySelector('[data-action="autosave-retry"]')?.remove();
 }
 
+/** The heading of the step with the way back beside it, so nobody has to go to the end of the page for it. */
+function createStepHeading(document, state, messages) {
+    const row = document.createElement('div');
+    row.className = 'application-step-heading';
+    if (state.step > 0) {
+        row.append(createButton(document, messages, 'previous', 'previous', 'application-button application-button-secondary application-step-back'));
+    }
+    const heading = createTranslatedElement(document, 'h2', STEP_KEYS[state.step], messages[STEP_KEYS[state.step]]);
+    heading.tabIndex = -1;
+    row.append(heading);
+    return { row, heading };
+}
+
 function createProgress(document, step) {
     const container = document.createElement('div');
     container.className = 'application-step-bar';
@@ -1580,7 +1683,7 @@ function createPrivacyNoticeDisclosure(document, state) {
     article.dir = locale === 'ar' ? 'rtl' : 'auto';
     article.textContent = noticeText;
     section.append(article);
-    return section;
+    return softenDetails(section);
 }
 
 /** Marks filled, valid, unfocused fields so CSS can show them in green once the applicant moves on. */
@@ -1803,22 +1906,25 @@ function renderWizard(root, state) {
         state._animateNextRender = false;
     }
     const isIntake = isResidenceFormIntakeOpen(state);
+    if (isIntake || isPrefillStep(state)) panel.classList.add('is-soft');
     // The upload screen must fit a phone: the parts above it are drawn compactly.
     document.body.classList.toggle('is-residence-intake', isIntake);
-    const heading = createTranslatedElement(document, 'h2', STEP_KEYS[state.step], messages[STEP_KEYS[state.step]]);
-    heading.tabIndex = -1;
+    const { row: headingRow, heading } = createStepHeading(document, state, messages);
+    // A form step opens at its fields, a later one at its progress; the heading row is the first thing seen in both.
+    const isFormStep = state.step <= 1;
     if (state.isNewApplicationIntake && !state.application && !isIntake) {
         panel.append(createPrivacyNoticeDisclosure(document, state));
     }
+    if (!isFormStep) panel.append(headingRow);
     panel.append(createProgress(document, state.step));
-    // The upload screen has its own heading.
-    if (!isIntake) panel.append(heading);
-    panel.append(createSaveStatus(document, state));
+    if (!isIntake || !state.application) panel.append(createSaveStatus(document, state));
     const referenceNumber = state.application?.reference_number || state.application?.access_credentials?.reference_number;
     if (state.application && state.application.status === 'draft' && referenceNumber) {
         if (!state.application.reference_number) state.application.reference_number = referenceNumber;
-        panel.append(createReferenceBanner(document, state, messages));
+        if (!isIntake) panel.append(createReferenceBanner(document, state, messages));
     }
+    // The upload screen has its own heading.
+    if (isFormStep && !isIntake) panel.append(headingRow);
     let errorElement = null;
     if (state.errorKey) {
         errorElement = createTranslatedElement(document, 'p', state.errorKey, messages[state.errorKey]);
@@ -1840,14 +1946,13 @@ function renderWizard(root, state) {
     if (state.step === 0 && !isIntake) {
         stage.append(isPrefillStep(state) ? createPrefilledContactStep(document, state)
             : createContactStep(document, state.application, state.formValues));
+        if (canReplaceForm(state) && !isPrefillStep(state)) addReplaceFormAction(stage.firstElementChild, readActiveLocale(document));
     }
     if (state.step === 1) stage.append(createResidenceStep(document, state.application, state.formValues));
     if (state.step === 2) stage.append(createDocumentsStep(document, state));
     if (state.step === 3) stage.append(createReviewStep(document, state));
     panel.append(stage);
-    if (isIntake) panel.append(createPrivacyNoticeDisclosure(document, state));
-    // Back sits below the Continue button inside the step.
-    if (state.step > 0 && !['submitted', 'under_review'].includes(state.application?.status)) panel.append(createButton(document, messages, 'previous', 'previous'));
+    if (isIntake && !state.application) panel.append(createPrivacyNoticeDisclosure(document, state));
     root.replaceChildren(panel);
     if (isIntake) mountIntake(root, state, stage);
     syncFingerprintCodeBadge(root, state);
@@ -1867,12 +1972,11 @@ function renderWizard(root, state) {
         focusPrefilledStep(root, state, stage);
     } else if (state._focusStepHeading) {
         (isIntake ? stage.querySelector('.residence-intake-title') : heading)?.focus({ preventScroll: true });
-        // The two form steps start at their fields; later steps start at the step itself. Focus stays on the
-        // heading, so no phone keyboard opens and Tab still leads into the fields.
-        if (!scrollToStart(state.step <= 1 ? stage : panel)) { document.documentElement.scrollTop = 0; document.body.scrollTop = 0; }
+        // Focus stays on the heading, so no phone keyboard opens and Tab still leads into the fields.
+        if (!scrollToStart(isIntake ? stage : isFormStep ? headingRow : panel)) { document.documentElement.scrollTop = 0; document.body.scrollTop = 0; }
         state._focusStepHeading = false;
     } else if (state._isFirstRender && !isIntake && canScrollToFieldsOnOpen(root, state)) {
-        scrollToStart(stage);
+        scrollToStart(state.step === 0 ? stage : headingRow);
     } else if (capturedActiveControl) {
         restoreActiveControl(root, capturedActiveControl);
     }
@@ -1902,7 +2006,10 @@ function takeResidenceFormForUpload(state) {
     if (!files || state.step !== 2 || state.application?.status !== 'draft') return null;
     const requirement = state.requirements.find(({ code }) => code === RESIDENCE_FORM_CODE);
     if (!requirement) return null;
+    // An upload that is still running ends first; `uploadResidenceForm` then asks again.
+    if (state.residenceForm.isReplacement && ['preparing', 'uploading', 'verifying'].includes(state.uploads[RESIDENCE_FORM_CODE]?.state)) return null;
     state.residenceForm.files = null;
+    if (state.residenceForm.isReplacement) return files;
     if (requirement.upload_status === 'finalized' || state.uploads[RESIDENCE_FORM_CODE]) return null;
     return files;
 }
@@ -2184,6 +2291,24 @@ function createAutosaveValuesFromApplication(application) {
     });
 }
 
+/**
+ * The server saves a new student number before it looks at the other values. When it then refuses those, the draft would
+ * keep the number of another student and a version this page does not know.
+ */
+async function undoNumberOfRejectedSave(state, api, saveFn, patch, error) {
+    const previousNumber = state.application?.student_number;
+    if (!patch.student_number || !previousNumber || Object.keys(patch).length < 2
+        || !['PASSPORT_IDENTITY_ALREADY_ACTIVE', 'APPLICATION_TYPE_CHANGE_BLOCKED', 'VALIDATION_ERROR'].includes(error.code)) return;
+    try {
+        let current = await api.readCurrentApplication();
+        if (current.student_number !== patch.student_number.trim()) return;
+        current = await saveFn({ student_number: previousNumber, lock_version: current.lock_version });
+        state.application = { ...state.application, lock_version: current.lock_version };
+    } catch {
+        // The next save then reports that the application changed.
+    }
+}
+
 function createAutosave(state, api, root) {
     const save = async (patch) => {
         const payload = {
@@ -2191,7 +2316,13 @@ function createAutosave(state, api, root) {
             lock_version: state.application?.lock_version
         };
         const saveFn = api.autosaveCurrentApplication || api.updateCurrentApplication;
-        const application = await saveFn(payload);
+        let application;
+        try {
+            application = await saveFn(payload);
+        } catch (error) {
+            await undoNumberOfRejectedSave(state, api, saveFn, patch, error);
+            throw error;
+        }
         state.application = { ...state.application, lock_version: application.lock_version };
         return application;
     };
@@ -2254,6 +2385,7 @@ function createContactDraft(fields, privacyNoticeVersion) {
 function scheduleCurrentFields(root, state) {
     if (!state.autosave) return;
     state.formValues = readVisibleFields(root, { ...(state.application || {}), ...(state.formValues || {}) });
+    if (isReplacementPending(state)) return;
     state.autosave.schedule(buildAutosaveValues(state.formValues));
 }
 
@@ -2307,7 +2439,7 @@ async function refreshRequirements(state, api) {
 }
 
 async function persistRequirementSelection(root, state, api) {
-    if (!state.application || !state.autosave) return;
+    if (!state.application || !state.autosave || isReplacementPending(state)) return;
     if (!await state.autosave.flush()) return;
     try {
         await refreshRequirements(state, api);
@@ -2324,6 +2456,10 @@ async function finalizeTask(code, task, state, api, root) {
         await refreshRequirements(state, api);
         task.state = 'complete';
         if (task.preparedForm) state.formUpload.commit(task.preparedForm);
+        if (code === RESIDENCE_FORM_CODE) {
+            state.isFormFileOutdated = false;
+            markFormReplacement(root.ownerDocument.defaultView, state.application, false);
+        }
         task.file = null;
         task.intentId = null;
         updateDocumentCard(root, state, code);
@@ -2454,7 +2590,8 @@ async function uploadResidenceForm(root, state, api, files, mode) {
     updateDocumentCard(root, state, code);
     let prepared;
     try {
-        prepared = await state.formUpload.prepare(files, mode);
+        // The pages of two different forms never become one document.
+        prepared = await state.formUpload.prepare(files, state.isFormFileOutdated ? 'replace' : mode);
     } catch (error) {
         task.isComposing = false;
         task.state = 'failed_upload';
@@ -2467,7 +2604,8 @@ async function uploadResidenceForm(root, state, api, files, mode) {
     task.file = prepared.file;
     task.preparedForm = prepared;
     await runUploadTask(code, task, state, api, root);
-    return task;
+    const nextFiles = takeResidenceFormForUpload(state);
+    return nextFiles ? uploadResidenceForm(root, state, api, nextFiles, 'auto') : task;
 }
 
 /** One picture or PDF of page 1, the page with the handwritten code. */
@@ -2598,6 +2736,11 @@ async function saveStep(root, state, api) {
             if (!await state.autosave.flush()) {
                 throw state.autosaveError || Object.assign(new Error('Autosave failed.'), { code: 'AUTOSAVE_FAILED' });
             }
+            if (isReplacementPending(state)) {
+                state.residenceForm.isSaved = true;
+                state.isFormFileOutdated = true;
+                markFormReplacement(root.ownerDocument.defaultView, state.application, true);
+            }
         }
         if (state.step === 0 && !state.application.contact_acknowledgement?.accepted_current) {
             failureStage = 'contact_acknowledgement';
@@ -2647,6 +2790,10 @@ async function saveStep(root, state, api) {
         state.errorKey = createErrorKey(error, fallbackKey);
         state.errorRequestId = readSafeRequestId(error.requestId);
         if (!state.application && state.step === 0 && !readDuplicateGuidanceKey(error)) state.saveStatus = 'failed';
+        if (isReplacementPending(state)) {
+            resetAutosave(root, state);
+            state.saveStatus = 'unsaved';
+        }
         state._focusError = true;
         if (error.code === 'DECLARATION_VERSION_CONFLICT') {
             try {
@@ -2713,17 +2860,19 @@ async function handleWizardClick(root, state, api, event) {
         renderWizard(root, state);
     }
     if (button.dataset.action === 'residence-form-show') openResidenceFormPreview(root, state);
-    if (button.dataset.action === 'residence-form-restart' && isPrefillStep(state)) {
-        state.formValues = readVisibleFields(root, state.formValues || {});
+    if (button.dataset.action === 'residence-form-restart' && !state.isAdvancing && (isPrefillStep(state) || canReplaceForm(state))) {
+        state.formValues = readVisibleFields(root, { ...(state.application || {}), ...(state.formValues || {}) });
+        if (state.application) state.errorKey = null;
         state.isIntakeReopened = true;
         state._focusStepHeading = true;
+        state._animateNextRender = true;
         renderWizard(root, state);
     }
     if (button.dataset.action === 'use-form-value' && isPrefillStep(state)) {
         state.formValues = readVisibleFields(root, state.formValues || {});
         useFormValue(state.residenceForm.prefill, button.dataset.field, state.formValues);
         state.formValues.is_under_18 = deriveUnder18(state.formValues.date_of_birth, state.formValues.residence_application_date);
-        saveContactDraftFields(root.ownerDocument.defaultView, state.formValues, state.residenceForm.prefill);
+        if (!state.application) saveContactDraftFields(root.ownerDocument.defaultView, state.formValues, state.residenceForm.prefill);
         renderWizard(root, state);
         focusFirstPrefillField(root.querySelector('#application-step-form'), [button.dataset.field], { preventScroll: true });
     }
@@ -2846,6 +2995,7 @@ function handleWizardInput(root, state, api, event) {
         state.formValues = readVisibleFields(root, { ...(state.application || {}), ...(state.formValues || {}) });
         syncUnder18Field(root, state.formValues);
         if (state.application && state.autosave) scheduleCurrentFields(root, state);
+        if (isReplacementPending(state)) syncPrefillUi(root, state);
         if (!state.application) {
             // Sunucu taslağı yalnızca Devam et düğmesine basıldığında oluşturulur; öncesinde alanlar tarayıcıda tutulur.
             syncPrefillUi(root, state);
@@ -2975,6 +3125,7 @@ export async function initializeApplicationWizard(root, api, options = {}) {
         intakeSession: null,
         intakeView: null,
         isIntakeReopened: false,
+        isFormFileOutdated: false,
         residenceForm: null,
         formPreview: null,
         _focusPrefill: false,
@@ -3051,6 +3202,7 @@ export async function initializeApplicationWizard(root, api, options = {}) {
         state.step = resolveResumeStep(state.application, { storedStep, requirements: null });
         state.autosave = createAutosave(state, api, root);
         await refreshRequirements(state, api);
+        restoreFormReplacement(root.ownerDocument.defaultView, state);
         state.step = resolveResumeStep(state.application, { storedStep, requirements: state.requirements });
         rememberWizardStep(root.ownerDocument.defaultView, state.application, state.step);
     } catch (error) {

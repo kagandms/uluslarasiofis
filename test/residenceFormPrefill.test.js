@@ -208,6 +208,34 @@ test('a fast read stays readable and is held for less than two seconds', async (
     await waitFor('step 1', () => intake.completions.length === 1);
 });
 
+test('another screen comes in softly; the first one, a new photo, an error and a language change do not', (context) => {
+    const intake = createIntake(context);
+    const entrances = [];
+    // jsdom calls a page without a window hidden, and nothing moves in a hidden page.
+    Object.defineProperty(intake.document, 'hidden', { value: false });
+    intake.window.Element.prototype.animate = function animate() {
+        entrances.push(this.className);
+        return { cancel() {} };
+    };
+    const count = () => entrances.splice(0).filter((name) => name === 'residence-intake-screen').length;
+    intake.mount();
+    assert.equal(count(), 0, 'first screen');
+    intake.choose('gallery', intake.file('not.txt', 'text/plain'));
+    assert.equal(count(), 0, 'error');
+    intake.choose('gallery', intake.photo('1.jpg'));
+    assert.equal(count(), 1, 'entry to photos');
+    intake.choose('gallery', intake.photo('2.jpg'));
+    assert.equal(count(), 0, 'one more photo');
+    intake.click('cancel');
+    assert.equal(count(), 1, 'photos to entry');
+    intake.choose('pdf', intake.pdf());
+    assert.equal(count(), 1, 'entry to Topi');
+    intake.mount('ar');
+    assert.equal(count(), 0, 'language change');
+    intake.click('cancel');
+    assert.equal(count(), 1, 'Topi to entry');
+});
+
 test('a read that takes longer than estimated says so', (context) => {
     let clock = 0;
     const intake = createIntake(context, { now: () => clock });
