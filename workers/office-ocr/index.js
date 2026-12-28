@@ -22,6 +22,8 @@ export class OfficeOcrHub extends DurableObject {
     }
 
     read(page, options) { return this.link.read(page, options); }
+    cancel(id) { this.link.cancel(id); }
+    estimate(options) { return this.link.estimate(options); }
     status() { return this.link.status(); }
     webSocketMessage(socket, message) { this.link.receive(socket, message); }
     webSocketClose(socket) { this.link.disconnect(socket); }
@@ -31,6 +33,8 @@ export class OfficeOcrHub extends DurableObject {
 /** Reachable only through the portal's service binding; it has no public address. */
 export class PortalEntrypoint extends WorkerEntrypoint {
     read(page, options) { return getHub(this.env).read(page, options); }
+    cancel(id) { return getHub(this.env).cancel(id); }
+    estimate(options) { return getHub(this.env).estimate(options); }
     status() { return getHub(this.env).status(); }
 }
 

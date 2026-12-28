@@ -197,3 +197,104 @@ test('the staff screen gets only names, states and last contact', async () => {
     assert.deepEqual(link.status(), [{ name: PC_2, state: 'offline', last_seen_at: at }]);
     assert.deepEqual([...stored], [[`seen:${PC_2}`, clock.time - 5_000]]);
 });
+
+const SOURCES = ['a'.repeat(64), 'b'.repeat(64)];
+const student = (source, id) => ({ priority: 'other', ...(source ? { source } : {}), ...(id ? { id } : {}) });
+
+test('a cancelled page leaves the queue at once; one already on a PC is ignored later and never sent again', async () => {
+    const { link, clock, connect, answer } = createOffice();
+    const one = connect(PC_1);
+    const [reading, queued] = [crypto.randomUUID(), crypto.randomUUID()];
+    const reads = [link.read(page(1), student(SOURCES[0], reading)), link.read(page(2), student(SOURCES[0], queued))];
+    assert.equal(new TextDecoder().decode(one.sent[0].subarray(0, 36)), reading);
+    link.cancel(queued);
+    link.cancel(reading);
+    link.cancel(reading);
+    for (const unknown of ['unknown', undefined, null, crypto.randomUUID()]) link.cancel(unknown);
+    assert.deepEqual(await Promise.all(reads), [{ status: 'cancelled' }, { status: 'cancelled' }]);
+    assert.equal(clock.timers.size, 0);
+    // The PC is still busy with the page, so its id stays taken and no second PC gets it.
+    assert.equal(link.status()[0].state, 'reading');
+    assert.deepEqual(await link.read(page(3), student(SOURCES[0], reading)), { status: 'failed' });
+    const two = connect(PC_2);
+    await clock.advance(LIMITS.secondTryMs + 1_000);
+    two.seenAt = one.seenAt = new Date(clock.time);
+    assert.deepEqual([one.sent.length, two.sent.length], [1, 0]);
+    answer(one, one.sent[0], 'late');
+    assert.equal(link.status()[0].state, 'ready');
+    const next = link.read(page(4));
+    answer([one, two].find((socket) => given(socket).at(-1) === 4));
+    assert.deepEqual(await next, OK);
+});
+
+test('a chosen id must be free and well formed', async () => {
+    const { link, connect } = createOffice();
+    connect();
+    const id = crypto.randomUUID();
+    link.read(page(1), { id });
+    assert.deepEqual(await link.read(page(2), { id }), { status: 'failed' });
+    for (const options of [{ id: 'x' }, { id: null }, { id: id.toUpperCase().replace(/^./, 'A') }, { source: 'short' }, { source: 'x y'.repeat(10) }]) {
+        assert.deepEqual(await link.read(page(2), options), { status: 'failed' });
+    }
+    assert.equal(link.jobs.size, 1);
+});
+
+test('student pages of one source leave two places free; other students and staff are not limited by it', async () => {
+    const { link, clock, connect, answer } = createOffice();
+    const pc = connect();
+    // At the expected speed one PC has five places, so one address gets three.
+    const first = link.read(page(1), student(SOURCES[0]));
+    link.read(page(2), student(SOURCES[0]));
+    link.read(page(3), student(SOURCES[0]));
+    assert.deepEqual(await link.read(page(4), student(SOURCES[0])), { status: 'busy' });
+    assert.deepEqual(link.estimate(student(SOURCES[0])), { status: 'busy' });
+    link.read(page(5), student(SOURCES[1]));
+    for (let count = 0; count < 4; count += 1) link.read(page(10 + count), { priority: 'staff', source: SOURCES[0] });
+    assert.equal(link.jobs.size, 8);
+    await clock.advance(LIMITS.pageMs);
+    answer(pc);
+    assert.deepEqual(await first, OK);
+    assert.deepEqual(given(pc), [1, 10], 'staff first');
+
+    // Two PCs have ten places: eight for one address.
+    const two = createOffice();
+    two.connect(PC_1);
+    two.connect(PC_2);
+    for (let count = 0; count < 8; count += 1) two.link.read(page(count), student(SOURCES[0]));
+    assert.equal(two.link.jobs.size, 8);
+    assert.deepEqual(await two.link.read(page(9), student(SOURCES[0])), { status: 'busy' });
+    two.link.read(page(9), student(SOURCES[1]));
+    assert.equal(two.link.jobs.size, 9);
+
+    // A very slow PC has one place, and one page of a source may still use it.
+    const slow = createOffice({ pageMs: 45_000 });
+    slow.connect();
+    slow.link.read(page(1), student(SOURCES[0]));
+    assert.equal(slow.link.jobs.size, 1);
+});
+
+test('the estimate follows the pages ahead and the measured speed', async () => {
+    const { link, clock, connect, answer } = createOffice();
+    assert.deepEqual(link.estimate(), { status: 'offline' });
+    const one = connect(PC_1);
+    assert.deepEqual(link.estimate({ priority: 'other' }), { status: 'ok', pageMs: 9_000, waitMs: 0 });
+    link.read(page(1));
+    await clock.advance(4_000);
+    assert.equal(link.estimate({ priority: 'other' }).waitMs, 5_000);
+    link.read(page(2), { priority: 'other' });
+    assert.deepEqual([link.estimate({ priority: 'other' }).waitMs, link.estimate().waitMs], [14_000, 5_000]);
+    // The second PC takes the waiting page; the next one starts on whichever is free first.
+    connect(PC_2);
+    assert.equal(link.estimate({ priority: 'other' }).waitMs, 5_000);
+    answer(one);
+    assert.deepEqual(link.estimate({ priority: 'other' }), { status: 'ok', pageMs: 7_500, waitMs: 0 });
+    // A PC slower than its own average gives no negative time.
+    link.read(page(3));
+    await clock.advance(20_000);
+    assert.equal(link.estimate().waitMs, 0);
+
+    const full = createOffice();
+    full.connect();
+    for (let count = 0; count < 5; count += 1) full.link.read(page(count));
+    assert.deepEqual(full.link.estimate({ priority: 'other' }), { status: 'busy' });
+});

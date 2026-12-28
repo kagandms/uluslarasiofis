@@ -1,0 +1,628 @@
+/* Form upload before step 1 */
+.residence-intake {
+    width: 100%;
+    max-width: 34rem;
+    margin-inline: auto;
+    padding: clamp(1rem, 4vw, 1.75rem);
+    border: 1px solid var(--public-burgundy-border, #e2c0c8);
+    border-radius: 1rem;
+    background: #fff;
+    color: #20232a;
+}
+
+.residence-intake [hidden],
+.residence-prefill-field [hidden],
+.residence-prefill-badge[hidden] {
+    display: none;
+}
+
+.residence-intake-screen {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+}
+
+.residence-intake-screen p,
+.residence-intake-title {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.residence-intake-title {
+    color: var(--public-burgundy, #7e1830);
+    font-size: 1.3rem;
+    line-height: 1.35;
+    text-align: center;
+}
+
+.residence-intake-title:focus { outline: none; }
+
+.residence-intake-intro {
+    color: #505766;
+    line-height: 1.55;
+    text-align: center;
+}
+
+.residence-intake-live {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+.residence-intake-error,
+.residence-prefill-alert,
+.residence-pages-error {
+    margin: 0;
+    padding: 0.8rem 0.9rem;
+    border: 1px solid #e6b3b3;
+    border-radius: 0.55rem;
+    background: #fdf0f0;
+    color: #9b1c1c;
+    font-weight: 650;
+    line-height: 1.5;
+}
+
+.residence-intake-back {
+    width: 100%;
+    margin-top: 1rem;
+}
+
+.residence-intake-tip {
+    padding: 0.75rem 0.9rem;
+    border-radius: 0.55rem;
+    background: var(--public-burgundy-soft, #fbf2f4);
+    color: #343943;
+    font-size: 0.92rem;
+    line-height: 1.5;
+}
+
+.residence-intake summary,
+.residence-code-help summary {
+    min-height: 2.75rem;
+    cursor: pointer;
+}
+
+.residence-intake summary:focus-visible,
+.residence-code-help summary:focus-visible,
+.residence-intake a:focus-visible {
+    outline: 2px solid var(--public-burgundy, #7e1830);
+    outline-offset: 2px;
+    border-radius: 0.35rem;
+}
+
+.residence-intake-example summary {
+    display: flex;
+    align-items: center;
+    gap: 0.9rem;
+    list-style: none;
+}
+
+.residence-intake-example summary::-webkit-details-marker { display: none; }
+
+.residence-intake-example-small {
+    flex: 0 0 auto;
+    width: clamp(5.5rem, 30vw, 8.5rem);
+    height: auto;
+    border: 1px solid #cbd0d8;
+    border-radius: 0.3rem;
+}
+
+.residence-intake-example-text {
+    display: grid;
+    gap: 0.35rem;
+    min-width: 0;
+    font-size: 0.92rem;
+    line-height: 1.45;
+}
+
+.residence-intake-example-open,
+.residence-intake-example-close {
+    color: var(--public-burgundy, #7e1830);
+    font-weight: 650;
+    text-decoration: underline;
+}
+
+.residence-intake-example:not([open]) .residence-intake-example-close,
+.residence-intake-example[open] .residence-intake-example-open { display: none; }
+
+.residence-intake-example-large {
+    display: block;
+    width: 100%;
+    height: auto;
+    margin-block-start: 0.8rem;
+    border: 1px solid #cbd0d8;
+}
+
+.residence-intake-chooser,
+.residence-intake-options,
+.residence-intake-actions {
+    display: grid;
+    gap: 0.65rem;
+}
+
+.residence-intake .application-button {
+    flex-wrap: wrap;
+    gap: 0.3rem 0.5rem;
+    width: 100%;
+    min-width: 0;
+}
+
+.residence-intake .application-button-primary {
+    min-height: 3.25rem;
+    font-size: 1.05rem;
+}
+
+.residence-intake-tag {
+    padding: 0.1rem 0.5rem;
+    border-radius: 0.4rem;
+    background: var(--public-burgundy, #7e1830);
+    color: #fff;
+    font-size: 0.78rem;
+}
+
+.residence-intake-no-form { line-height: 1.55; }
+
+.residence-intake-no-form summary {
+    padding-block: 0.6rem;
+    color: var(--public-burgundy, #7e1830);
+    font-weight: 650;
+}
+
+.residence-intake-no-form a {
+    display: inline-block;
+    padding-block: 0.65rem;
+    color: var(--public-burgundy, #7e1830);
+    font-weight: 700;
+}
+
+/* Photo pages */
+.residence-intake-pages {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.residence-intake-page {
+    display: grid;
+    align-content: start;
+    gap: 0.45rem;
+    min-width: 0;
+    padding: 0.6rem;
+    border: 1px solid #d8dce2;
+    border-radius: 0.7rem;
+}
+
+.residence-intake-page.has-warning { border-color: #d49a35; }
+
+.residence-intake-page.is-empty {
+    min-height: 7rem;
+    place-content: center;
+    border-style: dashed;
+    color: #68707c;
+}
+
+.residence-intake-page-label { font-weight: 700; }
+
+.residence-intake-page-photo {
+    width: 100%;
+    aspect-ratio: 3 / 4;
+    border-radius: 0.4rem;
+    background: #e9ecf0;
+    object-fit: contain;
+}
+
+.residence-intake-page-warning {
+    min-width: 0;
+    padding: 0.35rem 0.5rem;
+    border: 1px solid #eed2a2;
+    border-radius: 0.45rem;
+    background: #fff5e5;
+    color: #60430e;
+    font-size: 0.82rem;
+    font-weight: 600;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+}
+
+.residence-intake-page .application-button {
+    min-height: 2.75rem;
+    padding-block: 0.35rem;
+    padding-inline: 0.45rem;
+    font-size: 0.88rem;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+}
+
+.residence-intake-page.has-warning [data-action="replace-photo"] {
+    border: 1px solid #d49a35;
+    background: #fff5e5;
+    color: #60430e;
+}
+
+.residence-intake-page.has-warning [data-action="replace-photo"]:hover:not(:disabled) { background: #fde9c8; }
+
+.residence-intake-minimum { color: #505766; font-size: 0.92rem; text-align: center; }
+
+/* Waiting screen */
+.residence-intake-bubble {
+    position: relative;
+    display: grid;
+    place-items: center;
+    min-height: 4.75rem;
+    padding: 0.85rem 1.1rem;
+    border: 1px solid var(--public-burgundy-border, #e2c0c8);
+    border-radius: 1rem;
+    background: var(--public-burgundy-soft, #fbf2f4);
+    color: var(--public-burgundy-hover, #641126);
+    font-weight: 650;
+    line-height: 1.45;
+    text-align: center;
+}
+
+.residence-intake-bubble::after {
+    content: "";
+    position: absolute;
+    inset-block-end: -0.55rem;
+    inset-inline-start: calc(50% - 0.5rem);
+    width: 1rem;
+    height: 1rem;
+    border: solid var(--public-burgundy-border, #e2c0c8);
+    border-width: 0 1px 1px 0;
+    background: var(--public-burgundy-soft, #fbf2f4);
+    transform: rotate(45deg);
+}
+
+.residence-intake-topi {
+    display: block;
+    justify-self: center;
+    margin-block-start: 0.5rem;
+    line-height: 0;
+}
+
+.residence-intake-bar {
+    height: 0.5rem;
+    overflow: hidden;
+    border-radius: 0.5rem;
+    background: #f0e4e7;
+}
+
+.residence-intake-bar span {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--public-burgundy, #7e1830);
+    transition: inline-size 400ms ease;
+}
+
+.residence-intake-estimate {
+    color: #505766;
+    font-size: 0.92rem;
+    text-align: center;
+}
+
+/* The mascot gives way on a short screen, so the cancel button stays in view. */
+.residence-intake-topi svg {
+    width: clamp(5rem, 16vh, 8.125rem);
+    height: clamp(5rem, 16vh, 8.125rem);
+}
+
+/*
+ * The page around the upload screens. The wizard sets the class only while they are shown; the parts above them are
+ * compact, so the upload button is in view without scrolling. No other step or page is affected.
+ */
+body.is-residence-intake .public-header { padding-block: 0.75rem; }
+body.is-residence-intake .public-main { padding-block: 1rem 2rem; }
+
+body.is-residence-intake .application-panel {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 0.75rem;
+    margin-block: 0;
+    padding-block: 0.75rem 1.5rem;
+}
+
+body.is-residence-intake .application-panel > .public-eyebrow,
+body.is-residence-intake .application-panel > #page-description { display: none; }
+
+body.is-residence-intake .application-panel > #page-heading {
+    grid-area: 1 / 1;
+    font-size: 1.5rem;
+    line-height: 1.3;
+}
+
+body.is-residence-intake .public-home-link {
+    grid-area: 1 / 2;
+    margin: 0;
+}
+
+body.is-residence-intake #application-wizard { grid-column: 1 / -1; min-width: 0; }
+body.is-residence-intake .application-wizard { gap: 0.9rem; margin-block-start: 0.5rem; }
+body.is-residence-intake .application-progress li { padding-block: 0.4rem; }
+body.is-residence-intake .residence-intake { padding-block: 1.1rem; }
+body.is-residence-intake .residence-intake-screen { gap: 0.8rem; }
+body.is-residence-intake .residence-intake-example-small { width: 6.5rem; }
+
+@media (max-width: 640px) {
+    /* One row: logo, university, language, staff entry. */
+    body.is-residence-intake .public-header {
+        flex-direction: row;
+        align-items: center;
+        gap: 0.5rem;
+        padding-block: 0.35rem;
+    }
+
+    body.is-residence-intake .public-brand { flex: 1 1 0; min-width: 0; gap: 0.5rem; }
+    body.is-residence-intake .public-brand img { flex: 0 0 auto; width: 2rem; height: 2rem; }
+    body.is-residence-intake .public-brand-copy { min-width: 0; }
+    body.is-residence-intake .public-brand-copy strong { font-size: 0.75rem; line-height: 1.2; }
+    body.is-residence-intake .public-brand-copy > span { display: none; }
+
+    body.is-residence-intake .public-header-actions {
+        flex: 0 0 auto;
+        flex-flow: row nowrap;
+        align-items: center;
+        gap: 0.4rem;
+        width: auto;
+    }
+
+    body.is-residence-intake .language-picker { width: auto; }
+
+    /* The select carries the same name for screen readers. */
+    body.is-residence-intake .language-picker > span { display: none; }
+
+    body.is-residence-intake .language-picker select {
+        width: 6.4rem;
+        min-height: 2.75rem;
+        padding-inline: 0.5rem;
+    }
+
+    body.is-residence-intake .staff-entry {
+        inline-size: auto;
+        max-inline-size: 5.6rem;
+        min-height: 2.75rem;
+        padding: 0.2rem 0.4rem;
+        border-color: transparent;
+        color: #505766;
+        font-size: 0.72rem;
+        white-space: normal;
+    }
+
+    body.is-residence-intake .public-main { padding-block: 0.4rem 1.5rem; }
+    body.is-residence-intake .application-panel { padding: 0.25rem 0.9rem 1rem; }
+    body.is-residence-intake .application-panel > #page-heading { font-size: 1.1rem; }
+
+    body.is-residence-intake .public-home-link {
+        padding-inline: 0;
+        border: 0;
+        box-shadow: none;
+        font-size: 0.8rem;
+        line-height: 1.25;
+    }
+
+    /* Four thin segments under the name of the current step; the other names stay for screen readers. */
+    body.is-residence-intake .application-progress {
+        position: relative;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 0.35rem;
+        padding-block-start: 1.45rem;
+    }
+
+    body.is-residence-intake .application-progress li {
+        height: 4px;
+        padding: 0;
+        border: 0;
+        border-radius: 4px;
+        background: #e5e7eb;
+    }
+
+    body.is-residence-intake .application-progress li.is-current { background: var(--public-burgundy, #7e1830); }
+
+    body.is-residence-intake .application-progress li:not(.is-current) span {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+
+    body.is-residence-intake .application-progress li.is-current span {
+        position: absolute;
+        inset-block-start: 0;
+        inset-inline: 0;
+        overflow: hidden;
+        line-height: 1.35;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    body.is-residence-intake .application-wizard { gap: 0.75rem; margin-block-start: 0; }
+
+    /* The panel is frame enough on a phone. */
+    body.is-residence-intake .residence-intake {
+        padding: 0;
+        border: 0;
+        border-radius: 0;
+    }
+
+    body.is-residence-intake .residence-intake-screen { gap: 0.65rem; }
+    body.is-residence-intake .residence-intake-title { font-size: 1.12rem; line-height: 1.3; }
+    body.is-residence-intake .residence-intake-intro { font-size: 0.9rem; line-height: 1.4; }
+    body.is-residence-intake .residence-intake-example-small { width: 5rem; }
+    body.is-residence-intake .residence-intake-example-text { gap: 0.2rem; font-size: 0.86rem; line-height: 1.35; }
+    body.is-residence-intake .residence-intake-chooser,
+    body.is-residence-intake .residence-intake-options { gap: 0.5rem; }
+    body.is-residence-intake .residence-intake .application-button-primary { min-height: 3rem; }
+    body.is-residence-intake .residence-intake-tip { padding: 0.5rem 0.7rem; font-size: 0.85rem; line-height: 1.4; }
+    body.is-residence-intake .residence-intake-page { gap: 0.35rem; padding: 0.5rem; }
+    body.is-residence-intake .residence-intake-page-photo { max-height: 16vh; }
+    body.is-residence-intake .residence-intake-page.has-warning .residence-intake-page-photo { max-height: 10vh; }
+    body.is-residence-intake .residence-intake-page .application-button { font-size: 0.84rem; }
+    body.is-residence-intake .residence-intake-bubble { min-height: 4rem; padding-block: 0.6rem; }
+}
+
+@media (max-width: 350px) {
+    /* The link keeps its name through aria-label; the logo is enough to see. */
+    body.is-residence-intake .public-brand-copy { display: none; }
+}
+
+/* Step 1: check and complete */
+.residence-prefill-panel {
+    display: grid;
+    gap: 0.65rem;
+    padding: 0.9rem 1rem;
+    border: 1px solid var(--public-burgundy-border, #e2c0c8);
+    border-radius: 0.75rem;
+    background: var(--public-burgundy-soft, #fbf2f4);
+    line-height: 1.5;
+}
+
+.residence-prefill-panel p,
+.residence-prefill-alert p,
+.residence-pages p,
+.residence-code-help p {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.residence-prefill-summary { font-weight: 700; }
+
+.residence-prefill-warning {
+    padding: 0.7rem 0.8rem;
+    border-radius: 0.55rem;
+    background: #fff5e5;
+    color: #60430e;
+}
+
+.residence-prefill-actions,
+.residence-pages-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+}
+
+.residence-prefill-actions .application-button {
+    border: 1px solid var(--public-burgundy-border, #e2c0c8);
+    background: #fff;
+    color: var(--public-burgundy, #7e1830);
+}
+
+.residence-prefill-group {
+    display: grid;
+    gap: 0.75rem;
+}
+
+.residence-prefill-group h3 {
+    margin: 0;
+    font-size: 1.05rem;
+}
+
+.residence-prefill-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+    gap: 0.95rem 1.25rem;
+}
+
+@media (min-width: 40rem) {
+    .residence-prefill-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .residence-prefill-field[data-prefill-field="student_phone"] { grid-column: 1 / -1; }
+}
+
+.residence-prefill-field {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.35rem;
+}
+
+.residence-prefill-badge {
+    justify-self: start;
+    padding: 0.1rem 0.5rem;
+    border-radius: 0.4rem;
+    background: var(--public-success-soft, #eff8f1);
+    color: #27632a;
+    font-size: 0.8rem;
+    font-weight: 650;
+    line-height: 1.45;
+}
+
+.residence-prefill-badge[data-state="edited"] { background: #eef1f6; color: #303849; }
+.residence-prefill-badge[data-state="empty"] { background: #fff5e5; color: #7a4300; }
+
+/* A number read from a photo: the amber of the notices next to the green "from your form". Wraps as one piece. */
+.residence-prefill-compare {
+    display: inline-block;
+    color: #7a4300;
+    font-weight: 750;
+}
+
+/* Stronger than the burgundy border that every wizard field has. */
+#application-step-form .residence-prefill-field[data-state="empty"] input,
+#application-step-form .residence-prefill-field[data-state="empty"] select[name="application_type"] {
+    border: 2px solid #a85f00;
+    box-shadow: 0 0 0 1px rgb(168 95 0 / 15%);
+}
+
+.residence-prefill-suggestion {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem 0.75rem;
+    margin: 0;
+    padding: 0.5rem 0.7rem;
+    border-radius: 0.55rem;
+    background: #f4f6f8;
+    font-size: 0.92rem;
+    overflow-wrap: anywhere;
+}
+
+#application-step-form .application-form-field.is-missing input:not([type="hidden"]),
+#application-step-form .application-form-field.is-missing select[name="application_type"] { border: 2px solid #9b1c1c; }
+
+.contact-acknowledgement.is-missing {
+    padding: 0.6rem 0.7rem;
+    border: 2px solid #9b1c1c;
+    border-radius: 0.55rem;
+}
+
+/* "Where is the code?" */
+.residence-code-help { line-height: 1.55; }
+
+.residence-code-help summary {
+    padding-block: 0.6rem;
+    color: var(--public-burgundy, #7e1830);
+    font-weight: 650;
+}
+
+.residence-code-help img {
+    display: block;
+    width: 100%;
+    max-width: 50rem;
+    height: auto;
+    margin-block-end: 0.5rem;
+    border: 1px solid #cbd0d8;
+}
+
+/* Page state in the document box */
+.residence-pages {
+    display: grid;
+    gap: 0.6rem;
+    line-height: 1.5;
+}
+
+.residence-pages-missing { color: #7a4300; font-weight: 700; }
+.residence-pages-complete { color: #27632a; font-weight: 700; }
+.residence-pages-info { color: #505766; font-size: 0.92rem; }
+
+@media (prefers-reduced-motion: reduce) {
+    .residence-intake-bar span { transition: none; }
+}

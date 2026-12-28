@@ -24,6 +24,7 @@ import { createStaffApplicationGocnetAttempt, recordStaffApplicationGocnetEvent 
 import { handleStaffApplicationSpreadsheet } from './routes/staffApplicationSpreadsheetRoutes.js';
 import { approveStaffApplicationDocument, unapproveStaffApplicationDocument, requestStaffDocumentResubmission, transitionStaffApplicationStatus } from './routes/staffReviewRoutes.js';
 import { recognizeDocument } from './routes/ocrRoute.js';
+import { handleResidenceFormRead } from './routes/residenceFormReadRoutes.js';
 import { bootstrapStaff, loginStaff, logoutStaff, readStaffSession } from './routes/staffRoutes.js';
 import { handleTebligatRequest } from './routes/tebligatRoutes.js';
 import { readCurrentNotificationPreferences, updateCurrentNotificationPreferences } from './routes/applicantNotificationPreferenceRoutes.js';
@@ -336,6 +337,9 @@ async function routeApi(request, environment, requestId, cache, executionContext
         return readCurrentNotificationPreferences(request, environment);
     }
     if (pathname === '/api/public/applications/tracking-lookup') return lookupApplicationTracking(request, environment);
+    if (pathname === '/api/public/residence-form-reads' || pathname.startsWith('/api/public/residence-form-reads/')) {
+        return handleResidenceFormRead(request, environment);
+    }
     if (pathname === '/api/public/inquiries') return createPublicInquiry(request, environment, requestId);
     if (pathname === '/api/public/chat') return handlePublicChat(request, environment, requestId);
     if (pathname === '/api/public/chat/feedback') return handlePublicChatFeedback(request, environment, requestId);

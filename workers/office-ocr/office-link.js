@@ -18,8 +18,12 @@ export const LIMITS = {
     heldBytes: 60_000_000
 };
 const MAX_ATTEMPTS = 2;
+const PLACES_LEFT_TO_OTHERS = 2;
 const MAX_PAGE_BYTES = 15_000_000;
 const MAX_ANSWER_CHARS = 1_000_000;
+// The PC program cuts exactly 36 characters off each frame, so a caller's id has the same form as the relay's own.
+const JOB_ID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const SOURCE_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
 
 async function hashSecret(value) {
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)));
@@ -103,28 +107,75 @@ export class OfficeLink {
     }
 
     /**
+     * Decides whether one more page fits now. Staff pages pass waiting student pages, so only pages ahead count.
+     * @returns {{status: 'ok' | 'offline' | 'busy', live: Array, ahead: number}}
+     */
+    admit(rank, source) {
+        const live = this.livePcs();
+        if (live.length === 0) return { status: 'offline', live, ahead: 0 };
+        const jobs = [...this.jobs.values()];
+        const ahead = jobs.filter((job) => job.isQueued && job.readers.size === 0 && job.rank <= rank).length;
+        const capacity = live.reduce((sum, { state }) => sum + Math.max(1, Math.floor(this.limits.capacityMs / state.averageMs)), 0);
+        const isFull = live.filter(({ state }) => state.job).length + ahead >= capacity;
+        // One address leaves two places free: a campus shares one address, yet a bulk upload cannot shut out the others.
+        const isOverShare = rank > 0 && source !== undefined
+            && jobs.filter((job) => job.source === source).length >= Math.max(1, capacity - PLACES_LEFT_TO_OTHERS);
+        return { status: isFull || isOverShare ? 'busy' : 'ok', live, ahead };
+    }
+
+    /**
      * @param {Uint8Array} page One JPEG/PNG/PDF page.
-     * @param {{priority?: 'staff' | 'other'}} [options] Staff pages go first; staff is the default.
+     * @param {{priority?: 'staff' | 'other', id?: string, source?: string}} [options] Staff pages go first; staff is the
+     * default. `id` is an unguessable UUID chosen by the caller, needed only to cancel. `source` is an opaque hash of the
+     * sender and limits its share of the queue; it has no effect on staff pages.
      * @returns {Promise<{status: string, lines?: Array}>}
      */
     read(page, options) {
         if (!(page instanceof Uint8Array) || page.length === 0 || page.length > MAX_PAGE_BYTES) return Promise.resolve({ status: 'failed' });
+        const { id = crypto.randomUUID(), source } = options ?? {};
+        if (!JOB_ID_PATTERN.test(id) || (source !== undefined && !SOURCE_PATTERN.test(source))) return Promise.resolve({ status: 'failed' });
         this.review();
-        const live = this.livePcs();
-        if (live.length === 0) return Promise.resolve({ status: 'offline' });
         const rank = options?.priority === 'other' ? 1 : 0;
-        const jobs = [...this.jobs.values()];
-        const ahead = live.filter(({ state }) => state.job).length
-            + jobs.filter((job) => job.isQueued && job.readers.size === 0 && job.rank <= rank).length;
-        const capacity = live.reduce((sum, { state }) => sum + Math.max(1, Math.floor(this.limits.capacityMs / state.averageMs)), 0);
-        const heldBytes = jobs.reduce((sum, job) => sum + (job.page?.length ?? 0), page.length);
-        if (ahead >= capacity || heldBytes > this.limits.heldBytes) return Promise.resolve({ status: 'busy' });
+        const { status } = this.admit(rank, source);
+        if (status !== 'ok') return Promise.resolve({ status });
+        // A PC may still read a page whose caller is gone; its late answer must not settle a new page with the same id.
+        if (this.jobs.has(id) || this.links().some(({ state }) => state.job === id)) return Promise.resolve({ status: 'failed' });
+        const heldBytes = [...this.jobs.values()].reduce((sum, job) => sum + (job.page?.length ?? 0), page.length);
+        if (heldBytes > this.limits.heldBytes) return Promise.resolve({ status: 'busy' });
         return new Promise((resolve) => {
-            const id = crypto.randomUUID();
-            this.jobs.set(id, { id, page, rank, resolve, deadline: this.now() + this.limits.timeoutMs,
+            this.jobs.set(id, { id, page, rank, source: rank > 0 ? source : undefined, resolve, deadline: this.now() + this.limits.timeoutMs,
                 isQueued: true, isRetry: false, attempts: 0, sentAt: 0, readers: new Set() });
             this.review();
         });
+    }
+
+    /** Ends a page nobody waits for. A PC already reading it stays busy until its answer, which is then ignored. */
+    cancel(id) {
+        const job = this.jobs.get(id);
+        if (!job) return;
+        this.settle(job, { status: 'cancelled' });
+        this.review();
+    }
+
+    /**
+     * Expected time for one more page: until a PC starts it, and for the reading itself. Pages sent later are unknown.
+     * @returns {{status: 'ok', pageMs: number, waitMs: number} | {status: 'offline' | 'busy'}}
+     */
+    estimate(options) {
+        this.review();
+        const { status, live, ahead } = this.admit(options?.priority === 'other' ? 1 : 0, options?.source);
+        if (status !== 'ok') return { status };
+        const now = this.now();
+        const pcs = live.map(({ state }) => ({ pageMs: state.averageMs,
+            freeInMs: state.job ? Math.max(0, state.sentAt + state.averageMs - now) : 0 }));
+        const takeNext = () => pcs.reduce((best, pc) => (pc.freeInMs < best.freeInMs
+            || (pc.freeInMs === best.freeInMs && pc.pageMs < best.pageMs) ? pc : best));
+        for (let count = 0; count < ahead; count += 1) {
+            const pc = takeNext();
+            pc.freeInMs += pc.pageMs;
+        }
+        const { pageMs, freeInMs } = takeNext();
+        return { status: 'ok', pageMs: Math.round(pageMs), waitMs: Math.round(freeInMs) };
     }
 
     receive(socket, message) {
@@ -146,7 +197,7 @@ export class OfficeLink {
         if (isAnswer) state.job = null;
         socket.serializeAttachment(state);
         if (!isAnswer) return;
-        // Without a job the caller is gone (timed out, answered by another PC, or lost in a restart): the PC is simply free again.
+        // Without a job the caller is gone (timed out, cancelled, answered by another PC, or lost in a restart): the PC is simply free again.
         const job = this.jobs.get(id);
         job?.readers.delete(state.name);
         if (job && isRead) this.settle(job, { status: 'ok', lines: answer.lines });

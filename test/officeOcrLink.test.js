@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { identifyPc, listOfficePcs, LIMITS } from '../workers/office-ocr/office-link.js';
-import { readOnOfficePc, toTextAnnotations } from '../src/server/services/officeOcrReader.js';
+import { cancelOfficePages, estimateOfficeRead, readOfficePageLines, readOnOfficePc, toTextAnnotations } from '../src/server/services/officeOcrReader.js';
 import { createOffice, createSocket, PC_1, PC_2, readId, SECRET, SECRET_2 } from './simulations/office-ocr-helpers.mjs';
 
 const PAGE = new Uint8Array([1, 2, 3]);
@@ -82,4 +82,32 @@ test('the portal treats every unusable office answer as no answer', async (conte
         assert.equal(await run(read), null);
     }
     assert.ok(logs.every((line) => !line.includes('GİZLİ')));
+});
+
+test('staff reading calls the relay exactly as before; only the new options add an argument', async (context) => {
+    context.mock.method(console, 'log', () => {});
+    const calls = [];
+    const environment = { OFFICE_OCR_READ: 'only', OFFICE_OCR: { read: async (...values) => { calls.push(values); return { status: 'ok', lines: [['A', 0, 0, 9, 9]] }; } } };
+    await readOnOfficePc(PAGE, environment);
+    await readOnOfficePc(PAGE, environment, { limitMs: 50 });
+    const options = { priority: 'other', id: crypto.randomUUID(), source: 'a'.repeat(64) };
+    assert.deepEqual(await readOfficePageLines(PAGE, environment, { limitMs: 50, ...options }), { status: 'ok', lines: [['A', 0, 0, 9, 9]] });
+    assert.deepEqual(calls, [[PAGE], [PAGE], [PAGE, options]]);
+});
+
+test('an older, slow or failing relay gives an unknown estimate and a harmless cancel', async () => {
+    const run = (OFFICE_OCR, mode = 'only') => estimateOfficeRead({ OFFICE_OCR_READ: mode, OFFICE_OCR }, { priority: 'other' }, { limitMs: 20 });
+    const answers = (value) => ({ estimate: async () => value });
+    assert.deepEqual(await run(answers({ status: 'ok', pageMs: 8_000, waitMs: 0, extra: 1 })), { status: 'ok', pageMs: 8_000, waitMs: 0 });
+    for (const status of ['offline', 'busy']) assert.deepEqual(await run(answers({ status })), { status });
+    assert.deepEqual(await run(answers({ status: 'busy' }), 'off'), { status: 'off' });
+    for (const relay of [{}, answers(null), answers({ status: 'new' }), answers({ status: 'ok', pageMs: -1, waitMs: 0 }), answers({ status: 'ok', pageMs: '9', waitMs: 0 }),
+        { estimate: async () => { throw new Error('down'); } }, { estimate: () => new Promise(() => {}) }]) assert.deepEqual(await run(relay), { status: 'unknown' });
+
+    const cancel = (OFFICE_OCR) => cancelOfficePages(['a', 'b'], { OFFICE_OCR_READ: 'only', OFFICE_OCR }, { limitMs: 20 });
+    const ids = [];
+    await cancel({ cancel: async (id) => { ids.push(id); throw new Error('down'); } });
+    assert.deepEqual(ids, ['a', 'b']);
+    await cancel({});
+    await cancel({ cancel: () => new Promise(() => {}) });
 });

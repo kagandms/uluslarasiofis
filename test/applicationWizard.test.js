@@ -12,6 +12,7 @@ import {
 import { PUBLIC_MESSAGES, SESSION3_MESSAGES, SUPPORTED_LOCALES } from '../src/public/i18n/messages.js';
 import { acknowledgePrivacyNotice } from '../src/public/privacyNoticeModal.js';
 import { readIstanbulDate } from '../src/shared/age.js';
+import { waitFor } from './helpers/wait-for.js';
 
 const TEST_PRIVACY_NOTICE = Object.freeze({
     available: true,
@@ -21,7 +22,8 @@ const TEST_PRIVACY_NOTICE = Object.freeze({
 
 async function initializeApplicationWizard(root, api, options = {}) {
     if (!api.readApplicationPrivacyNotice) api.readApplicationPrivacyNotice = async () => TEST_PRIVACY_NOTICE;
-    return initializeApplicationWizardRaw(root, api, options);
+    // These tests start at step 1; the form upload before it is covered by residenceFormWizard.test.js.
+    return initializeApplicationWizardRaw(root, api, { skipResidenceFormIntake: true, ...options });
 }
 
 test('new application stays blocked before contact fields when approved notice is unavailable', async () => {
@@ -50,7 +52,7 @@ test('new application shows the privacy notice before contact fields without req
         async readApplicationPrivacyNotice() { return TEST_PRIVACY_NOTICE; }
     };
 
-    const state = await initializeApplicationWizardRaw(root, api, { startNewApplication: true });
+    const state = await initializeApplicationWizardRaw(root, api, { startNewApplication: true, skipResidenceFormIntake: true });
 
     assert.ok(root.querySelector('#application-step-form'));
     assert.ok(root.querySelector('[name="student_email"]'));
@@ -712,27 +714,35 @@ test('applicant can add ordered page photos and upload them as one PDF for a doc
 
 test('an incomplete residence form still uploads and its card tells the student', async () => {
     const { document, root, state, api } = await createFingerprintWizard('registered', 'FP-A/42');
+    const { PDFDocument } = await import('pdf-lib');
+    const onePage = await PDFDocument.create();
+    onePage.addPage([595, 842]);
     const requirement = {
         code: 'residence_application_form', required: true, label_key: 'documentResidenceApplicationForm',
         description_key: 'documentResidenceApplicationFormHelp', accepted_media_types: ['application/pdf', 'image/jpeg'],
-        max_byte_size: 1024, revision_number: null, revision_status: null, upload_status: null,
+        max_byte_size: 1024 * 1024, revision_number: null, revision_status: null, upload_status: null,
         scan_status: null, cleanup_status: null, filename: null
     };
     let uploads = 0;
     api.readCurrentStudentDocumentRequirements = async () => ({ requirements: [requirement] });
     api.createStudentDocumentUploadIntent = async () => { uploads += 1; return { upload: { intent_id: 'intent-form' } }; };
     api.putStudentDocumentDirect = async () => {};
-    api.finalizeStudentDocumentUpload = async () => ({ code: requirement.code, revision_number: 1 });
+    api.finalizeStudentDocumentUpload = async () => {
+        Object.assign(requirement, { revision_number: 1, revision_status: 'submitted', upload_status: 'finalized', scan_status: 'pending', filename: 'form.pdf' });
+        return { code: requirement.code, revision_number: 1 };
+    };
     await submitWizard(root);
     const input = root.querySelector('[data-document-code="residence_application_form"] input[type="file"]');
-    const file = new document.defaultView.File([new Uint8Array([255, 216, 255])], 'form.jpg', { type: 'image/jpeg' });
+    const file = new document.defaultView.File([await onePage.save()], 'form.pdf', { type: 'application/pdf' });
     Object.defineProperty(input, 'files', { value: [file] });
     input.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
-    for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    await waitFor('the form upload', () => state.uploads[requirement.code]?.state === 'complete');
 
     assert.equal(uploads, 1);
-    assert.equal(state.uploads[requirement.code].state, 'complete');
-    assert.match(root.querySelector('.document-upload-notice').textContent, /4 sayfanın tamamını/u);
+    assert.match(root.querySelector('.residence-pages').textContent, /1\/4 sayfa/u);
+    // The card names the missing pages once, and Continue waits for them.
+    assert.equal(root.querySelector('.document-upload-notice'), null);
+    assert.equal(root.querySelector('#application-step-form button[type="submit"]').disabled, true);
     document.defaultView.close();
 });
 

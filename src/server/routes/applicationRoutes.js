@@ -6,7 +6,7 @@ import { requireApplicationSession } from '../auth/applicationAuth.js';
 import { constantTimeCompare, generateAccessCode, hashAccessCode, isValidAccessCodeFormat, isValidApplicationReference, normalizeApplicationReference, verifyAccessCode } from '../auth/applicationAccessCode.js';
 import { requireStaff } from '../auth/staffAuth.js';
 import { consumePublicRateLimit } from '../security/requestRateLimit.js';
-import { APPLICATION_CREATE_RATE_LIMIT } from '../security/application-rate-limits.js';
+import { APPLICATION_CREATE_RATE_LIMIT, CONTACT_ACKNOWLEDGEMENT_RATE_LIMIT } from '../security/application-rate-limits.js';
 import { createD1Repositories } from '../repositories/d1/index.js';
 import { normalizeStudentNumber } from '../repositories/d1/studentRepository.js';
 import { isValidPhoneNumber } from '../../shared/phoneNumber.js';
@@ -573,9 +573,7 @@ export async function acceptCurrentContactAcknowledgement(request, environment, 
     }
 
     const repositories = createRepositories(environment);
-    await enforceRateLimit(repositories, request, {
-        endpoint: 'contact-acknowledgement', maxRequests: 20, windowSeconds: 900
-    });
+    await enforceRateLimit(repositories, request, CONTACT_ACKNOWLEDGEMENT_RATE_LIMIT);
     const currentApplication = await repositories.applications.findById(session.application_id);
     if (!currentApplication) throw new ApiError(404, 'APPLICATION_NOT_FOUND', 'Başvuru bulunamadı.');
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(currentApplication.student_email || '')

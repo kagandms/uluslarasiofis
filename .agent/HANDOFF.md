@@ -1,8 +1,27 @@
 # HANDOFF
 
-> Public repository: keep every entry public-safe (see `AGENTS.md` → redaction rule). Updated at the end of each session. Last update: 2026-12-16 · Antigravity (Gemini 4 Neon)
+> Public repository: keep every entry public-safe (see `AGENTS.md` → redaction rule). Updated at the end of each session. Last update: 2026-12-28 · Claude Code
 
 ## 1. Aktif Branch ve Son Commit
+- Branch: `agent/form-ile-doldurma` (yerel; push, PR, canlı yayın ve LAN bağlantısı yok).
+- Son yerel commit'ler:
+  - `14f71c0` `feat(ocr): cihaz içi kutu kesitiyle genişlik ve I/İ nokta doğrulaması`
+  - `1b94dd5` `feat(ocr): cihaz içi bulanık fotoğraf uyarısı ve 5 dil arayüz desteği`
+  - Baz commit: `ec0bbfb`
+- **Ofis bilgisayarı / aktarıcı değişikliği:** **Gerekmiyor.** Ek OCR isteği yok; tarayıcı ilk yanıttaki `page.cells` (etiket çapaları + aday dörtgenler) üzerinden orijinal fotoğraftan yalnızca ilgili kutuları kesip ölçüyor.
+- **Doğrulama (2026-12-28):**
+  - `npm test`: **3.678 pass, 0 fail, 1 skipped**; `npm run build:production`: temiz (810 ms).
+  - Görülmemiş 20 kişilik sentetik kör set (`yeni`, 40 sayfa, gerçek çevrimdışı motor):
+    - `first_name`: 4/20 → **19/20** doğru (`dots` 7→0, `empty` 9→1, `wrong` 0).
+    - `last_name`: 9/20 → **16/20** doğru (`dots` 4→0, `empty` 5→1, `wrong` 2→3; tek yeni yanlış hafif bulanık fotoğrafta OCR'ın `Ö→O` düşürmesi — aynı genişlik; `İ` noktası doğru).
+    - `student_email`: 16/20 → 16/20 (`wrong` 0); `dotCertain`: **36/36 (%100)**; yön tespiti: **37/37 (%100)**; `checkCells` medyan **22,7 ms** (maks 51,8 ms).
+  - Bulanıklık uyarısı (`PHOTO_QUALITY_LONG_EDGE = 1600`, eşik `0.277`; karanlık fotoğraflar motoru bozmadığı için `isDark` çıkarıldı): 73 kalibrasyon görüntüsünde **0 yanlış uyarı / 0 kaçırma**, 40 görülmemiş sayfada **0/36 yanlış uyarı** (medyan 18,1 ms).
+  - Gerçek headless Chrome (`127.0.0.1`): 5 dilde (`tr/en/ru/tk/ar`) `360×740` ve `390×844`'te 1 ve 2 uyarı ile **0 taşma**, `44px+` hedef, `Yine de devam et` ve okuma ortası `cancel` doğrulandı.
+- **Denetim ve düzeltme (2026-12-28, Claude):** Yukarıdaki `wrong` 2→3 artışı kapatıldı: `measureCell` artık Ö/Ü/Ğ/Ş/Ç işaretini de resimle karşılaştırıyor, uymayan ad boş kalıyor. Kural `son` setindeki yanlıştan sonra yazıldı; bağımsız sonuç, kuraldan sonra üretilen `bir` setidir (16 kişi, 128 değer, tarayıcıdan uçtan uca): 94→105 doğru, nokta 5→0, boş 28→23, yanlış 1→0. Bilinen bedel: ayar setinde 30 doğru adın 1'i gereksiz boş kaldı.
+  - Testler 3.679 geçti, 0 hata, 1 atlandı; `build:production` ve `ci:local` çıkış 0. Bulanıklık: net 70 sayfada 0 yanlış uyarı, hiç okunamayan 6 sayfanın 1'i kaçtı.
+- **Doğrulanmayanlar:** Gerçek öğrenci formu (yasak gereği kullanılmadı), gerçek fiziksel mobil kamera/donanım, `en`/`ru`/`tk`/`ar` yeni metinlerinin anadil gözden geçirmesi, push/PR (sahip onayında).
+
+## 1a. Önceki Kayıtlar (PR #108, #132, #133)
 - Branch: `agent/ofis-olcum-docs-evrak-pdf` (Draft PR #108, cut from `production` at `5d5c78d`, after PRs #102–#107 merged). Waiting for local owner verification before merge.
 - **Released 2026-12-11:** PR #100 (`68b7fa2`) and PR #101 (`27efa1f`, migration `0052`) are live. PRs #103–#107 are merged on `production` (`5d5c78d`).
 

@@ -21,6 +21,32 @@ import {
     createBulkDocumentTextReader,
     createBulkDocumentThumbnailReader
 } from './bulkDocumentText.js';
+import { RESIDENCE_FORM_CODE } from '../shared/residenceFormCheck.js';
+import {
+    applyPrefillToContactForm,
+    createFingerprintCodeHelp,
+    createFormPreviewDialog,
+    createResidenceFormIntakeSession,
+    focusFirstPrefillField,
+    mountResidenceFormIntake,
+    PREFILL_FIELD_NAMES,
+    showMissingFields,
+    updateFingerprintCodeBadge,
+    updateMissingFields,
+    updatePrefillBadge
+} from './residenceFormPrefill.js';
+import {
+    describePrefill,
+    mergeResidenceForm,
+    notePrefillMatches,
+    readComparison,
+    readPrefillState,
+    readResidenceForm,
+    restorePrefill,
+    serializePrefill,
+    useFormValue
+} from './residenceFormReader.js';
+import { createResidenceFormUpload } from './residenceFormUpload.js';
 
 export { createDocumentPreviewLink };
 
@@ -53,23 +79,21 @@ function getDraftStorage(view) {
     return null;
 }
 
-function saveContactDraftFields(view, fields) {
+const CONTACT_DRAFT_TEXT_FIELDS = Object.freeze([
+    'student_number', 'first_name', 'last_name', 'passport_number', 'nationality', 'date_of_birth', 'date_of_birth_input',
+    'student_email', 'student_phone', 'phone_country', 'application_type',
+    'fingerprint_status', 'fingerprint_code', 'residence_application_date'
+]);
+
+/** `prefill` marks that the residence form was received; the file itself is never stored. */
+function saveContactDraftFields(view, fields, prefill = null) {
     const storage = getDraftStorage(view);
     if (!storage || !fields) return;
     try {
         const payload = {
-            student_number: fields.student_number || '',
-            first_name: fields.first_name || '',
-            last_name: fields.last_name || '',
-            passport_number: fields.passport_number || '',
-            nationality: fields.nationality || '',
-            date_of_birth: fields.date_of_birth || '',
-            date_of_birth_input: fields.date_of_birth_input || '',
-            student_email: fields.student_email || '',
-            student_phone: fields.student_phone || '',
-            phone_country: fields.phone_country || '',
-            application_type: fields.application_type || '',
-            contact_acknowledgement_accepted: Boolean(fields.contact_acknowledgement_accepted)
+            ...Object.fromEntries(CONTACT_DRAFT_TEXT_FIELDS.map((name) => [name, fields[name] || ''])),
+            contact_acknowledgement_accepted: Boolean(fields.contact_acknowledgement_accepted),
+            ...(prefill ? { residence_form: serializePrefill(prefill) } : {})
         };
         storage.setItem(CONTACT_DRAFT_KEY, JSON.stringify(payload));
     } catch {
@@ -84,9 +108,38 @@ function loadContactDraftFields(view) {
         const raw = storage.getItem(CONTACT_DRAFT_KEY);
         if (!raw) return null;
         const parsed = JSON.parse(raw);
-        return typeof parsed === 'object' && parsed !== null ? parsed : null;
+        if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
+        const values = Object.fromEntries(CONTACT_DRAFT_TEXT_FIELDS
+            .filter((name) => typeof parsed[name] === 'string' && parsed[name] !== '')
+            .map((name) => [name, parsed[name]]));
+        values.contact_acknowledgement_accepted = parsed.contact_acknowledgement_accepted === true;
+        return { values, prefill: restorePrefill(parsed.residence_form, values) };
     } catch {
         return null;
+    }
+}
+
+function restoreContactDraft(view, state) {
+    const draft = loadContactDraftFields(view);
+    if (!draft) return;
+    state.formValues = draft.values;
+    state.formValues.is_under_18 = deriveUnder18(draft.values.date_of_birth, draft.values.residence_application_date);
+    if (draft.prefill) state.residenceForm = { prefill: draft.prefill, files: null };
+}
+
+function isPageReload(view) {
+    return view?.performance?.getEntriesByType?.('navigation')?.[0]?.type === 'reload';
+}
+
+/** With the draft on the server a reload must open that draft, not one more blank application. */
+function removeNewApplicationParameter(view) {
+    try {
+        const url = new URL(view.location.href);
+        if (!url.searchParams.has('new')) return;
+        url.searchParams.delete('new');
+        view.history.replaceState(view.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+    } catch {
+        // The address stays as it is where the browser does not allow changing it.
     }
 }
 
@@ -576,7 +629,134 @@ function updateContactContinueButton(root) {
     const form = root.querySelector('#application-step-form');
     const button = form?.querySelector('button[type="submit"]');
     if (!form || !button) return;
-    button.disabled = !canContinueContactStep(form);
+    // After the form upload the button always works: it says what is still missing.
+    button.disabled = !form.noValidate && !canContinueContactStep(form);
+}
+
+/** Step 1 after the form upload. Once the draft exists on the server, the step works as it always did. */
+function isPrefillStep(state) {
+    return Boolean(state.residenceForm && !state.application && state.step === 0);
+}
+
+function isResidenceFormIntakeOpen(state) {
+    return state.isNewApplicationIntake && !state.application && state.step === 0 && !state.skipResidenceFormIntake
+        && (!state.residenceForm || state.isIntakeReopened);
+}
+
+function createPrefilledContactStep(document, state) {
+    const form = createContactStep(document, state.application, state.formValues);
+    form.noValidate = true;
+    form.querySelector('button[type="submit"]').disabled = false;
+    applyPrefillToContactForm(form, {
+        locale: readActiveLocale(document),
+        prefill: describePrefill(state.residenceForm.prefill, state.formValues, {
+            applicationTypeLabel: readMessages(document)[`${state.residenceForm.prefill.values.application_type}Application`] || '',
+            hasFile: Boolean(state.residenceForm.files)
+        })
+    });
+    return form;
+}
+
+function listInvalidContactFields(form) {
+    canContinueContactStep(form);
+    const isInvalid = (selector) => form.querySelector(selector)?.checkValidity() === false;
+    return [...PREFILL_FIELD_NAMES, 'contact_acknowledgement_accepted']
+        .filter((name) => isInvalid(name === 'student_phone' ? '[data-phone-visible]' : `[name="${name}"]`));
+}
+
+/** Follows the student's typing: where each value comes from now, and what is no longer missing. */
+function syncPrefillUi(root, state) {
+    const form = root.querySelector('#application-step-form');
+    if (!form || !isPrefillStep(state)) return;
+    const { prefill } = state.residenceForm;
+    const locale = readActiveLocale(root.ownerDocument);
+    notePrefillMatches(prefill, state.formValues);
+    PREFILL_FIELD_NAMES.forEach((name) => updatePrefillBadge(form, name, readPrefillState(prefill, name, state.formValues), locale));
+    updateMissingFields(form, listInvalidContactFields(form));
+}
+
+function mountIntake(root, state, mountPoint) {
+    const document = root.ownerDocument;
+    state.intakeSession ??= createResidenceFormIntakeSession(state.intakeOptions);
+    state.intakeView = mountResidenceFormIntake(mountPoint, {
+        locale: readActiveLocale(document),
+        session: state.intakeSession,
+        readForm: (file, options) => readResidenceForm(file, { ...options, document, loadPdfJs: readPdfJsLoader(state) }),
+        readPhotos: async (files, options) => {
+            const { readResidenceFormPhotos } = await import('./residenceFormPhotoReader.js');
+            return readResidenceFormPhotos(files, { ...options, document });
+        },
+        onBack: state.residenceForm ? () => {
+            state.isIntakeReopened = false;
+            renderWizard(root, state);
+            root.querySelector('[data-action="residence-form-restart"]')?.focus({ preventScroll: true });
+        } : null,
+        onComplete: ({ source, files, outcome }) => {
+            const { prefill, values } = mergeResidenceForm({
+                previous: state.residenceForm?.prefill,
+                values: state.formValues || {},
+                source: outcome?.status === 'filled' ? outcome.source ?? source : (source === 'pdf' ? 'unreadable' : source),
+                fields: outcome?.fields,
+                dotCertainFields: outcome?.dotCertainFields,
+                locale: readActiveLocale(document)
+            });
+            values.is_under_18 = deriveUnder18(values.date_of_birth, values.residence_application_date);
+            state.formValues = values;
+            state.residenceForm = {
+                prefill,
+                files
+            };
+            state.isIntakeReopened = false;
+            state.errorKey = null;
+            state.errorRequestId = null;
+            saveContactDraftFields(document.defaultView, values, prefill);
+            state._focusPrefill = true;
+            renderWizard(root, state);
+        }
+    });
+}
+
+function focusPrefilledStep(root, state, stage) {
+    scrollToStart(stage);
+    const { missing } = state.residenceForm.prefill.order;
+    if (missing.length) focusFirstPrefillField(root.querySelector('#application-step-form'), missing, { preventScroll: true });
+    else root.querySelector('.residence-prefill-summary')?.focus({ preventScroll: true });
+}
+
+function readPdfJsLoader(state) {
+    if (!state.cachedPdfJsLoader && typeof state.loadPdfJs === 'function') {
+        let cachedPromise = null;
+        state.cachedPdfJsLoader = () => {
+            cachedPromise ??= Promise.resolve().then(() => state.loadPdfJs()).catch((error) => {
+                cachedPromise = null;
+                throw error;
+            });
+            return cachedPromise;
+        };
+    }
+    return state.cachedPdfJsLoader;
+}
+
+function readPreviewOpener(state) {
+    state.openBulkPreview ??= createBulkDocumentPreviewOpener({ loadPdfJs: readPdfJsLoader(state) });
+    return state.openBulkPreview;
+}
+
+function openResidenceFormPreview(root, state) {
+    if (!state.residenceForm?.files) return;
+    const document = root.ownerDocument;
+    state.formPreview?.destroy();
+    state.formPreview = createFormPreviewDialog(document, {
+        locale: readActiveLocale(document), files: state.residenceForm.files, openPreview: readPreviewOpener(state)
+    });
+    void state.formPreview.open();
+}
+
+function closeResidenceFormViews(state) {
+    state.intakeView?.destroy();
+    state.intakeView = null;
+    state.formPreview?.destroy();
+    state.formPreview = null;
 }
 
 function createContactStep(document, application, formValues) {
@@ -661,10 +841,22 @@ function appendFingerprintCode(document, fieldset, application, messages) {
     label.append(createTranslatedElement(document, 'span', 'fingerprintCodeLabel', messages.fingerprintCodeLabel), input);
     fieldset.append(label);
     fieldset.append(createTranslatedElement(document, 'small', 'fingerprintCodeHelp', messages.fingerprintCodeHelp));
+    fieldset.append(createFingerprintCodeHelp(document, readActiveLocale(document)));
     const missing = createTranslatedElement(document, 'p', 'fingerprintCodeMissing', messages.fingerprintCodeMissing);
     missing.hidden = Boolean(input.value.trim());
     input.addEventListener('input', () => { missing.hidden = Boolean(input.value.trim()); });
     fieldset.append(missing);
+}
+
+/** Marks a code that was read from the form; a code the student wrote alone needs no mark. */
+function syncFingerprintCodeBadge(root, state) {
+    const input = root.querySelector('#field-fingerprint-code');
+    const prefill = state.residenceForm?.prefill;
+    if (!input || !prefill?.values.fingerprint_code) return;
+    const codeState = readPrefillState(prefill, 'fingerprint_code', { fingerprint_code: input.value });
+    updateFingerprintCodeBadge(input, codeState === 'empty' ? 'typed' : codeState, readActiveLocale(root.ownerDocument), {
+        comparison: readComparison(prefill, 'fingerprint_code')
+    });
 }
 
 function createResidenceStep(document, application, formValues) {
@@ -837,8 +1029,29 @@ function updateResidenceContinueButton(root, fields) {
 function createDocumentList(document, requirements, state, { allowUpload }) {
     const list = document.createElement('div');
     list.className = 'application-document-list';
-    requirements.forEach((requirement) => list.append(createDocumentCard(document, requirement, state, { allowUpload })));
+    requirements.forEach((requirement) => list.append(createWizardDocumentCard(document, requirement, state, { allowUpload })));
     return list;
+}
+
+function createWizardDocumentCard(document, requirement, state, { allowUpload }) {
+    const card = createDocumentCard(document, requirement, state, { allowUpload });
+    if (requirement.code !== RESIDENCE_FORM_CODE || !allowUpload) return card;
+    const notice = state.formUpload?.createNotice(readActiveLocale(document), state.uploads[requirement.code]);
+    const status = card.querySelector('.document-upload-status');
+    if (notice) status.after(notice);
+    const received = state.formUpload?.describeReceived(readActiveLocale(document));
+    if (received && status.dataset.status === 'success') {
+        // "Uploaded, the office will review it" would send the student away from an unfinished form.
+        delete status.dataset.i18n;
+        status.textContent = received;
+        status.dataset.status = 'pending';
+        status.classList.remove('is-success');
+    }
+    // What is missing comes first; choosing the whole form again is the second way.
+    if (notice?.querySelector('[data-action^="form-add-"]')) {
+        card.querySelector('[data-action="document-compose"]')?.classList.replace('application-button-primary', 'application-button-secondary');
+    }
+    return card;
 }
 
 function isRequiredRequirement(requirement) {
@@ -860,11 +1073,11 @@ function isFinalizedRequirementReady(requirement) {
         && requirement.cleanup_status !== 'pending';
 }
 
-/** @param {Array<object>} requirements Current server document policy rows. @param {object} uploads Local upload tasks. @param {object} deleting Local delete operations. @returns {{requiredCount: number, uploadedCount: number, pending: Array<object>, canContinue: boolean}} */
-export function calculateDocumentReadiness(requirements, uploads = {}, deleting = {}) {
+/** @param {Array<object>} requirements Current server document policy rows. @param {object} uploads Local upload tasks. @param {object} deleting Local delete operations. @param {object} blocked Codes of uploaded documents that are not complete yet. @returns {{requiredCount: number, uploadedCount: number, pending: Array<object>, canContinue: boolean}} */
+export function calculateDocumentReadiness(requirements, uploads = {}, deleting = {}, blocked = {}) {
     const required = requirements.filter(isRequiredRequirement);
     const pending = required.filter((requirement) => !isFinalizedRequirementReady(requirement)
-        || isUploadInFlight(uploads[requirement.code]) || deleting[requirement.code] === true);
+        || isUploadInFlight(uploads[requirement.code]) || deleting[requirement.code] === true || blocked[requirement.code] === true);
     return {
         requiredCount: required.length,
         uploadedCount: required.length - pending.length,
@@ -873,9 +1086,18 @@ export function calculateDocumentReadiness(requirements, uploads = {}, deleting 
     };
 }
 
+/** An uploaded residence form with missing or unknown pages does not count as uploaded. */
+function readBlockedDocuments(state) {
+    return { [RESIDENCE_FORM_CODE]: state.formUpload?.describe('tr').isBlocking === true };
+}
+
+function readPendingDetail(document, state, code) {
+    return code === RESIDENCE_FORM_CODE ? state.formUpload?.describe(readActiveLocale(document)).text || '' : '';
+}
+
 function renderDocumentReadiness(document, state) {
     const messages = readMessages(document);
-    const readiness = calculateDocumentReadiness(state.requirements, state.uploads, state.deleting);
+    const readiness = calculateDocumentReadiness(state.requirements, state.uploads, state.deleting, readBlockedDocuments(state));
     const section = document.createElement('section');
     const summary = document.createElement('p');
     section.className = 'document-readiness-summary';
@@ -894,7 +1116,8 @@ function renderDocumentReadiness(document, state) {
             link.href = `#document-${requirement.code}`;
             link.dataset.action = 'focus-document';
             link.dataset.targetDocument = requirement.code;
-            link.textContent = messages[requirement.label_key] || requirement.code;
+            const detail = readPendingDetail(document, state, requirement.code);
+            link.textContent = `${messages[requirement.label_key] || requirement.code}${detail && ` — ${detail}`}`;
             item.append(link);
             missing.append(item);
         });
@@ -1183,8 +1406,8 @@ function isReviewFieldValid(field, application) {
     return typeof value === 'string' && value.trim().length > 0 && value.trim().length <= 255;
 }
 
-/** @param {object} application Current owner application. @param {Array<object>} requirements Current server document requirements. @param {object} uploads Local upload tasks. @param {object} deleting Local delete operations. @returns {{canSubmit: boolean, issues: Array<{kind: string, step: number, code: string|null, messageKey: string|null}>}} */
-export function getReviewReadiness(application, requirements, uploads = {}, deleting = {}) {
+/** @param {object} application Current owner application. @param {Array<object>} requirements Current server document requirements. @param {object} uploads Local upload tasks. @param {object} deleting Local delete operations. @param {object} blocked Codes of uploaded documents that are not complete yet. @returns {{canSubmit: boolean, issues: Array<{kind: string, step: number, code: string|null, messageKey: string|null}>}} */
+export function getReviewReadiness(application, requirements, uploads = {}, deleting = {}, blocked = {}) {
     const fields = [
         ['student_number', 'studentNumber', 0],
         ['first_name', 'firstName', 0], ['last_name', 'lastName', 0], ['passport_number', 'passportNumber', 0],
@@ -1225,14 +1448,14 @@ export function getReviewReadiness(application, requirements, uploads = {}, dele
         issues.push({ kind: 'field', step: 0, code: null, messageKey: 'contactResponsibilityAcknowledgement' });
     }
     if (!application.declaration?.accepted_current) issues.push({ kind: 'declaration', step: 3, code: null, messageKey: null });
-    const documents = calculateDocumentReadiness(requirements, uploads, deleting);
+    const documents = calculateDocumentReadiness(requirements, uploads, deleting, blocked);
     documents.pending.forEach((requirement) => issues.push({ kind: 'document', step: 2, code: requirement.code, messageKey: requirement.label_key }));
     return { canSubmit: issues.length === 0, issues };
 }
 
 function renderReviewReadiness(document, state, { declarationChecked = false } = {}) {
     const messages = readMessages(document);
-    const readiness = getReviewReadiness(state.application, state.requirements, state.uploads, state.deleting);
+    const readiness = getReviewReadiness(state.application, state.requirements, state.uploads, state.deleting, readBlockedDocuments(state));
     const visibleIssues = declarationChecked
         ? readiness.issues.filter((issue) => issue.kind !== 'declaration')
         : readiness.issues;
@@ -1252,7 +1475,7 @@ function renderReviewReadiness(document, state, { declarationChecked = false } =
         link.dataset.step = String(issue.step);
         link.dataset.issueKind = issue.kind;
         link.textContent = issue.kind === 'declaration' ? messages.reviewMissingDeclaration
-            : issue.kind === 'document' ? `${messages[issue.messageKey] || issue.code} — ${messages.reviewDocumentsPending}`
+            : issue.kind === 'document' ? `${messages[issue.messageKey] || issue.code} — ${readPendingDetail(document, state, issue.code) || messages.reviewDocumentsPending}`
                 : messages.reviewMissingField.replace('{field}', messages[issue.messageKey] || issue.messageKey);
         item.append(link);
         list.append(item);
@@ -1531,6 +1754,7 @@ function canScrollToFieldsOnOpen(root, state) {
 
 function renderWizard(root, state) {
     destroyBulkDocumentDrop(state);
+    closeResidenceFormViews(state);
     const document = root.ownerDocument;
     const messages = readMessages(document);
     if (state.isNewApplicationIntake && !state.application && !state.privacyNoticeAvailable) {
@@ -1578,12 +1802,17 @@ function renderWizard(root, state) {
         panel.dataset.animate = 'true';
         state._animateNextRender = false;
     }
+    const isIntake = isResidenceFormIntakeOpen(state);
+    // The upload screen must fit a phone: the parts above it are drawn compactly.
+    document.body.classList.toggle('is-residence-intake', isIntake);
     const heading = createTranslatedElement(document, 'h2', STEP_KEYS[state.step], messages[STEP_KEYS[state.step]]);
     heading.tabIndex = -1;
-    if (state.isNewApplicationIntake && !state.application) {
+    if (state.isNewApplicationIntake && !state.application && !isIntake) {
         panel.append(createPrivacyNoticeDisclosure(document, state));
     }
-    panel.append(createProgress(document, state.step), heading);
+    panel.append(createProgress(document, state.step));
+    // The upload screen has its own heading.
+    if (!isIntake) panel.append(heading);
     panel.append(createSaveStatus(document, state));
     const referenceNumber = state.application?.reference_number || state.application?.access_credentials?.reference_number;
     if (state.application && state.application.status === 'draft' && referenceNumber) {
@@ -1606,16 +1835,22 @@ function renderWizard(root, state) {
         panel.append(errorElement);
     }
     state.root = root;
-    if (state.step === 0) {
-        stage.append(createContactStep(document, state.application, state.formValues));
+    const deliverForm = takeResidenceFormForUpload(state);
+    if (state.step >= 2) state.formUpload.sync();
+    if (state.step === 0 && !isIntake) {
+        stage.append(isPrefillStep(state) ? createPrefilledContactStep(document, state)
+            : createContactStep(document, state.application, state.formValues));
     }
     if (state.step === 1) stage.append(createResidenceStep(document, state.application, state.formValues));
     if (state.step === 2) stage.append(createDocumentsStep(document, state));
     if (state.step === 3) stage.append(createReviewStep(document, state));
     panel.append(stage);
+    if (isIntake) panel.append(createPrivacyNoticeDisclosure(document, state));
     // Back sits below the Continue button inside the step.
     if (state.step > 0 && !['submitted', 'under_review'].includes(state.application?.status)) panel.append(createButton(document, messages, 'previous', 'previous'));
     root.replaceChildren(panel);
+    if (isIntake) mountIntake(root, state, stage);
+    syncFingerprintCodeBadge(root, state);
     bindCompleteFieldMarking(root);
     markCompleteFields(root);
     if (state._focusError && errorElement) {
@@ -1628,18 +1863,48 @@ function renderWizard(root, state) {
             confirmation.scrollIntoView?.({ block: 'start', behavior: 'instant' });
         }
         state._focusSubmissionConfirmation = false;
+    } else if (state._focusPrefill) {
+        focusPrefilledStep(root, state, stage);
     } else if (state._focusStepHeading) {
-        heading.focus({ preventScroll: true });
+        (isIntake ? stage.querySelector('.residence-intake-title') : heading)?.focus({ preventScroll: true });
         // The two form steps start at their fields; later steps start at the step itself. Focus stays on the
         // heading, so no phone keyboard opens and Tab still leads into the fields.
         if (!scrollToStart(state.step <= 1 ? stage : panel)) { document.documentElement.scrollTop = 0; document.body.scrollTop = 0; }
         state._focusStepHeading = false;
-    } else if (state._isFirstRender && canScrollToFieldsOnOpen(root, state)) {
+    } else if (state._isFirstRender && !isIntake && canScrollToFieldsOnOpen(root, state)) {
         scrollToStart(stage);
     } else if (capturedActiveControl) {
         restoreActiveControl(root, capturedActiveControl);
     }
     state._isFirstRender = false;
+    state._focusPrefill = false;
+    if (deliverForm) void uploadResidenceForm(root, state, state.api, deliverForm, 'auto');
+}
+
+function createFormUploadState(root, state) {
+    return createResidenceFormUpload({
+        document: root.ownerDocument,
+        loadPdfJs: readPdfJsLoader(state),
+        readRequirement: () => (state.application?.status === 'draft'
+            ? state.requirements.find(({ code }) => code === RESIDENCE_FORM_CODE) || null : null),
+        isFinalized: isFinalizedRequirementReady,
+        hasRetryButton: () => state.step === 2,
+        onChange() {
+            if (state.step === 2) updateDocumentCard(root, state, RESIDENCE_FORM_CODE);
+            else if (state.step === 3) updateReviewReadinessUi(root, state);
+        }
+    });
+}
+
+/** Hands the form of the first screen over to the documents step, once. @returns {File[]|null} Files to upload now. */
+function takeResidenceFormForUpload(state) {
+    const files = state.residenceForm?.files;
+    if (!files || state.step !== 2 || state.application?.status !== 'draft') return null;
+    const requirement = state.requirements.find(({ code }) => code === RESIDENCE_FORM_CODE);
+    if (!requirement) return null;
+    state.residenceForm.files = null;
+    if (requirement.upload_status === 'finalized' || state.uploads[RESIDENCE_FORM_CODE]) return null;
+    return files;
 }
 
 function updateDocumentCard(root, state, code) {
@@ -1655,10 +1920,11 @@ function updateDocumentCard(root, state, code) {
     const action = activeElement?.closest('.application-document-card') === existing
         ? (activeElement.dataset.action ? `[data-action="${activeElement.dataset.action}"]` : 'input[type="file"]')
         : null;
-    const replacement = createDocumentCard(document, requirement, state, { allowUpload: true });
+    const replacement = createWizardDocumentCard(document, requirement, state, { allowUpload: true });
     existing.replaceWith(replacement);
     updateDocumentReadiness(root, state);
-    if (action) replacement.querySelector(action)?.focus({ preventScroll: true });
+    // A button that did its work can be gone; the cursor then stays at its card.
+    if (action) (replacement.querySelector(action) || replacement.querySelector('h3')).focus({ preventScroll: true });
 }
 
 function hasInFlightUpload(state) {
@@ -1771,7 +2037,8 @@ async function handleBulkAssign(root, state, api, code, files, locale, messages)
             errorMessage: messages.invalidFileType || undefined
         };
     }
-    if (Number.isSafeInteger(requirement.max_byte_size)
+    // Photos of the residence form are made smaller while its pages are put together.
+    if (code !== RESIDENCE_FORM_CODE && Number.isSafeInteger(requirement.max_byte_size)
         && filesToUpload.some((file) => Number.isSafeInteger(file?.size) && file.size > requirement.max_byte_size)) {
         return {
             uploadedFiles: [],
@@ -1804,25 +2071,12 @@ function createDocumentsStep(document, state) {
     const allowUpload = state.application?.status === 'draft';
     if (allowUpload) {
         const locale = readActiveLocale(document);
-        if (!state.cachedBulkPdfJsLoader && typeof state.loadPdfJs === 'function') {
-            let cachedPromise = null;
-            state.cachedBulkPdfJsLoader = () => {
-                if (!cachedPromise) {
-                    cachedPromise = Promise.resolve().then(() => state.loadPdfJs()).catch((error) => {
-                        cachedPromise = null;
-                        throw error;
-                    });
-                }
-                return cachedPromise;
-            };
-        }
-        const pdfJsOption = state.cachedBulkPdfJsLoader || state.loadPdfJs;
+        const pdfJsOption = readPdfJsLoader(state);
         const readFileText = state.readBulkFileText
             || (state.readBulkFileText = createBulkDocumentTextReader({ loadPdfJs: pdfJsOption }));
         const renderThumbnails = state.renderBulkThumbnails
             || (state.renderBulkThumbnails = createBulkDocumentThumbnailReader({ loadPdfJs: pdfJsOption }));
-        const openPreview = state.openBulkPreview
-            || (state.openBulkPreview = createBulkDocumentPreviewOpener({ loadPdfJs: pdfJsOption }));
+        const openPreview = readPreviewOpener(state);
         state.bulkDropController = mountBulkDocumentDrop(bulkDropMount, {
             requirements: buildBulkDropRequirements(state.requirements, messages),
             locale,
@@ -1908,11 +2162,14 @@ function buildAutosaveValues(fields) {
         fingerprint_status: fields.fingerprint_status ?? null,
         fingerprint_code: fields.fingerprint_status === 'registered' ? (fields.fingerprint_code ?? '') : null
     };
-    values.transition_foreign_id = fields.transition_foreign_id ?? '';
-    values.transition_card_serial = fields.transition_card_serial ?? '';
-    values.transition_card_number = fields.transition_card_number ?? '';
-    values.transition_contact_preference = fields.transition_contact_preference ?? null;
-    values.transition_change_province = fields.transition_change_province ?? null;
+    // The server empties these answers when the type changes. Sent empty here too, they count as unsaved when the
+    // student comes back to "transition" and gives the same answers again.
+    const transition = values.application_type === 'transition' ? fields : {};
+    values.transition_foreign_id = transition.transition_foreign_id ?? '';
+    values.transition_card_serial = transition.transition_card_serial ?? '';
+    values.transition_card_number = transition.transition_card_number ?? '';
+    values.transition_contact_preference = transition.transition_contact_preference ?? null;
+    values.transition_change_province = transition.transition_change_province ?? null;
     values.residence_application_date = fields.residence_application_date ?? '';
     DOCUMENT_ANSWER_FIELDS.forEach((field) => { values[field] = fields[field] || null; });
     RESIDENCE_FIELDS.forEach((field) => { values[field] = fields[field] ?? ''; });
@@ -2066,6 +2323,7 @@ async function finalizeTask(code, task, state, api, root) {
         await api.finalizeStudentDocumentUpload(task.intentId);
         await refreshRequirements(state, api);
         task.state = 'complete';
+        if (task.preparedForm) state.formUpload.commit(task.preparedForm);
         task.file = null;
         task.intentId = null;
         updateDocumentCard(root, state, code);
@@ -2105,6 +2363,8 @@ async function runUploadTask(code, task, state, api, root, { isRetry = false } =
     if (!task.noticeKeys) {
         task.noticeKeys = [];
         void attachUploadNotice(code, task, () => {
+            // The card already names the missing pages of the form.
+            if (code === RESIDENCE_FORM_CODE) task.noticeKeys = task.noticeKeys.filter((key) => key !== 'residenceFormPagesMissing');
             if (state.uploads[code] === task && state.step === 2) updateDocumentCard(root, state, code);
         }, { loadPdfJs: state.loadPdfJs || undefined }).catch(() => {});
     }
@@ -2152,6 +2412,7 @@ async function uploadRequirementFiles(root, state, api, code, files) {
     if (!files.length) return null;
     const requirement = state.requirements.find((item) => item.code === code);
     if (!requirement) return null;
+    if (code === RESIDENCE_FORM_CODE) return uploadResidenceForm(root, state, api, files, 'auto');
     const isSingleAcceptedFile = files.length === 1 && requirement.accepted_media_types.includes(files[0].type);
     const task = { state: isSingleAcceptedFile ? 'selected' : 'preparing', progress: 0, file: null, intentId: null, abortController: null };
     state.uploads[code] = task;
@@ -2179,6 +2440,55 @@ async function uploadRequirementFiles(root, state, api, code, files) {
     return task;
 }
 
+/**
+ * Puts the pages of the residence form in order and uploads the result.
+ * @param {'auto'|'add'|'code-page'} mode See `createResidenceFormUpload().prepare`.
+ * @returns {Promise<object|null>} Upload task; null when nothing was started.
+ */
+async function uploadResidenceForm(root, state, api, files, mode) {
+    const code = RESIDENCE_FORM_CODE;
+    if (state.application?.status !== 'draft' || !files.length || !state.requirements.some((item) => item.code === code)) return null;
+    if (['preparing', 'uploading', 'verifying'].includes(state.uploads[code]?.state)) return null;
+    const task = { state: 'preparing', progress: 0, file: null, intentId: null, abortController: null, isComposing: true };
+    state.uploads[code] = task;
+    updateDocumentCard(root, state, code);
+    let prepared;
+    try {
+        prepared = await state.formUpload.prepare(files, mode);
+    } catch (error) {
+        task.isComposing = false;
+        task.state = 'failed_upload';
+        task.errorKey = error.isShown ? null : createErrorKey(error, 'multiFileProcessingFailed');
+        updateDocumentCard(root, state, code);
+        return task;
+    }
+    task.isComposing = false;
+    task.state = 'selected';
+    task.file = prepared.file;
+    task.preparedForm = prepared;
+    await runUploadTask(code, task, state, api, root);
+    return task;
+}
+
+/** One picture or PDF of page 1, the page with the handwritten code. */
+function pickCodePage(root, state, api) {
+    const document = root.ownerDocument;
+    document.querySelector('input[data-form-code-page]')?.remove();
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/jpeg,image/png,image/webp,application/pdf';
+    input.hidden = true;
+    input.dataset.formCodePage = 'true';
+    input.addEventListener('change', () => {
+        const files = Array.from(input.files || []);
+        input.remove();
+        void uploadResidenceForm(root, state, api, files, 'code-page');
+    });
+    // Outside the wizard, because a card can be redrawn while the student is choosing.
+    document.body.append(input);
+    input.click();
+}
+
 async function handleFileSelection(root, state, api, input) {
     if (state.application?.status !== 'draft') return;
     const files = Array.from(input.files || []);
@@ -2194,6 +2504,7 @@ async function handleDelete(root, state, api, code) {
     updateDocumentCard(root, state, code);
     try {
         await api.deleteStudentDocument(code);
+        if (code === RESIDENCE_FORM_CODE) state.formUpload.reset();
         await refreshRequirements(state, api);
         state.errorKey = null;
     } catch (error) {
@@ -2245,10 +2556,17 @@ async function saveStep(root, state, api) {
     if (state.isAdvancing) return;
     const form = root.querySelector('#application-step-form');
     if (state.step === 0) setContactPhoneValidity(form);
+    if (form && isPrefillStep(state)) {
+        const invalidNames = listInvalidContactFields(form);
+        if (invalidNames.length) {
+            showMissingFields(form, invalidNames, readActiveLocale(root.ownerDocument));
+            return;
+        }
+    }
     if (form && !form.reportValidity()) return;
     const fields = readVisibleFields(root, { ...(state.application || {}), ...(state.formValues || {}) });
     if (state.step === 0 && !canContinueContactStep(form)) return;
-    if (state.step === 2 && !calculateDocumentReadiness(state.requirements, state.uploads, state.deleting).canContinue) {
+    if (state.step === 2 && !calculateDocumentReadiness(state.requirements, state.uploads, state.deleting, readBlockedDocuments(state)).canContinue) {
         state.errorKey = 'documentContinueBlocked';
         state._focusError = true;
         renderWizard(root, state);
@@ -2270,6 +2588,7 @@ async function saveStep(root, state, api) {
             );
             justCreatedDraft = true;
             clearContactDraftFields(root.ownerDocument.defaultView);
+            removeNewApplicationParameter(root.ownerDocument.defaultView);
             state.saveStatus = 'saved';
             state.autosave = createAutosave(state, api, root);
         } else if (state.application && state.step <= 1) {
@@ -2393,6 +2712,24 @@ async function handleWizardClick(root, state, api, event) {
         state._focusStepHeading = true;
         renderWizard(root, state);
     }
+    if (button.dataset.action === 'residence-form-show') openResidenceFormPreview(root, state);
+    if (button.dataset.action === 'residence-form-restart' && isPrefillStep(state)) {
+        state.formValues = readVisibleFields(root, state.formValues || {});
+        state.isIntakeReopened = true;
+        state._focusStepHeading = true;
+        renderWizard(root, state);
+    }
+    if (button.dataset.action === 'use-form-value' && isPrefillStep(state)) {
+        state.formValues = readVisibleFields(root, state.formValues || {});
+        useFormValue(state.residenceForm.prefill, button.dataset.field, state.formValues);
+        state.formValues.is_under_18 = deriveUnder18(state.formValues.date_of_birth, state.formValues.residence_application_date);
+        saveContactDraftFields(root.ownerDocument.defaultView, state.formValues, state.residenceForm.prefill);
+        renderWizard(root, state);
+        focusFirstPrefillField(root.querySelector('#application-step-form'), [button.dataset.field], { preventScroll: true });
+    }
+    if (button.dataset.action === 'form-add-pages') await openDocumentComposer(root, state, api, RESIDENCE_FORM_CODE, 'add');
+    if (button.dataset.action === 'form-add-code-page') pickCodePage(root, state, api);
+    if (button.dataset.action === 'form-pages-retry') state.formUpload.retry();
     if (button.dataset.action === 'submit-application') await submitApplication(root, state, api);
     if (button.dataset.action === 'document-retry' && code) await runUploadTask(code, state.uploads[code], state, api, root, { isRetry: true });
     if (button.dataset.action === 'document-compose' && code) await openDocumentComposer(root, state, api, code);
@@ -2406,15 +2743,18 @@ async function handleWizardClick(root, state, api, event) {
     }
 }
 
-async function openDocumentComposer(root, state, api, code) {
+async function openDocumentComposer(root, state, api, code, formMode = 'auto') {
     const requirement = state.requirements.find(item => item.code === code);
     if (!requirement || !requirement.accepted_media_types.includes('application/pdf')
         || ['preparing', 'uploading', 'verifying'].includes(state.uploads[code]?.state)) return;
     const messages = readMessages(root.ownerDocument);
     await openRequirementDocumentComposer(root.ownerDocument, requirement, {
         openPdfMergerModal: state.openPdfMergerModal,
-        messages,
+        // While pages are added the window names only those, not the whole form.
+        messages: formMode === 'add'
+            ? { ...messages, documentPagesHelp: readPendingDetail(root.ownerDocument, state, code) || messages.documentPagesHelp } : messages,
         onSaveFile: async (file) => {
+            if (code === RESIDENCE_FORM_CODE) return saveComposedResidenceForm(root, state, api, file, formMode);
             const task = { state: 'selected', progress: 0, file, intentId: null, abortController: null };
             state.uploads[code] = task;
             await runUploadTask(code, task, state, api, root);
@@ -2425,11 +2765,19 @@ async function openDocumentComposer(root, state, api, code) {
     });
 }
 
+async function saveComposedResidenceForm(root, state, api, file, mode) {
+    const task = await uploadResidenceForm(root, state, api, [file], mode);
+    if (task?.state === 'complete') return;
+    const messages = readMessages(root.ownerDocument);
+    const shown = root.querySelector(`[data-document-code="${RESIDENCE_FORM_CODE}"] .residence-pages-error`);
+    throw new Error(messages[task?.errorKey] || shown?.textContent || messages.documentPagesConfirm);
+}
+
 async function submitApplication(root, state, api) {
     if (state.isSubmitting || state.application?.status !== 'draft') return;
     const checkbox = root.querySelector('[name="declaration_accepted"]');
     const isDeclarationChecked = state.application.declaration?.accepted_current === true || checkbox?.checked === true;
-    const readiness = getReviewReadiness(state.application, state.requirements, state.uploads, state.deleting);
+    const readiness = getReviewReadiness(state.application, state.requirements, state.uploads, state.deleting, readBlockedDocuments(state));
     const blockingIssues = readiness.issues.filter((issue) => issue.kind !== 'declaration');
     if (blockingIssues.length > 0 || !isDeclarationChecked) return;
     state.formValues = readVisibleFields(root, { ...(state.application || {}), ...(state.formValues || {}) });
@@ -2482,7 +2830,7 @@ async function submitApplication(root, state, api) {
 
 function handleWizardInput(root, state, api, event) {
     const target = event?.target;
-    if (target?.closest?.('.bulk-drop')) return;
+    if (state.intakeView || target?.closest?.('.bulk-drop')) return;
     if (target?.name === 'passport_number' && state.errorKey === 'passportIdentityAlreadyActive') {
         state.errorKey = null;
         root.querySelector('[role="alert"][data-i18n="passportIdentityAlreadyActive"]')?.remove();
@@ -2500,7 +2848,8 @@ function handleWizardInput(root, state, api, event) {
         if (state.application && state.autosave) scheduleCurrentFields(root, state);
         if (!state.application) {
             // Sunucu taslağı yalnızca Devam et düğmesine basıldığında oluşturulur; öncesinde alanlar tarayıcıda tutulur.
-            saveContactDraftFields(root.ownerDocument.defaultView, state.formValues);
+            syncPrefillUi(root, state);
+            saveContactDraftFields(root.ownerDocument.defaultView, state.formValues, state.residenceForm?.prefill);
             if (state.saveStatus !== 'idle') {
                 state.saveStatus = 'idle';
                 updateSaveStatus(root, state);
@@ -2519,6 +2868,7 @@ function handleWizardInput(root, state, api, event) {
         const ageField = root.querySelector('[name="is_under_18"]');
         if (ageField) ageField.value = ageAnswer === null ? '' : String(ageAnswer);
         state.formValues = currentFields;
+        syncFingerprintCodeBadge(root, state);
         if (state.application && state.autosave) scheduleCurrentFields(root, state);
         const isResidenceDateNowValid = !requiresResidenceApplicationDate(parseDateOfBirthInput(currentFields.date_of_birth))
             || Boolean(parseDateOfBirthInput(currentFields.residence_application_date)
@@ -2545,7 +2895,7 @@ function handleWizardInput(root, state, api, event) {
 
 function handleWizardChange(root, state, api, event) {
     const input = event.target;
-    if (input?.closest?.('.bulk-drop')) return;
+    if (state.intakeView || input?.closest?.('.bulk-drop')) return;
     if (input instanceof root.ownerDocument.defaultView.HTMLInputElement && input.type === 'file') {
         void handleFileSelection(root, state, api, input);
         return;
@@ -2583,10 +2933,21 @@ function handleWizardChange(root, state, api, event) {
     }
 }
 
+/** A visit starts blank; a reload of the same page keeps what the student had typed there. */
+function openBlankApplication(view, state) {
+    state.formValues = {};
+    if (isPageReload(view)) restoreContactDraft(view, state);
+    else clearContactDraftFields(view);
+}
+
 /**
  * Starts or resumes the public application wizard through the current owner session.
  * @param {HTMLElement} root Wizard mount element.
  * @param {object} api Application API functions, overridable in tests.
+ * @param {object} [options]
+ * @param {boolean} [options.startNewApplication] Opens a blank application even when another one exists.
+ * @param {boolean} [options.skipResidenceFormIntake] Tests only: opens step 1 at once, without the mandatory form upload.
+ * @param {object} [options.residenceFormIntake] Tests only: see `createResidenceFormIntakeSession`.
  * @returns {Promise<object>} Live wizard state.
  * @throws {TypeError} When the wizard mount element is missing.
  */
@@ -2609,6 +2970,14 @@ export async function initializeApplicationWizard(root, api, options = {}) {
         hasUnsubmittedFieldChanges: false,
         uploads: {},
         deleting: {},
+        skipResidenceFormIntake: options.skipResidenceFormIntake === true,
+        intakeOptions: options.residenceFormIntake,
+        intakeSession: null,
+        intakeView: null,
+        isIntakeReopened: false,
+        residenceForm: null,
+        formPreview: null,
+        _focusPrefill: false,
         _animateNextRender: true,
         _isFirstRender: true,
         navigateHome: (path) => root.ownerDocument.defaultView.location.assign(path),
@@ -2622,6 +2991,7 @@ export async function initializeApplicationWizard(root, api, options = {}) {
         loadPdfJs: typeof options.loadPdfJs === 'function' ? options.loadPdfJs : null,
         api
     };
+    state.formUpload = createFormUploadState(root, state);
     const guardUnsavedNavigation = (event) => {
         if (!['unsaved', 'saving', 'failed'].includes(state.saveStatus)) return;
         event.preventDefault();
@@ -2653,8 +3023,7 @@ export async function initializeApplicationWizard(root, api, options = {}) {
     });
     root.ownerDocument.addEventListener('click', (event) => { void handleReturnHome(event, root, state); });
     if (options.startNewApplication === true) {
-        clearContactDraftFields(root.ownerDocument.defaultView);
-        state.formValues = {};
+        openBlankApplication(root.ownerDocument.defaultView, state);
         await prepareNewApplicationIntake(root, state, api);
         return state;
     }
@@ -2669,11 +3038,10 @@ export async function initializeApplicationWizard(root, api, options = {}) {
         }
         if (state.application.status !== 'draft') {
             // A submitted application is finished: "Start application" always opens a blank contact form.
-            clearContactDraftFields(root.ownerDocument.defaultView);
             clearStoredWizardStep(root.ownerDocument.defaultView, state.application);
             state.application = null;
             state.saveStatus = 'idle';
-            state.formValues = {};
+            openBlankApplication(root.ownerDocument.defaultView, state);
             state.step = 0;
             await prepareNewApplicationIntake(root, state, api);
             return state;
@@ -2689,10 +3057,7 @@ export async function initializeApplicationWizard(root, api, options = {}) {
         state.errorKey = error.code === 'APPLICATION_SESSION_REQUIRED' ? null : 'applicationLoadFailed';
         if (!state.application) {
             state.isNewApplicationIntake = true;
-            const restored = loadContactDraftFields(root.ownerDocument.defaultView);
-            if (restored) {
-                state.formValues = restored;
-            }
+            restoreContactDraft(root.ownerDocument.defaultView, state);
             await prepareNewApplicationIntake(root, state, api);
             return state;
         }
