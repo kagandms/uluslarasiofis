@@ -2,6 +2,13 @@
 
 The preflight compares the complete set of Worker secret names against a checked-in baseline. Both name lists use default JavaScript string sorting (UTF-16 code units), independent of the runner locale. Incoming API order is irrelevant; an additional, missing, duplicate or renamed secret stops the preflight. Required print secrets must still have type `secret_text` according to `wrangler.jsonc`.
 
+## Optional name: SCANNER_SECRET_2
+
+- The second office PC's own scanner secret (2026-12-28; status: tested locally, not released). The preflight passes with and without it, because deleting it is how the owner shuts out only that PC. When present it must appear once and have type `secret_text`. Every other unknown name still stops the preflight.
+- `src/server/routes/scanner-routes.js` accepts it only for `okul-pc-runner-2`. How it is made: [second PC runbook](../ikinci-ofis-bilgisayari-kurulumu.md).
+- Add the secret to the live Worker only after the release that contains this change. An older checkout's preflight would report it as unknown.
+- `scripts/ci/runtime-secret-metadata.mjs` is a protected path, so this change needs the owner's separate approval and a new `code_only_baseline_sha` before it can be released.
+
 ## Evidence for D1_ANALYTICS_API_TOKEN
 
 - Commit [`9acc1d86116591be616e6083a030523bba65363e`](https://github.com/kagandms/uluslarasiofis/commit/9acc1d86116591be616e6083a030523bba65363e), an ancestor of production SHA `8703552dea1bc7529ba60f3fdd596944cf176458`, introduced the staff D1 usage counter and its production configuration.
