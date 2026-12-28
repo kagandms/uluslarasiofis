@@ -97,6 +97,7 @@ Durum (2026-12-28): kod hazır, **kapalı**; canlı ayar yapılmadı, gerçek g�
 ### Sınırlar
 
 - Workers Paid ayda 3.000 e-postayı içerir, sonrası 1.000 e-posta başına 0,35 ABD dolarıdır. Yeni hesaplarda günlük limit düşük başlar ve sayı belgede yazmaz; yaz döneminden önce **Settings > Limits > Request increase** ile artış istenebilir.
+- Gönderilen e-posta sayısı ve tahmini ek ücret yetkili ekranındaki Cloudflare kartında görünür; sayı Cloudflare'den gelir ve hiçbir e-postayı durdurmaz. Bkz. [Cloudflare kullanım kartı](cloudflare-usage-card.md).
 - Günlük limit dolduğunda kayıt `mail_not_sent` ve `E_DAILY_LIMIT_EXCEEDED` olarak Worker loglarında görünür.
 
 ## Teslim edilebilirlik ve spam kontrolü

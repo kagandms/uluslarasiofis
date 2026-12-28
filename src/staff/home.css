@@ -766,6 +766,7 @@ body.dark-mode .staff-spreadsheet-transfer-error { color: #fca5a5; }
 #home-screen .cf-usage-row.is-danger .cf-usage-figures { color: #c0392b; font-weight: 700; }
 #home-screen .cf-usage-row.is-unavailable .cf-usage-figures { font-style: italic; }
 #home-screen .cf-usage-detail { display: block; margin-top: 0.2rem; color: var(--text-secondary); font-size: 0.64rem; }
+#home-screen .cf-usage-detail-line { display: block; line-height: 1.4; }
 #home-screen .cf-usage-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.6rem; color: var(--text-secondary); font-size: 0.64rem; line-height: 1.3; }
 #home-screen .cf-usage-refresh { margin-inline-start: auto; padding: 0.2rem 0.6rem; border: 1px solid var(--card-border); border-radius: 99px; background: transparent; color: var(--accent); font: inherit; font-weight: 700; cursor: pointer; }
 

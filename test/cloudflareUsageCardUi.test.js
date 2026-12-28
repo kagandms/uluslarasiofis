@@ -101,3 +101,38 @@ test('storage preference failures do not break the card', async () => {
     await tick();
     assert.equal(document.querySelectorAll('.cf-usage-row').length, 1);
 });
+
+const emails = (value, extra = {}) => metric('emails_sent', value, 3000, { period: 'billing', period_start: '2026-12-10', period_end: '2027-01-09', is_billing_day_set: true, ...extra });
+
+async function showMails(metrics, mail) {
+    const document = await staffDocument();
+    initCloudflareUsageCard({ root: document, fetcher: async () => Response.json({ retrievedAt: '2026-12-28T10:00:00Z', metrics, mail }) });
+    document.getElementById('cloudflare-usage-toggle').click();
+    await tick();
+    const read = (key) => document.querySelector(`[data-metric="${key}"]`);
+    return { row: read('emails_sent'), gmail: read('gmail_backup') };
+}
+
+test('the mail row shows the billing period, what waits and the Gmail backup', async () => {
+    const { row, gmail } = await showMails([emails(412, { estimated_extra_usd: 0 })], { waiting: 7, gmail_sent: 3, gmail_limit: 100 });
+    assert.match(row.textContent, /Bu dönem gönderilen e-posta412 \/ 3\.000 ücretsiz/u);
+    assert.match(row.textContent, /10\.12\.2026 – 09\.01\.2027/u);
+    assert.match(row.textContent, /Sırada bekleyen Göç İdaresi e-postası: 7/u);
+    assert.doesNotMatch(row.textContent, /ek ücret|ayarlanmadı/u);
+    assert.match(gmail.textContent, /Gmail yedeği · son 24 saat3 \/ 100/u);
+});
+
+test('the mail row names the extra price calmly and an unset billing day', async () => {
+    const { row } = await showMails([emails(3400, { estimated_extra_usd: 0.35, is_billing_day_set: false })], { waiting: 0, gmail_sent: 0, gmail_limit: 100 });
+    assert.match(row.textContent, /Ücretsiz hak aşıldı, tahmini ek ücret: 0,35 \$ \(vergi hariç\)/u);
+    assert.match(row.textContent, /fatura günü ayarlanmadı/u);
+    assert.equal(row.classList.contains('is-danger') || row.classList.contains('is-warning'), false);
+});
+
+test('mail numbers that cannot be read are never zero', async () => {
+    const { row, gmail } = await showMails([emails(null), metric('r2_class_a', 1, 100)], null);
+    assert.match(row.textContent, /Bu dönem gönderilen e-postaalınamadı/u);
+    assert.match(row.textContent, /Sırada bekleyen: alınamadı/u);
+    assert.match(gmail.textContent, /son 24 saatalınamadı/u);
+    assert.equal(row.querySelector('[role="progressbar"]').hasAttribute('aria-valuenow'), false);
+});

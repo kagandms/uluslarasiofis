@@ -34,6 +34,7 @@ import { enqueueStaffNotification, previewStaffNotification, readStaffNotificati
 import { handleMetaWhatsAppWebhook } from './services/metaWhatsAppWebhook.js';
 import { handleTelegramWebhook } from './routes/telegramWebhookRoutes.js';
 import { createMetaWhatsAppProvider } from './services/metaWhatsAppProvider.js';
+import { readMailQueueStatus } from './services/mailQueueStatus.js';
 import { runMigrationMailBatch } from './services/migrationMailService.js';
 import { runNotificationDispatchBatch } from './services/notificationDispatcher.js';
 import { handleStaffApplicationDeletion } from './routes/staffApplicationDeletionRoutes.js';
@@ -120,7 +121,8 @@ async function routeApi(request, environment, requestId, cache, executionContext
     if (pathname === '/api/staff/admin/usage') {
         requireMethod(request, 'GET');
         await requireStaff(request, environment);
-        return readCloudflareUsage({ environment, cache });
+        const [usage, mail] = await Promise.all([readCloudflareUsage({ environment, cache }), readMailQueueStatus(environment.DB)]);
+        return { ...usage, mail };
     }
     if (pathname === '/api/staff/work-hours' || pathname.startsWith('/api/staff/work-hours/')) return handleStaffWorkHours(request, environment, requestId);
     if (pathname === '/api/staff/assistant') return handleStaffAssistant(request, environment, requestId);
