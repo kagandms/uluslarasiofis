@@ -5,6 +5,7 @@ import { handlePhysicalIntakes } from './routes/physical-intake-routes.js';
 import { handleMobileTransfer, cleanupMobileTransfers } from './routes/mobile-transfer-routes.js';
 import { requirePrintRequestAccess } from './services/print-access.js';
 import { readStaffPrintUatStatus, uploadPrintUatDocument } from './routes/print-uat-routes.js';
+import { handleStaffOfficePcCommand } from './routes/staffOfficePcRoutes.js';
 import { handleScannerRequest, handleStaffScannerRequest, prioritizeStaffDocumentScan } from './routes/scanner-routes.js';
 import { createScannerRepository } from './repositories/d1/scanner-repository.js';
 import { ApiError, RepositoryConfigurationError } from './domain/errors.js';
@@ -161,6 +162,7 @@ async function routeApi(request, environment, requestId, cache, executionContext
         return prioritizeStaffDocumentScan(request, environment, applicationId, documentCode, requestId);
     }
     if (['/api/staff/scanner/status', '/api/staff/scanner/retry'].includes(pathname)) return handleStaffScannerRequest(request, environment, requestId);
+    if (pathname === '/api/staff/office-pcs/command') return handleStaffOfficePcCommand(request, environment, requestId);
     const deletionMatch = pathname.match(/^\/api\/staff\/applications\/([^/]+)\/delete$/);
     if (deletionMatch) {
         let applicationId;

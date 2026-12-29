@@ -73,6 +73,8 @@ const requireFromWrangler = createRequire(createRequire(import.meta.url).resolve
 const CALLER = `export default { async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === '/status') return Response.json(await env.OFFICE_OCR.status());
+    if (url.pathname === '/controls') return Response.json(await env.OFFICE_OCR.controls());
+    if (url.pathname === '/command') return Response.json(await env.OFFICE_OCR.command(...await request.json()));
     const page = new Uint8Array(await request.arrayBuffer());
     // Without a priority this is exactly the call of the portal that is live today.
     const priority = url.searchParams.get('priority');
@@ -93,13 +95,17 @@ export async function startRelay({ bindings = { OFFICE_OCR_SECRET: SECRET }, lim
     const relay = new Miniflare(convertV4MiniflareOptions({ ...(port === undefined ? {} : { host: '127.0.0.1', port }), workers: [
         { ...common, name: 'portal', script: CALLER, serviceBindings: { OFFICE_OCR: { name: 'goc-okuma', entrypoint: 'PortalEntrypoint' } } },
         { ...common, name: 'goc-okuma', script: bundle.outputFiles[0].text, bindings,
-            routes: ['*/link'], durableObjects: { HUB: { className: 'OfficeOcrHub', useSQLite: true } } }
+            routes: ['*/link', '*/control'], durableObjects: { HUB: { className: 'OfficeOcrHub', useSQLite: true } } }
     ] }));
     return Object.assign(relay, {
         open: (secret, headers = {}) => relay.dispatchFetch('http://relay.test/link', {
             headers: { Upgrade: 'websocket', Authorization: `Bearer ${secret}`, ...headers } }),
         read: async (body, priority) => (await relay.dispatchFetch(`http://portal.test/${priority ? `?priority=${priority}` : ''}`, { method: 'POST', body })).json(),
         status: async () => (await relay.dispatchFetch('http://portal.test/status')).json(),
+        openControl: (secret, headers = {}) => relay.dispatchFetch('http://relay.test/control', {
+            headers: { Upgrade: 'websocket', Authorization: `Bearer ${secret}`, ...headers } }),
+        controls: async () => (await relay.dispatchFetch('http://portal.test/controls')).json(),
+        command: async (...values) => (await relay.dispatchFetch('http://portal.test/command', { method: 'POST', body: JSON.stringify(values) })).json(),
         evict: (webSockets = 'hibernate') => relay.unsafeEvictDurableObject('goc-okuma', 'OfficeOcrHub', { name: 'office-pc', webSockets })
     });
 }

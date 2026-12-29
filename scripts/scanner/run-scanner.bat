@@ -55,8 +55,8 @@ if not exist "%SCANNER_SECRET_FILE%" (
     echo [HATA] scanner.secret dosyasi bulunamadi!
     echo Konum: %SCANNER_SECRET_FILE%
     echo.
-    echo Lutfen Mac'inizdeki scanner.secret dosyasini bu klasore kopyalayin:
-    echo %SCANNER_STATE_DIR%
+    echo Ikinci ofis bilgisayarinda sifreyi ofis sahibi bir kez olusturur:
+    echo .\scripts\scanner\setup-office-secrets.ps1
     pause
     exit /b 1
 )

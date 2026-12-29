@@ -13,3 +13,5 @@ R2_SECRET_ACCESS_KEY=
 
 # Dedicated machine credential; provision privately, never share with staff browsers.
 SCANNER_SECRET=
+# Optional: the second office PC's own credential; valid only for okul-pc-runner-2.
+SCANNER_SECRET_2=

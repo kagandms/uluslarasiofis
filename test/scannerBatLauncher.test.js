@@ -132,3 +132,28 @@ test('setup-office-pc.ps1 protects the first PC, secrets and the off switch', ()
   assert.match(setup, /-ExecutionTimeLimit \(\[TimeSpan\]::Zero\)/);
   assert.match(setup, /-Priority 5 /);
 });
+
+test('setup-office-secrets.ps1 never shows a secret and keeps a file only after Cloudflare accepted it', () => {
+  const script = readScript('setup-office-secrets.ps1');
+  assert.match(script, /^[\x00-\x7f]*$/);
+  const code = script.replace(/^\s*#.*$/gm, '');
+  const guard = code.indexOf('.topkapi-print-agent');
+  for (const change of ['wrangler login', 'New-SecretFile $Draft', 'secret put', 'Move-Item', 'Remove-Item']) {
+    assert.ok(guard > 0 && code.lastIndexOf(change) > guard, `${change} must exist after the first-PC guard`);
+  }
+  assert.match(code, /-cne 'okul-pc-runner-2'/);
+  assert.match(code, /File = 'ocr-link\.secret'; Name = 'OFFICE_OCR_SECRET_2'; Target = '--config workers\/office-ocr\/wrangler\.jsonc'/);
+  assert.match(code, /File = 'scanner\.secret'; Name = 'SCANNER_SECRET_2'; Target = '--env production'/);
+  // The value lives in one expression that ends in the file; the only file read back is the PC's name.
+  assert.equal(code.match(/ToBase64String/g).length, 1);
+  assert.match(code, /WriteAllText\(\$Path, \[Convert\]::ToBase64String/);
+  assert.deepEqual(code.match(/Get-Content[^)]*/g), ['Get-Content $IdFile -TotalCount 1']);
+  assert.doesNotMatch(code, /Clipboard|ReadAll|\btype\b|Tee-Object|Start-Transcript/i);
+  assert.match(code, /secret put [^\n]* < `"\$Draft`""\s+if \(\$LASTEXITCODE -eq 0\) \{\s+Move-Item \$Draft \$File/);
+  assert.match(code, /finally \{\s+if \(Test-Path \$Draft\) \{ Remove-Item \$Draft \}/);
+  assert.match(code, /finally \{\s+& npx\.cmd --no-install wrangler logout/);
+  // A missing Wrangler must stop the script: npx would ask to download it and read the secret as the answer.
+  assert.equal(code.match(/npx(\.cmd)? --no-install wrangler /g).length, 3);
+  assert.doesNotMatch(code, /npx(\.cmd)? wrangler/);
+  assert.ok(code.indexOf('node_modules\\wrangler\\package.json') < code.indexOf('wrangler login'));
+});

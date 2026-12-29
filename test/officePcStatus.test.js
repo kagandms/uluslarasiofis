@@ -46,8 +46,8 @@ test('both PCs get a card with merged scanner and reader state, contact and sign
         readers: [reader(PC_1, 'reading', 70_000), reader(PC_2)] });
 
     assert.equal(page.cards.length, 2);
-    assert.match(page.cards[0], /^Ofis Bilgisayarı 1okul-pc-runner-1Belge tarama: HazırBelge okuma: OkuyorSon bağlantı: 1 dk önceVirüs veritabanı: 1 gün önce$/);
-    assert.match(page.cards[1], /^Ofis Bilgisayarı 2.*Belge tarama: TarıyorBelge okuma: BağlıSon bağlantı: az önceVirüs veritabanı: 5 saat önce$/);
+    assert.match(page.cards[0], /^Gri Dell PCokul-pc-runner-1Belge tarama: HazırBelge okuma: OkuyorSon bağlantı: 1 dk önceVirüs veritabanı: 1 gün önce$/);
+    assert.match(page.cards[1], /^Lenovo ThinkPad.*Belge tarama: TarıyorBelge okuma: BağlıSon bağlantı: az önceVirüs veritabanı: 5 saat önce$/);
     assert.ok(page.root.querySelector('.staff-scanner-pc dd[title]').title);
     assert.deepEqual(page.warnings, []);
     assert.equal(page.color, 'success');
@@ -57,8 +57,8 @@ test('a stopped PC is named outside the collapsed details and before the backlog
     const page = await show(context, { jobs: [{ status: 'queued', count: 4 }], runners: [runner(PC_1), runner(PC_2, { seen: 3 * MINUTE })] });
 
     assert.equal(page.color, 'amber');
-    assert.equal(page.badge, '⚠️ Ofis Bilgisayarı 2: belge taraması durdu');
-    assert.match(page.warnings[0], /^Ofis Bilgisayarı 2: Belge taraması durdu\. Bilgisayarı açın.*Diğer bilgisayar çalışmaya devam ediyor\.$/);
+    assert.equal(page.badge, '⚠️ Lenovo ThinkPad: belge taraması durdu');
+    assert.match(page.warnings[0], /^Lenovo ThinkPad: Belge taraması durdu\. Bilgisayarı açın.*Diğer bilgisayar çalışmaya devam ediyor\.$/);
     assert.match(page.cards[1], /Belge tarama: DurduBelge okuma: BilinmiyorSon bağlantı: 3 dk önce/);
     const region = page.root.querySelector('[role="status"]');
     assert.equal(region.closest('.staff-scanner-details-collapse'), null);
@@ -82,7 +82,7 @@ test('the overall state is offline only when no PC can scan, and nobody is said 
 
 test('signature age warns after 2 days and stops counting as scanning after 7', async (context) => {
     const late = await show(context, { runners: [runner(PC_1), runner(PC_2, { signature: 3 * DAY })] });
-    assert.equal(late.badge, '⚠️ Ofis Bilgisayarı 2: Virüs veritabanı 2 günden eski');
+    assert.equal(late.badge, '⚠️ Lenovo ThinkPad: Virüs veritabanı 2 günden eski');
     assert.match(late.warnings[0], /güncelleme gecikiyor, tarama sürüyor/);
     assert.match(late.cards[1], /Belge tarama: Hazır.*Virüs veritabanı: 3 gün önce/);
 
@@ -95,7 +95,7 @@ test('signature age warns after 2 days and stops counting as scanning after 7', 
 test('a lost reading link is amber and never called a scanning outage', async (context) => {
     const page = await show(context, { runners: [runner(PC_1), runner(PC_2)], readers: [reader(PC_1), reader(PC_2, 'offline', HOUR)] });
     assert.equal(page.color, 'amber');
-    assert.equal(page.badge, '⚠️ Ofis Bilgisayarı 2: belge okuma bağlantısı kesildi');
+    assert.equal(page.badge, '⚠️ Lenovo ThinkPad: belge okuma bağlantısı kesildi');
     assert.match(page.warnings[0], /bu bilgisayarda tarama sürüyor.*Diğer bilgisayar çalışmaya devam ediyor/);
     assert.doesNotMatch(page.root.textContent, /çevrimdışı/i);
 
@@ -128,7 +128,7 @@ test('old and unknown names appear only while active and never warn', async (con
 
 test('a reader without a scanner row gets a card, and no scanner at all stays as before', async (context) => {
     const page = await show(context, { runners: [runner(PC_1)], readers: [reader(PC_1), reader(PC_2)] });
-    assert.match(page.cards[1], /^Ofis Bilgisayarı 2.*Belge tarama: KapalıBelge okuma: BağlıSon bağlantı: az önce$/);
+    assert.match(page.cards[1], /^Lenovo ThinkPad.*Belge tarama: KapalıBelge okuma: BağlıSon bağlantı: az önce$/);
     assert.equal(page.color, 'success');
 
     await page.poll({ runners: [], readers: [] });
@@ -143,7 +143,7 @@ test('a scanner switched off on purpose is no fault, but its reading link is sti
     assert.match(page.cards[1], /Belge tarama: Bilerek kapalıBelge okuma: BağlıSon bağlantı: az önce$/);
 
     await page.poll({ readers: [reader(PC_1), reader(PC_2, 'offline', HOUR)] });
-    assert.equal(page.badge, '⚠️ Ofis Bilgisayarı 2: belge okuma bağlantısı kesildi');
+    assert.equal(page.badge, '⚠️ Lenovo ThinkPad: belge okuma bağlantısı kesildi');
     assert.doesNotMatch(page.warnings[0], /tarama/i);
     assert.match(page.cards[1], /Son bağlantı: 1 saat önce/);
 
@@ -160,8 +160,8 @@ test('a switched-off spare is offered when no other PC can scan', async (context
     const page = await show(context, { runners: [runner(PC_1, { seen: HOUR }), switchedOff(PC_2)], readers: [reader(PC_1, 'offline', HOUR), reader(PC_2)] });
     assert.equal(page.color, 'danger');
     assert.equal(page.warnings.length, 2);
-    assert.match(page.warnings[0], /^Ofis Bilgisayarı 1: .*Diğer bilgisayarda yalnız belge okuma sürüyor\.$/);
-    assert.match(page.warnings[1], /^Ofis Bilgisayarı 2: Yedek tarayıcısı kapalı; açma adımı kurulum rehberinde\.$/);
+    assert.match(page.warnings[0], /^Gri Dell PC: .*Diğer bilgisayarda yalnız belge okuma sürüyor\.$/);
+    assert.match(page.warnings[1], /^Lenovo ThinkPad: Yedek tarayıcısı kapalı; açma adımı kurulum rehberinde\.$/);
 });
 
 test('an unchanged warning is not rewritten by a poll, and is cleared when the state is unknown', async (context) => {

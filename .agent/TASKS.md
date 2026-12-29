@@ -28,3 +28,5 @@
 - [x] Relay deployed, office PC connected, real passports and forms tried (2026-12-25).
 - [x] `OFFICE_OCR` and `OFFICE_OCR_READ=only` added in the dashboard, migration `0056` applied (2026-12-25).
 - [x] Google/Azure code and secrets removed (2026-12-25, owner's request).
+- [x] Database snapshots are read in pages and stored compressed; restore covered by a test (branch `agent/gece-yedegi`, 2026-12-28).
+- [ ] (owner) Review, merge and release the snapshot change (full path: `preflight`, then `publish`), then confirm that the first snapshot completes.
