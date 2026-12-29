@@ -4,10 +4,10 @@ One small window (`scripts/office_panel/`) that shows document scanning, printin
 
 ## What it shows
 
-- On top: the PC's name (`Ofis Bilgisayarı 2` for `okul-pc-runner-2` in `runner-id.txt`; no file means the first PC) and one sentence for the whole PC: "Her şey çalışıyor" or "N sorun var".
+- On top: the PC's name (`Gri Dell PC` for `okul-pc-runner-1`, `Lenovo ThinkPad` for `okul-pc-runner-2` in `runner-id.txt`; no file means the first PC) and one sentence for the whole PC: "Her şey çalışıyor" or "N sorun var".
 - One card per service: a state in words, the last result and **Yeniden başlat**. The button turns burgundy only when there is a problem.
 - **Yazdırma** appears only where the Print Agent is installed (`%USERPROFILE%\.topkapi-print-agent` or its startup file).
-- **Bilerek kapalı** (grey) means the scanner was switched off with `setup-office-pc.ps1 -Scanner Off`. It is not counted as a problem, has no button, and `--ensure` does not start it. **Durdu** (red) means the program should be running but is not.
+- **Bilerek kapalı** (grey) means the service was closed from the [staff screen](bilgisayar-yonetimi.md) or, for the scanner, with `setup-office-pc.ps1 -Scanner Off`. It is not counted as a problem, has no button, and `--ensure` does not start it. **Durdu** (red) means the program should be running but is not.
 - "Bugün N belge / sayfa" is shown only when the part of the log that is read reaches back to midnight.
 - With less than 1 GB of free memory, an amber line at the bottom asks to close browser tabs and programs. It is not counted as a problem.
 - For 90 seconds after a restart, old trouble in the log is shown as "Başlıyor".
@@ -16,7 +16,7 @@ One small window (`scripts/office_panel/`) that shows document scanning, printin
 
 - Scanning and printing stay separate programs, each kept alive by its own hidden `wscript` loop. The panel only reads their processes and logs; closing it changes nothing.
 - **Yeniden başlat** stops that service only, checks that it is gone, then starts it the usual way (`TopkapiScanner` task or `TopkapiPrintAgent.vbs`). It never starts a second copy.
-- `office_panel.pyw --ensure` starts, without a window, a service whose loop and program are both gone. It is meant for a scheduled task every 5 minutes. One service that fails to start does not keep the others down; the exit code is then 1.
+- `office_panel.pyw --ensure` starts, without a window, a service whose loop and program are both gone. This includes the staff screen's listener where it is switched on, so this task must stay even if the window is no longer used. It is meant for a scheduled task every 5 minutes. One service that fails to start does not keep the others down; the exit code is then 1.
 - **Belge okuma** gets a button and `--ensure` only after the [instant reading link](office-ocr-link.md) has its secret file. Otherwise the scanner starts OCR when needed.
 - It needs only the installed Python 3.12, no administrator rights, and never opens a secret or a document.
 

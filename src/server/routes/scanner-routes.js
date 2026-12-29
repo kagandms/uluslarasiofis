@@ -3,6 +3,7 @@ import { requireStaff } from '../auth/staffAuth.js';
 import { hashScannerValue, MAX_SCAN_BYTES, requireScannerIdentifier, validateScannerResult } from '../domain/scanner-policy.js';
 import { createScannerRepository } from '../repositories/d1/scanner-repository.js';
 import { readJsonBody } from '../http/requestBody.js';
+import { readOfficeControls } from '../services/officeControl.js';
 import { readOfficeReaders } from '../services/officeOcrReader.js';
 import { MAX_OCR_BODY_BYTES, summarizeOfficeOcr, validateOfficeOcr } from '../domain/office-ocr.js';
 import { requireMethod, requireSameOrigin } from './shared.js';
@@ -166,8 +167,8 @@ export async function handleStaffScannerRequest(request,environment,requestId) {
     const repository = createScannerRepository(environment.DB);
     const now = new Date().toISOString();
     if (request.method==='GET') {
-        const [status,readers] = await Promise.all([repository.readStatus({ now }),readOfficeReaders(environment)]);
-        return { ...status,readers };
+        const [status,readers,controls] = await Promise.all([repository.readStatus({ now }),readOfficeReaders(environment),readOfficeControls(environment)]);
+        return { ...status,readers,controls,can_control:staff.role==='admin' };
     }
     await repository.reconcile(now);
     const body = await readJsonBody(request,1024);
