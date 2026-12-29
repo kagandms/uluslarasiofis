@@ -401,6 +401,21 @@ The code-only baseline advanced to `705ed07a9e366933d1f819b64f6ff03d3cbb6e1b` (t
 Validation status: the baseline records the reviewed source boundary only; it does not prove live artifact equality or
 rollback safety. A rollback to an older version cannot read with a cloud service any more.
 
+## Migration Authority mail configuration
+
+Dated 29 December 2026. The owner decided, in the session conversation, that students get a mail when their application is
+forwarded to the Migration Authority and none about its approval. `wrangler.jsonc` declares the new variable
+`MIGRATION_MAIL_ENABLED` = `true` under `env.production` only. Migrations, secrets, bindings and cron triggers did not change.
+
+**The live variable has not been added yet.** The owner adds it in the Cloudflare dashboard right before `preflight` of the
+release that carries this section: `scripts/ci/worker-settings.mjs` stops a release while the live variables differ from
+`wrangler.jsonc`, in either direction. No other release may run in between.
+
+The code-only baseline advanced to `1387150bbf804acaa65ab1ff5e9b0267e27a859d` (the reviewed source that contains this variable).
+Validation status: the baseline records the reviewed source boundary only; it does not prove live artifact equality or
+rollback safety. Real delivery of this mail has not been tested, and no preflight has run for the candidate that carries this
+baseline.
+
 ## Workers AI binding (chatbot)
 
 Dated 2026-11-23. The Workers AI binding (`AI`) is **not** created or updated by the release
