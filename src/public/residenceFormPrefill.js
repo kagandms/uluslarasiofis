@@ -727,7 +727,9 @@ export function mountResidenceFormIntake(root, { locale, session, readForm, read
             session.error = null;
             render(session.photos.length < MIN_PHOTOS ? '.residence-intake-title' : '[data-action="finish-photos"]');
         }
-        queuePhotoChecks(session, candidates.filter((photo) => session.photos.includes(photo)), checkPhoto, document, waitForEntrance(screen));
+        const placed = candidates.filter((photo) => session.photos.includes(photo));
+        // When the crop screen cannot open, the photos are simply taken.
+        if (placed.length) void cropPhotos(placed).then(({ photos }) => { if (!isOver) checkPhotos(photos); });
     }
 
     function handleFiles(files, kind) {
@@ -745,41 +747,57 @@ export function mountResidenceFormIntake(root, { locale, session, readForm, read
         replacedPhoto = null;
     }
 
-    /** From here on the cropped photo is the photo: it is checked, read and stored. The original stays for another crop. */
-    async function cropPhoto(photo) {
-        if (isCropping) return;
+    function checkPhotos(photos) {
+        queuePhotoChecks(session, photos.filter((photo) => session.photos.includes(photo)), checkPhoto, document, waitForEntrance(screen));
+    }
+
+    /**
+     * Offers to crop these photos one after the other. From then on a cropped photo is the photo: it is checked, read and
+     * stored; the original stays for another crop. Photos without an answer stay as they are.
+     * @returns {Promise<{ photos: object[], hasFailed: boolean }>} The photos that stand in their places afterwards.
+     */
+    async function cropPhotos(photos) {
+        const current = [...photos];
+        if (isCropping) return { photos: current, hasFailed: false };
         isCropping = true;
-        let answer = null;
         try {
-            const opened = await openCrop(document, { locale, page: session.photos.indexOf(photo) + 1, file: photo.original, crop: photo.crop });
-            if (isOver || session.read || !session.photos.includes(photo)) {
-                opened.close();
-                return;
-            }
+            const opened = await openCrop(document, {
+                locale,
+                photos: photos.map((photo) => ({ file: photo.original, crop: photo.crop, page: session.photos.indexOf(photo) + 1 })),
+                onAnswer(index, answer) {
+                    const place = session.photos.indexOf(current[index]);
+                    if (place < 0 || answer.file === current[index].file) return;
+                    current[index] = { ...current[index], ...answer, warning: null, isWarningDismissed: false };
+                    session.photos[place] = current[index];
+                    stopUnwantedPhotoCheck(session);
+                    screen.querySelectorAll('.residence-intake-page')[place]?.replaceWith(createPhotoSlot(place));
+                    releasePhotoUrls((shown) => session.photos.includes(shown));
+                }
+            });
+            if (isOver) opened.close();
             cropScreen = opened;
-            answer = await opened.result;
+            const { hasFailed } = await opened.result;
+            return { photos: current, hasFailed };
         } catch {
-            if (!isOver && session.photos.includes(photo) && !session.read) showError('cropFailed');
-            return;
+            return { photos: current, hasFailed: true };
         } finally {
             isCropping = false;
             cropScreen = null;
         }
-        const index = session.photos.indexOf(photo);
-        if (isOver || session.read || index < 0) return;
-        const findButton = () => screen.querySelectorAll('[data-action="crop-photo"]')[index];
-        if (!answer) {
-            findButton()?.focus({ preventScroll: true });
+    }
+
+    async function cropAgain(photo) {
+        const place = session.photos.indexOf(photo);
+        const { photos: [cropped], hasFailed } = await cropPhotos([photo]);
+        if (isOver || session.read) return;
+        if (hasFailed) {
+            showError('cropFailed');
             return;
         }
-        const cropped = { ...photo, ...answer, warning: null, isWarningDismissed: false };
-        session.photos[index] = cropped;
-        stopUnwantedPhotoCheck(session);
-        screen.querySelectorAll('.residence-intake-page')[index].replaceWith(createPhotoSlot(index));
-        releasePhotoUrls((shown) => session.photos.includes(shown));
-        findButton().focus({ preventScroll: true });
+        screen.querySelectorAll('[data-action="crop-photo"]')[place]?.focus({ preventScroll: true });
+        if (cropped === photo) return;
         photoNotice.textContent = messages.cropDone;
-        queuePhotoChecks(session, [cropped], checkPhoto, document, Promise.resolve());
+        checkPhotos([cropped]);
     }
 
     function pick(kind, photo = null) {
@@ -802,7 +820,7 @@ export function mountResidenceFormIntake(root, { locale, session, readForm, read
         'choose-pdf': () => pick('pdf'),
         'choose-camera': () => pick('camera'),
         'choose-gallery': () => pick('gallery'),
-        'crop-photo': (button) => void cropPhoto(session.photos[Number(button.dataset.index)]),
+        'crop-photo': (button) => void cropAgain(session.photos[Number(button.dataset.index)]),
         'replace-photo'(button) {
             const photo = session.photos[Number(button.dataset.index)];
             pick(photo.isFromCamera ? 'camera' : 'gallery', photo);

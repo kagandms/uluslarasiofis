@@ -1,0 +1,171 @@
+@import 'cropperjs/dist/cropper.css';
+
+.photo-crop {
+    box-sizing: border-box;
+    width: min(100vw, 42rem);
+    max-width: none;
+    /* The small height does not change while the browser bars come and go, so the box does not jump. */
+    height: min(100vh, 60rem);
+    height: min(100svh, 60rem);
+    max-height: none;
+    margin: auto;
+    padding: 0.7rem 0.8rem;
+    padding-block-end: max(0.8rem, env(safe-area-inset-bottom));
+    overflow: hidden;
+    overscroll-behavior: contain;
+    border: 0;
+    background: #fff;
+    color: #20232a;
+}
+
+.photo-crop[open] {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+}
+
+.photo-crop::backdrop { background: rgb(20 22 28 / 62%); }
+
+/* Browsers without showModal() get a plain fixed box. */
+.photo-crop.photo-crop[open]:not(:modal) {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+}
+
+.photo-crop [hidden] { display: none; }
+
+.photo-crop-header {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+}
+
+.photo-crop-title {
+    margin: 0;
+    color: var(--public-burgundy, #7e1830);
+    font-size: 1.12rem;
+    line-height: 1.3;
+}
+
+.photo-crop-title:focus { outline: none; }
+.photo-crop-counter { color: #505766; font-variant-numeric: tabular-nums; }
+.photo-crop-close { margin-inline-start: auto; }
+
+.photo-crop-stage {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: hidden;
+    border-radius: 0.6rem;
+    background: #2b2f37;
+    touch-action: none;
+}
+
+.photo-crop-stage:focus-visible {
+    outline: 3px solid var(--public-burgundy, #7e1830);
+    outline-offset: 2px;
+}
+
+.photo-crop-stage > img {
+    display: block;
+    max-width: 100%;
+    opacity: 0;
+}
+
+.photo-crop-status {
+    min-height: 1.2rem;
+    margin: 0;
+    color: #505766;
+    font-size: 0.85rem;
+    line-height: 1.3;
+    text-align: center;
+}
+
+.photo-crop-tools {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.6rem;
+}
+
+.photo-crop-fine {
+    display: grid;
+    grid-template-columns: 2.75rem minmax(0, 1fr) 2.75rem;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.photo-crop-fine .application-button { padding: 0; font-size: 1.3rem; }
+
+.photo-crop-slider {
+    width: 100%;
+    min-width: 0;
+    height: 2.75rem;
+    margin: 0;
+    accent-color: var(--public-burgundy, #7e1830);
+}
+
+.photo-crop-answers { display: grid; gap: 0.5rem; }
+.photo-crop .application-button { min-width: 0; overflow-wrap: anywhere; }
+.photo-crop-answers .application-button { min-height: 3rem; }
+.photo-crop .application-button-secondary:disabled { color: #8a919c; cursor: not-allowed; }
+
+.photo-crop-answers .photo-crop-all {
+    min-height: 2.75rem;
+    background: none;
+    color: var(--public-burgundy, #7e1830);
+    text-decoration: underline;
+}
+
+/* The box in the colours of the page, with edges and corners wide enough for a finger. */
+.photo-crop .cropper-view-box { outline: 2px solid #fff; }
+.photo-crop .cropper-line { background: none; opacity: 1; }
+.photo-crop .cropper-line.line-n, .photo-crop .cropper-line.line-s { height: 28px; }
+.photo-crop .cropper-line.line-e, .photo-crop .cropper-line.line-w { width: 28px; }
+.photo-crop .cropper-line.line-n { top: -14px; }
+.photo-crop .cropper-line.line-s { bottom: -14px; }
+.photo-crop .cropper-line.line-e { right: -14px; }
+.photo-crop .cropper-line.line-w { left: -14px; }
+
+.photo-crop .cropper-point {
+    width: 44px;
+    height: 44px;
+    background: none;
+    opacity: 1;
+}
+
+.photo-crop .cropper-point::before {
+    content: '';
+    position: absolute;
+    inset: 13px;
+    width: auto;
+    height: auto;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    background: var(--public-burgundy, #7e1830);
+    opacity: 1;
+}
+
+.photo-crop .cropper-point.point-n, .photo-crop .cropper-point.point-s { margin-left: -22px; }
+.photo-crop .cropper-point.point-e, .photo-crop .cropper-point.point-w { margin-top: -22px; }
+.photo-crop .cropper-point.point-n, .photo-crop .cropper-point.point-ne, .photo-crop .cropper-point.point-nw { top: -22px; }
+.photo-crop .cropper-point.point-s, .photo-crop .cropper-point.point-se, .photo-crop .cropper-point.point-sw { bottom: -22px; }
+.photo-crop .cropper-point.point-e, .photo-crop .cropper-point.point-ne, .photo-crop .cropper-point.point-se { right: -22px; }
+.photo-crop .cropper-point.point-w, .photo-crop .cropper-point.point-nw, .photo-crop .cropper-point.point-sw { left: -22px; }
+
+/* A phone held sideways: the picture gets the whole height and the buttons stand beside it. */
+@media (orientation: landscape) and (max-height: 30rem) {
+    .photo-crop { width: 100vw; }
+
+    .photo-crop[open] {
+        display: grid;
+        grid-template: auto 1fr auto auto / minmax(0, 1fr) 15rem;
+        column-gap: 0.8rem;
+    }
+
+    .photo-crop-stage { grid-area: 1 / 1 / -1 / 2; }
+    .photo-crop > :not(.photo-crop-stage) { grid-column: 2; }
+    .photo-crop-tools { grid-template-columns: minmax(0, 1fr); gap: 0.35rem; }
+    .photo-crop-answers { gap: 0.35rem; }
+    .photo-crop .application-button { min-height: 2.5rem; padding-block: 0.3rem; }
+}

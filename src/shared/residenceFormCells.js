@@ -30,13 +30,17 @@ const UNIT = FONT_SIZE / 1000;
 const I_STEM_CENTER = (INK.I[0] + INK.I[1]) / 2 * UNIT;
 const DEFAULT_CAP_HEIGHT = 10.8;
 
-/** Tolerances well below the narrowest letter in Helvetica: "i"/"l" = 3.24 u (email), "I"/space = 4.06 u (name). */
+/** Well below the narrowest letter of a name in Helvetica, "I" or a space with 4.06 u. */
 const WIDTH_TOLERANCE_NAME = 2.2;
-const WIDTH_TOLERANCE_EMAIL = 2.0;
 const MIN_CONTRAST_RATIO = 0.25;
 const MIN_CONTRAST_LEVELS = 18;
 const MIN_SIGNAL_TO_NOISE = 3.5;
 const MIN_SHARPNESS = 0.055;
+/** How much a bent sheet may stretch a line, and how much better its text must then fit than its neighbours (right: 0.076 or more, wrong: -0.04 or less). */
+const STRETCH_RANGE = [0.94, 1.04];
+const MIN_GAP_ADVANTAGE = 0.02;
+/** Bends of the line that are tried, in form units at its middle. */
+const BENDS = [-1.5, -1, -0.5, 0, 0.5, 1, 1.5];
 /** Clear gap above cap height between an undotted I (<= 0.50) and a dotted İ (>= 1.25). */
 const DOT_MAX_UNDOTTED = 0.5;
 const DOT_MIN_DOTTED = 1.25;
@@ -167,19 +171,29 @@ function findBorders(gray, bg, width, height, k) {
     return { searchFrom, searchTo, isRowBorder, maxBorderDark };
 }
 
-function measureBackgroundNoise(gray, bg, width, height, searchFrom, searchTo, bandTop, bandBottom, isRowBorder) {
-    const diffs = [];
-    for (let y = 2; y < height - 2; y += 2) {
-        if (isRowBorder[y] || (y >= bandTop - 2 && y < bandBottom + 2)) continue;
-        for (let x = searchFrom; x < searchTo; x += 8) {
-            diffs.push(Math.abs(bg[x] - gray[y * width + x]) / Math.max(1, bg[x]));
+/**
+ * Noise of the empty paper above and below the text. With `isCalmerSide` only the calmer side counts, because on bent paper
+ * a slanted table line crosses the other; names keep both, which also refuses a very blurred cell.
+ */
+function measureBackgroundNoise(gray, bg, width, height, searchFrom, searchTo, bandTop, bandBottom, isRowBorder, isCalmerSide) {
+    const collect = (from, to) => {
+        const diffs = [];
+        for (let y = from; y < to; y += 2) {
+            if (isRowBorder[y]) continue;
+            for (let x = searchFrom; x < searchTo; x += 8) diffs.push(Math.abs(bg[x] - gray[y * width + x]) / Math.max(1, bg[x]));
         }
-    }
-    return diffs.length ? quantile(diffs, 0.95) : 0.05;
+        return diffs;
+    };
+    const sides = [collect(2, bandTop - 2), collect(bandBottom + 2, height - 2)].filter((side) => side.length > 0);
+    if (sides.length === 0) return 0.05;
+    return Math.min(...(isCalmerSide ? sides : [sides.flat()]).map((side) => quantile(side, 0.95)));
 }
 
-/** Finds the outer horizontal ink span of the text, bridging spaces while ignoring isolated distant dust specks. */
-function findInkSpan(gray, bg, width, searchFrom, searchTo, bandTop, bandBottom, isRowBorder, threshold, k) {
+/**
+ * Finds the outer horizontal ink span of the text, bridging spaces while ignoring isolated distant dust specks. An address
+ * has no blanks, so with `isOneWord` only the longest piece counts and a slanted table line further right does not.
+ */
+function findInkSpan(gray, bg, width, searchFrom, searchTo, bandTop, bandBottom, isRowBorder, threshold, k, isOneWord) {
     const segments = [];
     let current = null;
     for (let x = searchFrom; x < searchTo; x += 1) {
@@ -198,6 +212,10 @@ function findInkSpan(gray, bg, width, searchFrom, searchTo, bandTop, bandBottom,
         }
     }
     const real = segments.filter((segment) => segment.right - segment.left >= 1 || segment.pixels >= 4);
+    if (isOneWord && real.length) {
+        const { left, right } = real.reduce((best, segment) => (segment.right - segment.left > best.right - best.left ? segment : best));
+        return { inkLeft: left, inkRight: right };
+    }
     return real.length ? { inkLeft: real[0].left, inkRight: real[real.length - 1].right } : null;
 }
 
@@ -403,6 +421,65 @@ function hasExpectedMarks(gray, bg, width, height, text, expectedWidth, inkLeft,
     return results.includes(false) ? false : results.includes(null) ? null : true;
 }
 
+function readInkProfile(gray, bg, width, bandTop, bandBottom, isRowBorder) {
+    const profile = new Float32Array(width);
+    for (let y = bandTop; y < bandBottom; y += 1) {
+        if (isRowBorder[y]) continue;
+        for (let x = 0; x < width; x += 1) profile[x] += Math.max(0, (bg[x] - gray[y * width + x]) / Math.max(1, bg[x]) - 0.12);
+    }
+    return profile;
+}
+
+/** Correlation of the ink per column with the print of `letters`, stretched over the measured span. */
+function matchProfile(profile, inkLeft, inkRight, letters, expectedWidth, bend) {
+    const span = inkRight - inkLeft;
+    const expected = new Float32Array(profile.length);
+    let cursor = -letters[0].start;
+    for (const { start, end, advance } of letters) {
+        const place = (unit) => {
+            const share = unit / expectedWidth;
+            return inkLeft + span * share + bend * 4 * share * (1 - share);
+        };
+        for (let x = Math.max(0, Math.round(place(cursor + start))); x <= Math.min(profile.length - 1, Math.round(place(cursor + end))); x += 1) expected[x] = 1;
+        cursor += advance;
+    }
+    let [count, sumA, sumB, sumAA, sumBB, sumAB] = [0, 0, 0, 0, 0, 0];
+    for (let x = Math.max(1, inkLeft - 4); x <= Math.min(profile.length - 2, inkRight + 4); x += 1) {
+        const a = profile[x];
+        const b = (expected[x - 1] + expected[x] + expected[x + 1]) / 3;
+        count += 1;
+        sumA += a;
+        sumB += b;
+        sumAA += a * a;
+        sumBB += b * b;
+        sumAB += a * b;
+    }
+    const spread = Math.sqrt((count * sumAA - sumA * sumA) * (count * sumBB - sumB * sumB));
+    return spread > 0 ? (count * sumAB - sumA * sumB) / spread : 0;
+}
+
+const toLetter = (character) => {
+    const advance = characterAdvanceUnits(character);
+    const [start, end] = INK[toBase(character)] ?? [50, advance - 50];
+    return { start: start * UNIT, end: end * UNIT, advance: advance * UNIT };
+};
+
+/**
+ * Bent paper makes the whole line a few percent narrower or wider, which looks like a lost or added letter. The gaps between
+ * the letters tell the two apart: they must fit this text better than every text with one letter more or less.
+ * @returns {number} How much better (correlation) the text fits than the best of the others.
+ */
+export function compareLetterGaps(profile, inkLeft, inkRight, text) {
+    const letters = [...text].map(toLetter);
+    const fit = (list) => {
+        const width = list.reduce((sum, { advance }) => sum + advance, 0) - list[0].start - (list.at(-1).advance - list.at(-1).end);
+        return Math.max(...BENDS.map((bend) => matchProfile(profile, inkLeft, inkRight, list, width, bend * CELL.scale)));
+    };
+    const others = letters.map((_, index) => letters.toSpliced(index, 1))
+        .concat(['l', '.', 'n'].map(toLetter).flatMap((letter) => Array.from({ length: letters.length + 1 }, (_, index) => letters.toSpliced(index, 0, letter))));
+    return fit(letters) - Math.max(...others.map(fit));
+}
+
 /**
  * Verifies one cropped value cell against its candidate text by ink width and, for names, I/İ dot height.
  * @param {{ gray: Uint8Array, width: number, height: number }} cell Perspective-corrected grayscale cell at `CELL.scale`.
@@ -429,7 +506,7 @@ export function measureCell(cell, candidate) {
     const { searchFrom, searchTo, isRowBorder, maxBorderDark } = findBorders(gray, bg, width, height, k);
     if (searchTo - searchFrom < 10 * k) return undecided;
 
-    const bgNoise = measureBackgroundNoise(gray, bg, width, height, searchFrom, searchTo, bandTop, bandBottom, isRowBorder);
+    const bgNoise = measureBackgroundNoise(gray, bg, width, height, searchFrom, searchTo, bandTop, bandBottom, isRowBorder, candidate?.kind !== 'name');
     const activeFloor = Math.max(0.16, bgNoise * 2.5);
     const activePeaks = [];
     let maxColPeak = 0;
@@ -462,7 +539,7 @@ export function measureCell(cell, candidate) {
     }
 
     const threshold = peak * 0.5;
-    const span = findInkSpan(gray, bg, width, searchFrom, searchTo, bandTop, bandBottom, isRowBorder, threshold, k);
+    const span = findInkSpan(gray, bg, width, searchFrom, searchTo, bandTop, bandBottom, isRowBorder, threshold, k, candidate?.kind !== 'name');
     if (!span) return { hasExpectedWidth: false, text: rawText, isDotCertain: false };
 
     const { inkLeft, inkRight } = span;
@@ -490,13 +567,15 @@ export function measureCell(cell, candidate) {
     }
 
     const measuredWidth = (inkRight - inkLeft + 1) / k;
-    const tolerance = candidate?.kind === 'email' ? WIDTH_TOLERANCE_EMAIL : WIDTH_TOLERANCE_NAME;
-    if (Math.abs(measuredWidth - expectedWidth) > tolerance) {
-        return { hasExpectedWidth: false, text: rawText, isDotCertain: false };
-    }
+    const hasSimilarWidth = candidate?.kind === 'name'
+        ? Math.abs(measuredWidth - expectedWidth) <= WIDTH_TOLERANCE_NAME
+        : measuredWidth >= expectedWidth * STRETCH_RANGE[0] && measuredWidth <= expectedWidth * STRETCH_RANGE[1];
+    if (!hasSimilarWidth) return { hasExpectedWidth: false, text: rawText, isDotCertain: false };
 
     if (candidate?.kind !== 'name') {
-        return { hasExpectedWidth: true, text: rawText, isDotCertain: true };
+        const profile = readInkProfile(gray, bg, width, bandTop, bandBottom, isRowBorder);
+        const isRight = compareLetterGaps(profile, inkLeft, inkRight, rawText) > MIN_GAP_ADVANTAGE;
+        return { hasExpectedWidth: isRight, text: rawText, isDotCertain: isRight };
     }
 
     const areMarksRight = hasExpectedMarks(gray, bg, width, height, rawText, expectedWidth, inkLeft, inkRight, isRowBorder, peak, threshold, k);

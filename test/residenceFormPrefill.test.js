@@ -37,7 +37,7 @@ function createIntake(context, {
     photoCheckLimitMs,
     isMotionReduced = false,
     checkPhoto = () => ({ isBlurred: false }),
-    openCrop,
+    openCrop = async () => ({ result: Promise.resolve({ hasFailed: false }), close() {} }),
     readPhotos,
     now
 } = {}) {
@@ -317,67 +317,92 @@ test('a tab that comes back shows the right time at once', (context) => {
     assert.equal(intake.find('.residence-intake-estimate').textContent, TR.estimateSeconds.replace('{seconds}', 8));
 });
 
-test('a cropped photo is checked again and is the one that is read; the original stays for the next crop', async (context) => {
-    const crops = [];
-    const checked = [];
-    const openCrop = async (document, options) => {
-        let settleCrop;
-        const crop = { options, isClosed: false, result: new Promise((resolve) => { settleCrop = resolve; }) };
-        crop.answer = (answer) => { settleCrop(answer); return settle(); };
-        crop.close = () => { crop.isClosed = true; settleCrop(null); };
-        crops.push(crop);
-        return crop;
+/** Crop screens that the test answers itself. */
+function createCropScreens() {
+    const screens = [];
+    screens.open = async (_document, options) => {
+        let end;
+        const screen = { ...options, isClosed: false, result: new Promise((resolve) => { end = resolve; }) };
+        screen.finish = (hasFailed = false) => { end({ hasFailed }); return settle(); };
+        screen.close = () => { screen.isClosed = true; end({ hasFailed: false }); };
+        screens.push(screen);
+        return screen;
     };
-    const intake = createIntake(context, { openCrop, checkPhoto: (file) => { checked.push(file.name); return { isBlurred: file.name === '1.jpg' }; } });
+    return screens;
+}
+
+test('new photos open the crop screen at once; checked and read is what came out of it', async (context) => {
+    const screens = createCropScreens();
+    const checked = [];
+    const intake = createIntake(context, { openCrop: screens.open, checkPhoto: (file) => { checked.push(file.name); return { isBlurred: file.name === '2.jpg' }; } });
     const [first, second] = [intake.photo('1.jpg'), intake.photo('2.jpg')];
     intake.choose('gallery', first, second);
     await settle();
+    assert.equal(intake.pagesFilled(), 2, 'the photos are in the list already');
+    assert.deepEqual(screens[0].photos, [{ file: first, crop: null, page: 1 }, { file: second, crop: null, page: 2 }]);
+    assert.deepEqual(checked, []);
+    const crop = { x: 1 };
+    const cropped = intake.photo('1-kirpik.jpg');
+    screens[0].onAnswer(0, { file: cropped, crop });
+    screens[0].onAnswer(1, { file: second, crop: null });
+    await screens[0].finish();
+    assert.deepEqual(checked, ['1-kirpik.jpg', '2.jpg']);
     assert.equal(intake.root.querySelectorAll('.has-warning').length, 1);
-    assert.equal(intake.root.querySelectorAll('[data-action="crop-photo"]').length, 2);
-    assert.match(intake.find('[data-action="crop-photo"]').getAttribute('aria-label'), /Kırp ve düzelt.*1\. sayfa/u);
+    assert.equal(intake.urls.size, 2);
 
+    // Later from the list: the original and its box come back, and going on whole brings the original back.
     intake.click('crop-photo');
     intake.click('crop-photo', 1);
     await settle();
-    assert.equal(crops.length, 1, 'one crop screen at a time');
-    assert.deepEqual([crops[0].options.page, crops[0].options.file, crops[0].options.crop], [1, first, null]);
-    const area = { turns: 0, corners: [[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]] };
-    const cropped = intake.photo('1-kirpik.jpg');
-    await crops[0].answer({ file: cropped, crop: area });
-    assert.deepEqual(checked, ['1.jpg', '2.jpg', '1-kirpik.jpg']);
-    assert.equal(intake.root.querySelectorAll('.has-warning').length, 0, 'the warning was about the old picture');
+    assert.equal(screens.length, 2, 'one crop screen at a time');
+    assert.deepEqual(screens[1].photos, [{ file: first, crop, page: 1 }]);
+    await screens[1].finish();
+    assert.equal(intake.session.photos[0].file, cropped, 'closing changes nothing');
     assert.equal(intake.document.activeElement, intake.find('[data-action="crop-photo"]'));
-    assert.equal(intake.urls.size, 2);
-
     intake.click('crop-photo');
     await settle();
-    assert.deepEqual([crops[1].options.file, crops[1].options.crop], [first, area]);
-    await crops[1].answer(null);
-    assert.equal(intake.session.photos[0].file, cropped, 'cancel changes nothing');
+    screens[2].onAnswer(0, { file: first, crop: null });
+    await screens[2].finish();
+    assert.equal(intake.session.photos[0].file, first);
 
     intake.click('finish-photos');
     await waitFor('the end', () => intake.completions.length === 1);
-    assert.deepEqual(intake.completions[0].files, [cropped, second]);
+    assert.deepEqual(intake.completions[0].files, [first, second]);
 });
 
-test('a crop screen closes with the view and a failed one says so', async (context) => {
-    let shouldFail = true;
-    let isClosed = false;
-    const openCrop = async () => {
-        if (shouldFail) throw new Error('offline');
-        return { result: new Promise(() => {}), close: () => { isClosed = true; } };
-    };
-    const intake = createIntake(context, { openCrop });
-    intake.choose('camera', intake.photo());
+test('closing the crop screen keeps the photo, a camera photo opens it too, a PDF does not', async (context) => {
+    const screens = createCropScreens();
+    const intake = createIntake(context, { openCrop: screens.open });
+    const photo = intake.photo();
+    intake.choose('camera', photo);
+    await settle();
+    await screens[0].finish();
+    assert.equal(intake.session.photos[0].file, photo);
+    assert.equal(intake.alertText(), null);
+    intake.click('remove-photo');
+    intake.choose('pdf', intake.pdf());
+    await settle();
+    assert.equal(screens.length, 1);
+});
+
+test('without a crop screen new photos are simply taken; asked for from the list, it says so', async (context) => {
+    const checked = [];
+    const intake = createIntake(context, { openCrop: async () => { throw new Error('offline'); }, checkPhoto: (file) => { checked.push(file.name); return null; } });
+    intake.choose('camera', intake.photo('1.jpg'));
+    await settle();
+    assert.deepEqual([intake.pagesFilled(), intake.alertText(), checked], [1, null, ['1.jpg']]);
     intake.click('crop-photo');
     await settle();
     assert.equal(intake.alertText(), TR.cropFailed);
-    assert.equal(intake.pagesFilled(), 1);
-    shouldFail = false;
-    intake.click('crop-photo');
+});
+
+test('the crop screen closes with the view', async (context) => {
+    const screens = createCropScreens();
+    const intake = createIntake(context, { openCrop: screens.open });
+    intake.choose('camera', intake.photo());
     await settle();
     intake.controller.destroy();
-    assert.equal(isClosed, true);
+    assert.equal(screens[0].isClosed, true);
 });
 
 test('cancel stops the read, ignores its late answer and allows another file', async (context) => {

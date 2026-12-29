@@ -229,6 +229,30 @@ test('rejects lost or added narrow letters (I, L, J, i, l) and other-row / empty
     assert.deepEqual(measureCell(otherRow, { text: 'AYLİN', kind: 'name' }), { hasExpectedWidth: false, text: 'AYLİN', isDotCertain: false });
 });
 
+/** Bent paper: the whole line a little narrower, and a table line that slants into the cell. */
+function bendCell(cell, stretch) {
+    const gray = new Uint8Array(cell.gray.length);
+    for (let y = 0; y < cell.height; y += 1) {
+        for (let x = 0; x < cell.width; x += 1) {
+            const from = Math.min(cell.width - 1, Math.round(50 + (x - 50) / stretch));
+            const line = 6 + x * 0.018;
+            gray[y * cell.width + x] = y > line && y < line + 10 ? 80 : cell.gray[y * cell.width + from];
+        }
+    }
+    return { ...cell, gray };
+}
+
+test('an address on bent paper is confirmed, with one letter more or less it is not', () => {
+    const text = 'ornek0001@example.com';
+    const flat = renderSyntheticCell(text, { height: 200, blurPasses: 1 });
+    for (const cell of [flat, bendCell(flat, 0.97), bendCell(flat, 1.02)]) {
+        assert.equal(measureCell(cell, { text, kind: 'email' }).hasExpectedWidth, true);
+        for (const wrong of ['ornek001@example.com', 'ornek0001@exampe.com', 'lornek0001@example.com', 'ornek0001@examplecom', 'ornek0001@example.comi']) {
+            assert.equal(measureCell(cell, { text: wrong, kind: 'email' }).hasExpectedWidth, false, wrong);
+        }
+    }
+});
+
 test('returns hasExpectedWidth: null for low-contrast, heavily blurred, or invalid inputs', () => {
     const lowContrast = renderSyntheticCell('AYLİN', { bg: 210, ink: 196, borderInk: 196, border: true });
     assert.deepEqual(measureCell(lowContrast, { text: 'AYLİN', kind: 'name' }), { hasExpectedWidth: null, text: 'AYLİN', isDotCertain: false });

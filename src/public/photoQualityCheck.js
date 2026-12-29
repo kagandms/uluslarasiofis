@@ -147,8 +147,7 @@ export async function decodePhoto(file, longEdge, document, signal) {
     return (await openWithBitmap(file, longEdge)) || openWithImageElement(file, document, signal);
 }
 
-/** Small grey copy of a decoded photo; null when the canvas is not available. */
-export function toGrayscale({ image, width, height }, longEdge, document) {
+function toGrayscale({ image, width, height }, longEdge, document) {
     if (!width || !height || !document) return null;
     const maxEdge = Math.max(width, height);
     const scale = maxEdge > longEdge ? longEdge / maxEdge : 1;
