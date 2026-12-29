@@ -1,21 +1,22 @@
 # İkinci ofis bilgisayarı kurulumu
 
 - **Tarih:** 29 Aralık 2026 Salı için hazırlandı (yazım: 27 Aralık 2026).
-- **Durum:** Kod ve betikler Mac'te test edildi. Windows adımları ilk kez Salı günü denenecek.
+- **Durum:** Kod ve betikler Mac'te test edildi. Windows adımları ilk kez Salı günü denenecek. İkinci tarayıcı şifresi (28 Aralık 2026) henüz yayında değil: Salı günü 6b ve 7 atlanır, okuma bunlarsız kurulur.
 - **Amaç:** İki ofis bilgisayarı sürekli birlikte çalışır. İkinci bilgisayarda (8 GB bellek) **belge okuma önce gelir**. Virüs tarayıcısı kurulur ama **kapalı** durur; ilk bilgisayar bozulursa elle açılır.
 - **Kullanım:** Bu bilgisayar günlük internet bilgisayarı değildir. Açık bir internet tarayıcısı tek başına belleğin çoğunu doldurabilir ve okumayı yavaşlatır. Kurulum bitince internet tarayıcısını ve diğer programları kapalı tutun.
 - **Adlar:** ilk bilgisayar `okul-pc-runner-1`, ikinci bilgisayar `okul-pc-runner-2`.
 
-> Şifreleri yalnız siz girersiniz. Şifreyi yapay zekâya, sohbete, ekran görüntüsüne veya depoya yazmayın. `.secret` dosyalarını yapay zekâya açtırmayın.
+> Şifreleri bilgisayar kendisi üretir; siz yalnız Cloudflare'e girersiniz. Şifreyi yapay zekâya, sohbete, ekran görüntüsüne veya depoya yazmayın. `.secret` dosyalarını yapay zekâya açtırmayın.
 
 ## Hangi adım neyi bekler?
 
 | Adım | Önce gereken |
 | --- | --- |
 | 1. Donanım kontrolü | Hiçbir şey |
-| 2–5. Programlar, okuma motoru, kurulum, ölçüm | Bu dalın `production`'a **birleştirilmesi** (betikler oradan iner). Yayın gerekmez |
-| 6. Okumayı bağlama | Yeni **aktarıcının** (`goc-okuma`) yayında olması |
-| 7. Yedek tarayıcı denemesi | Yayın gerekmez. Portal yayından önce yapılırsa eski yetkili ekranı kısa süre yanlış "hazır değil" uyarısı gösterebilir |
+| 2–5. Programlar, okuma motoru, kurulum, okuma ölçümü | Hiçbir şey; betikler `production` dalında. Şifre gerekmez |
+| 6a. Okumayı bağlama | Yeni **aktarıcının** (`goc-okuma`) yayında olması |
+| 6b. Tarayıcı şifresi, 7. Yedek tarayıcı | İkinci tarayıcı şifresini (`SCANNER_SECRET_2`) tanıyan **portalın** yayında olması. O zamana kadar ikisi de **atlanır** |
+| 8. Yeniden başlatma denemesi | 6a veya 6b |
 | Yetkili ekranında iki bilgisayarı ayrı görmek | Yeni **portalın** yayında olması |
 
 Yayın sırası: önce aktarıcı, sonra portal. Yeni aktarıcı bugünkü portal ve ilk bilgisayarın bugünkü programıyla çalışır. İlk bilgisayarda hiçbir şey değiştirmek gerekmez.
@@ -31,7 +32,6 @@ Yayın anında ilk bilgisayarın bağlantısı birkaç saniye kopar ve kendiliğ
 ## Yanınızda olsun
 
 - Bilgisayarda sürekli kullanılacak Windows hesabı (yönetici yetkisi program kurulumunda gerekir)
-- Boş bir USB bellek (tarayıcı şifresini taşımak için)
 - Cloudflare girişiniz (6. adım)
 
 ## Her isteğin başına konacak kurallar
@@ -102,45 +102,78 @@ Betik tarayıcıyı **kapalı** kurar. `scanner-off` işaret dosyası durdukça 
 **Bana gönderin:** bütün çıktı. `scanner-off` için `True` beklenir.
 **Geri alma:** `.\scripts\scanner\setup-office-pc.ps1 -Remove` (yalnız iki görevi kaldırır).
 
-## 5. Tarayıcı şifresi ve ölçüm
+## 5. Okuma ölçümü
 
-**Siz, elle:** İlk bilgisayardaki `%USERPROFILE%\.uluslarasiofis-scanner\scanner.secret` dosyasını USB bellekle ikinci bilgisayarda aynı klasöre kopyalayın. Sonra USB'deki kopyayı silin. İki bilgisayar aynı tarayıcı şifresini kullanır.
-
-Ölçümü **6. adımdan önce** yapın; okuma programı açıkken bellek ölçümü yanlış çıkar.
+Bu adım şifre ve portal gerektirmez. **6. adımdan önce** yapın; okuma programı açıkken bellek ölçümü yanlış çıkar. Virüs taraması burada ölçülmez; o kısım 7. adımdadır.
 
 ```text
-Virüs imzalarını indir (tarayıcı açılmaz, portala bağlanılmaz):
-  .\scripts\scanner\run-scanner.bat --update
-Sonra bütün pencereleri kapat ve ölçümü çalıştır; bitene kadar bilgisayarı kullanma:
+run-scanner.bat dosyasını ÇALIŞTIRMA; tarayıcı şifresi olmadan durur ve tuş bekler.
+Bütün pencereleri kapat ve ölçümü çalıştır; bitene kadar bilgisayarı kullanma:
   & "$env:USERPROFILE\.uluslarasiofis-scanner\ocr-venv\Scripts\python.exe" scripts\scanner\measure_office_pc.py
 Ölçümü bir kez daha tekrarla.
 ```
 
-Ölçüm uydurma sayfalar okur, ikinci bölümde aynı anda uydurma bir PDF'i sürekli virüs taramasından geçirir. Sonuç sayfa başına saniyeyi ve en düşük boş belleği **tarayıcı kapalı** ve **açık** için yan yana yazar; virüs tarama programının en çok kullandığı belleği de gösterir.
+Tabloda B sütunu `-` olur ve `B olculmedi` notu (`signature_stale` veya `engine_unavailable`) çıkar. Bu aşamada ikisi de doğrudur.
 
-**Bana gönderin:** iki ölçümün tabloları ve `ONERI` satırları.
+**Bana gönderin:** iki tablo, notlar ve `ONERI` satırları.
 
-**Varsayılan: yalnız okuma, tarayıcı kapalı.** Tarayıcı ancak iki ölçümde de aşağıdaki sınırların hepsi sağlanırsa açık bırakılır. Kararı siz verirsiniz:
+**Devam şartı (iki ölçümde de):**
 
-| Ölçüm | Öneri |
+| Ölçüm | Karar |
 | --- | --- |
-| Okuma hatalı veya tarayıcı kapalıyken sayfa ortancası 20 saniyeden uzun | Bu bilgisayar yalnız tarar |
-| Boş bellek herhangi bir anda 1,5 GB altına iniyor, tarayıcı açıkken okuma yavaşlıyor (%10'dan fazla) veya bir iş hata veriyor | Yalnız okur, tarayıcı kapalı kalır |
-| En kötü anda en az 1,5 GB boş bellek var, okuma yavaşlamıyor, hata yok | İkisi birlikte açılabilir; tarayıcı düşük öncelikle çalışır |
+| Hatalı sayfa var veya sayfa ortancası 20 saniyeden uzun | Bu bilgisayar okumaz; [Okuma olmazsa](#okuma-olmazsa) |
+| `En dusuk bos RAM` 1,5 GB altında | Okumayı açmadan önce bana yazın. **Tablodan bakın:** B ölçülmediğinde `ONERI` satırı bu sınırı denetlemez |
+| Hata yok, 20 saniye veya kısa, en az 1,5 GB boş | 6. adıma geçin |
 
-## 6. Okumayı bağlama (yeni aktarıcı yayında olmalı)
+## 6. Şifreler ve okumayı bağlama (yeni aktarıcı yayında olmalı)
 
-**Siz, elle:** Repo klasöründe normal PowerShell açın. Aşağıdaki satırlar rastgele bir şifre üretir, dosyaya yazar ve Cloudflare'e gönderir; ekranda göstermez. Bu şifre yalnız ikinci bilgisayara aittir. İlk bilgisayarın şifresi (`OFFICE_OCR_SECRET`) **değişmez**; onu buraya kopyalamayın.
+Bu bilgisayar kendi şifrelerini kendi üretir. İlk bilgisayardan dosya taşınmaz ve oradaki şifreler **değişmez**. Şifre ekranda görünmez; siz yalnız Cloudflare girişini yaparsınız. Bu adımda yapay zekâ komut çalıştırmaz.
+
+### 6a. Yalnız okuma (tarayıcı şifresi canlıya çıkana kadar)
+
+**Siz, elle:** Repo klasöründe normal PowerShell açın. Önce yalnız giriş yapın ve `Successfully logged in` yazmasını bekleyin:
 
 ```powershell
 npx.cmd wrangler login
+```
+
+Sonra bu satırları birlikte yapıştırın:
+
+```powershell
 $dir = "$env:USERPROFILE\.uluslarasiofis-scanner"
 $b = New-Object byte[] 48; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
 $s = [Convert]::ToBase64String($b).TrimEnd('=').Replace('+','-').Replace('/','_')
 Set-Content -Path "$dir\ocr-link.secret" -Value $s -NoNewline -Encoding ascii; Remove-Variable s, b
 cmd /c "npx wrangler secret put OFFICE_OCR_SECRET_2 --config workers/office-ocr/wrangler.jsonc < `"$dir\ocr-link.secret`""
-npx.cmd wrangler logout
 ```
+
+`Success! Uploaded secret OFFICE_OCR_SECRET_2` yazarsa çıkış yapın: `npx.cmd wrangler logout`. Hata yazarsa aynı satırları yeniden yapıştırın.
+
+Sonra [Bağlantıyı kontrol](#bağlantıyı-kontrol) bölümüne geçin ve 7. adımı atlayın.
+
+### 6b. İki şifre tek adımda (yeni portal canlıda olunca)
+
+**Siz, elle:** Portal yayını sürerken çalıştırmayın. Repo klasöründe normal PowerShell açın:
+
+```powershell
+git pull --ff-only
+powershell -ExecutionPolicy Bypass -File .\scripts\scanner\setup-office-secrets.ps1
+```
+
+- 6a yapıldıysa okuma şifresine dokunmaz, yalnız tarayıcı şifresini ekler.
+- Yarıda kalırsa aynı komutu yeniden çalıştırın; tamamlanan şifre değişmez.
+- Şifre dosyası ancak Cloudflare şifreyi kabul edince oluşur.
+- Portala yeni şifre eklenmesi, aynı kodla yeni bir Worker sürümü açar. Bir sonraki yayında bu sürümün görünmesi beklenir.
+
+Sonra tarayıcı şifresini belge almadan deneyin:
+
+```powershell
+.\scripts\scanner\setup-office-pc.ps1 -Scanner Off
+```
+
+`Portala bildirildi: tarayici bilerek kapali.` çıkarsa şifre çalışıyordur. Çıkmazsa bir dakika sonra bir kez daha deneyin; yine çıkmazsa yeni portal canlıda değildir veya şifre eklenmemiştir.
+
+### Bağlantıyı kontrol
 
 Şifre eklenince aktarıcı yeniden başlayabilir; ilk bilgisayar birkaç saniye kopup kendiliğinden bağlanabilir. Okuma programı ikinci bilgisayarda en geç 5 dakikada kendiliğinden açılır.
 
@@ -162,9 +195,35 @@ Panel penceresinin ekran görüntüsünü al ve dosya yolunu yaz. Başka pencere
 
 İlk bilgisayar bu adımların hiçbirinden etkilenmez.
 
-## 7. Yedek tarayıcıyı deneme
+## 7. Yedek tarayıcı: ölçüm ve deneme (yalnız 6b yapıldıysa)
 
-Uydurma belge taraması 5. adımda portala bağlanmadan yapıldı. Burada yalnız açma ve kapama denenir. Tarayıcı açıkken sırada bekleyen gerçek belgeleri de alır; bu normaldir.
+6b yapılmadıysa bu adımı atlayın. Okuma bu adıma bağlı değildir.
+
+**7.1 Birlikte ölçüm.** Önce **siz, elle** okumayı durdurun: `ocr-link.secret` dosyasının adını `ocr-link.secret.kapali` yapın ve bilgisayarı yeniden başlatın. Bu sırada okumayı ilk bilgisayar yapar.
+
+```text
+Virüs imzalarını indir (tarayıcı açılmaz, portala bağlanılmaz):
+  .\scripts\scanner\run-scanner.bat --update
+Sonra bütün pencereleri kapat ve ölçümü çalıştır; bitene kadar bilgisayarı kullanma:
+  & "$env:USERPROFILE\.uluslarasiofis-scanner\ocr-venv\Scripts\python.exe" scripts\scanner\measure_office_pc.py
+Ölçümü bir kez daha tekrarla.
+```
+
+Ölçüm uydurma sayfalar okur, ikinci bölümde aynı anda uydurma bir PDF'i sürekli virüs taramasından geçirir. Sonuç, tarayıcı kapalı ve açıkken sayfa başına saniyeyi, en düşük boş belleği ve virüs tarama programının en çok kullandığı belleği yazar.
+
+Bitince **siz, elle** dosyanın adını yeniden `ocr-link.secret` yapın; okuma 5 dakika içinde açılır.
+
+**Bana gönderin:** iki tablo ve `ONERI` satırları.
+
+**Varsayılan: yalnız okuma, tarayıcı kapalı.** Tarayıcı ancak iki ölçümde de aşağıdaki sınırların hepsi sağlanırsa açık bırakılır. Kararı siz verirsiniz:
+
+| Ölçüm | Öneri |
+| --- | --- |
+| Okuma hatalı veya tarayıcı kapalıyken sayfa ortancası 20 saniyeden uzun | Bu bilgisayar yalnız tarar |
+| Boş bellek herhangi bir anda 1,5 GB altına iniyor, tarayıcı açıkken okuma yavaşlıyor (%10'dan fazla) veya bir iş hata veriyor | Yalnız okur, tarayıcı kapalı kalır |
+| En kötü anda en az 1,5 GB boş bellek var, okuma yavaşlamıyor, hata yok | İkisi birlikte açılabilir; tarayıcı düşük öncelikle çalışır |
+
+**7.2 Açma ve kapama.** Tarayıcı açıkken sırada bekleyen gerçek belgeleri de alır; bu normaldir.
 
 ```text
 Aç: .\scripts\scanner\setup-office-pc.ps1 -Scanner On
@@ -176,6 +235,8 @@ Kapat: .\scripts\scanner\setup-office-pc.ps1 -Scanner Off
 **Bana gönderin:** log satırları ve kapatma çıktısı. Kapatmada `Portala bildirildi: tarayici bilerek kapali.` beklenir. Bu satır çıkmazsa `-Scanner Off` komutunu tekrarlayın; yoksa yetkili ekranı bilgisayarı "Durdu" sanır.
 
 Ölçüm iki işin birlikte iyi çalıştığını gösterdiyse ve siz böyle karar verdiyseniz tarayıcıyı `-Scanner On` ile açık bırakın.
+
+**Yalnız bu bilgisayarın tarayıcı erişimini kesme (siz, elle):** `npx.cmd wrangler secret delete SCANNER_SECRET_2 --env production`. İlk bilgisayar etkilenmez. Yeniden vermek için `scanner.secret` dosyasının adını değiştirip 6b'yi çalıştırın.
 
 ### İlk bilgisayar bozulursa
 
@@ -197,7 +258,7 @@ ocr-link.log dosyasının son 5 satırını ver. Ofis panelini aç ve pencerenin
 ```
 
 **Bana gönderin:** çıktılar ve ekran görüntüsü.
-**Beklenen:** okuma kendiliğinden bağlı; tarayıcı kapalıysa panelde "Bilerek kapalı" ve `scanner.log` dosyasında yeni satır yok.
+**Beklenen:** okuma kendiliğinden bağlı; tarayıcı kapalıysa panelde "Bilerek kapalı" ve `scanner.log` dosyasında yeni satır yok (7. adım atlandıysa bu dosya hiç olmayabilir). Yetkili ekranında tarayıcı, 7. adım atlandıysa "Kapalı" yazar ve uyarı vermez.
 
 ## İlk bilgisayarda paneli yenileme (isteğe bağlı)
 
@@ -239,7 +300,7 @@ Panel ile tarayıcı aynı klasördeyse ayrı bir plan gerekir: `run-scanner.bat
 ## Okuma olmazsa
 
 - **Paket veya DLL hatası:** Visual C++ x64 kurulu mu bakın, bilgisayarı yeniden başlatın, 3. adımı bir kez tekrarlayın.
-- **Öz test yine geçmiyor veya sayfa 20 saniyeden uzun:** Bu bilgisayar yalnız tarar. 6. adımı atlayın. 4 ve 5. adımın ilk yarısını (şifre ve imzalar) yapın, sonra `-Scanner On` ile tarayıcıyı açık bırakın.
+- **Öz test yine geçmiyor veya sayfa 20 saniyeden uzun:** Bu bilgisayar yalnız tarar. 6a'yı atlayın. Yeni portal canlıya çıkınca 6b'yi yapın, `ocr-link.secret` dosyasının adını `ocr-link.secret.kapali` yapın ve `-Scanner On` ile tarayıcıyı açık bırakın.
 - **Bellek yetmiyor:** Tarayıcı kapalı kalsın (`-Scanner Off`). Tarayıcı ve diğer programlar kapalıyken de okuma sırasında boş bellek 1,5 GB altındaysa sonucu bana yazın; karar vermeden bu bilgisayarda okumayı da açmayın.
 - **Taramanın okumaya yol vermesi:** İkinci bilgisayarda tarayıcı düşük işlemci önceliğiyle çalışır. Bu yalnız işlemciyi paylaştırır, belleği azaltmaz.
 

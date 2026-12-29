@@ -61,6 +61,60 @@ test('scanner requires dedicated secret; staff or anonymous callers cannot claim
     assert.equal((await request(environment, 'jobs/random/result', { secret: 'wrong' })).status, 401);
 });
 
+const SECOND = 'z'.repeat(64);
+const PC1 = 'okul-pc-runner-1';
+const PC2 = 'okul-pc-runner-2';
+const heartbeatBody = (runner_id) => ({ runner_id, health: 'engine_unavailable', engine_version: 'switched-off', signature_version: null, signature_updated_at: null });
+
+test('each scanner secret works only under its own PC name; without a second secret nothing changes', async () => {
+    const tryAs = async (extra, secret, runnerId) => {
+        const { environment } = fixture();
+        Object.assign(environment, extra);
+        const heartbeat = await request(environment, 'heartbeat', { secret, body: heartbeatBody(runnerId) });
+        const claim = await request(environment, 'claim', { secret, body: { runner_id: runnerId } });
+        assert.equal(claim.status, heartbeat.status);
+        if (claim.status === 200) assert.equal((await claim.json()).job.file_id, 'f');
+        return claim.status;
+    };
+    const both = { SCANNER_SECRET_2: SECOND };
+    for (const [extra, secret, runnerId, status] of [
+        [{}, SECRET, PC1, 200], [{}, SECRET, PC2, 200], [{}, SECRET, 'synthetic-mac', 200], [{}, SECOND, PC2, 401],
+        [{ SCANNER_SECRET_2: '' }, SECRET, PC2, 200],
+        [both, SECRET, PC1, 200], [both, SECRET, 'synthetic-mac', 200], [both, SECRET, PC2, 401],
+        [both, SECOND, PC2, 200], [both, SECOND, PC1, 401], [both, SECOND, 'synthetic-mac', 401], [both, 'x'.repeat(43), PC2, 401],
+        [both, `${SECOND}${' '.repeat(3)}${'x'.repeat(300)}`, PC2, 401],
+        // A repeated or malformed second secret is refused and never stops the first PC.
+        [{ SCANNER_SECRET_2: SECRET }, SECRET, PC1, 200], [{ SCANNER_SECRET_2: SECRET }, SECRET, PC2, 401],
+        [{ SCANNER_SECRET_2: 'short' }, SECRET, PC1, 200], [{ SCANNER_SECRET_2: 'short' }, 'short', PC2, 401],
+        // Each PC can be shut out alone.
+        [{ ...both, SCANNER_SECRET: undefined }, SECRET, PC1, 401], [{ ...both, SCANNER_SECRET: undefined }, SECOND, PC2, 200],
+        [{ SCANNER_SECRET: undefined }, SECRET, PC1, 503], [{ SCANNER_SECRET: 'short', SCANNER_SECRET_2: 'short' }, 'short', PC1, 503]
+    ]) assert.equal(await tryAs(extra, secret, runnerId), status, JSON.stringify([Object.keys(extra), secret.slice(0, 5), runnerId]));
+});
+
+test('a leased document cannot be read or reported with the other PC\'s secret, even with its lease token', async () => {
+    for (const [owner, ownSecret, otherSecret] of [[PC1, SECRET, SECOND], [PC2, SECOND, SECRET]]) {
+        const { environment, database } = fixture();
+        Object.assign(environment, { SCANNER_SECRET_2: SECOND, OFFICE_OCR_MODE: 'observe' });
+        const { job } = await (await request(environment, 'claim', { secret: ownSecret, body: { runner_id: owner } })).json();
+        const call = (path, secret, options) => request(environment, `jobs/${job.id}/${path}`, { secret, token: job.lease_token, ...options });
+
+        assert.equal((await call('content', otherSecret, { method: 'GET' })).status, 401);
+        const content = await call('content', ownSecret, { method: 'GET' });
+        assert.equal(content.status, 200);
+        const body = { file_id: job.file_id, revision_id: job.revision_id, storage_key: job.storage_key, byte_size: job.byte_size,
+            object_etag: content.headers.get('X-Object-ETag'), sha256: content.headers.get('X-Content-SHA256'), outcome: 'clean', result_code: 'scanned',
+            engine_version: '1.5.4', signature_version: '1234', signature_updated_at: new Date().toISOString(),
+            scanned_at: new Date().toISOString(), full_scan: true, policy_version: 'clamav-full-v1' };
+        assert.equal((await call('result', otherSecret, { body })).status, 401);
+        assert.equal(database.prepare("SELECT scan_status FROM document_revision_files WHERE id='f'").first().scan_status, 'pending');
+        assert.equal((await call('result', ownSecret, { body })).status, 200);
+        const reading = { runner_id: owner, sha256: body.sha256, engine: 'ppocrv5-onnx-1', page_count: 1, text: 'synthetic' };
+        assert.equal((await call('ocr', otherSecret, { body: reading })).status, 401);
+        assert.equal((await call('ocr', ownSecret, { body: reading })).status, 200);
+    }
+});
+
 test('scoped scanner claim leases only jobs belonging to the requested applications', async () => {
     const { environment } = fixture();
 

@@ -44,6 +44,19 @@ test('production runtime secret metadata rejects missing, additional, duplicate 
     }
 });
 
+test('only SCANNER_SECRET_2 may be present or absent; it must appear once as a secret', () => {
+    const second = { name: 'SCANNER_SECRET_2', type: 'secret_text' };
+    assert.equal(assertProductionRuntimeSecretMetadata([second, ...metadata(names)], requiredNames).length, 17);
+    for (const input of [
+        [...metadata(names), second, second],
+        [...metadata(names), { ...second, name: 'SCANNER_SECRET_3' }],
+        [...metadata(names), second, { ...second, name: 'UNREVIEWED_NEW_SECRET' }],
+        [...metadata(names.filter(name => name !== 'SCANNER_SECRET')), second]
+    ]) assert.throws(() => assertProductionRuntimeSecretMetadata(input, requiredNames), /differs from the reviewed baseline/);
+    assert.throws(() => assertProductionRuntimeSecretMetadata([...metadata(names), { ...second, type: 'plain_text' }], requiredNames),
+        /missing or has the wrong type: SCANNER_SECRET_2/);
+});
+
 test('required print runtime secret metadata still requires secret_text for every required name', () => {
     for (const requiredName of requiredNames) {
         for (const type of ['plain_text', undefined]) {
