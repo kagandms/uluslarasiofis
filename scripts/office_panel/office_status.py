@@ -76,7 +76,16 @@ def is_switched_off(service: Service, state_dir: Path = STATE_DIR) -> bool:
     return service.key == 'scanner' and (state_dir / 'scanner-off').exists()
 
 
+# Names people see, by technical id; keep in step with OFFICE_PC_NAMES in src/staff/scanner-manager.js.
+FRIENDLY_NAMES = {
+    'okul-pc-runner-1': 'Gri Dell PC',
+    'okul-pc-runner-2': 'Ofis Bilgisayarı 2',
+}
+
+
 def friendly_name(pc_name: str) -> str:
+    if pc_name in FRIENDLY_NAMES:
+        return FRIENDLY_NAMES[pc_name]
     number = re.fullmatch(r'okul-pc-runner-(\d+)', pc_name)
     return f'Ofis Bilgisayarı {number[1]}' if number else 'Ofis Bilgisayarı'
 

@@ -46,7 +46,7 @@ test('both PCs get a card with merged scanner and reader state, contact and sign
         readers: [reader(PC_1, 'reading', 70_000), reader(PC_2)] });
 
     assert.equal(page.cards.length, 2);
-    assert.match(page.cards[0], /^Ofis Bilgisayarı 1okul-pc-runner-1Belge tarama: HazırBelge okuma: OkuyorSon bağlantı: 1 dk önceVirüs veritabanı: 1 gün önce$/);
+    assert.match(page.cards[0], /^Gri Dell PCokul-pc-runner-1Belge tarama: HazırBelge okuma: OkuyorSon bağlantı: 1 dk önceVirüs veritabanı: 1 gün önce$/);
     assert.match(page.cards[1], /^Ofis Bilgisayarı 2.*Belge tarama: TarıyorBelge okuma: BağlıSon bağlantı: az önceVirüs veritabanı: 5 saat önce$/);
     assert.ok(page.root.querySelector('.staff-scanner-pc dd[title]').title);
     assert.deepEqual(page.warnings, []);
@@ -160,7 +160,7 @@ test('a switched-off spare is offered when no other PC can scan', async (context
     const page = await show(context, { runners: [runner(PC_1, { seen: HOUR }), switchedOff(PC_2)], readers: [reader(PC_1, 'offline', HOUR), reader(PC_2)] });
     assert.equal(page.color, 'danger');
     assert.equal(page.warnings.length, 2);
-    assert.match(page.warnings[0], /^Ofis Bilgisayarı 1: .*Diğer bilgisayarda yalnız belge okuma sürüyor\.$/);
+    assert.match(page.warnings[0], /^Gri Dell PC: .*Diğer bilgisayarda yalnız belge okuma sürüyor\.$/);
     assert.match(page.warnings[1], /^Ofis Bilgisayarı 2: Yedek tarayıcısı kapalı; açma adımı kurulum rehberinde\.$/);
 });
 

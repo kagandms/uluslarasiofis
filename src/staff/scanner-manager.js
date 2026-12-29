@@ -97,6 +97,11 @@ const SIGNATURE_WARNING_AGE_MS = 2 * DAY_MS;
 const SIGNATURE_LIMIT_AGE_MS = 7 * DAY_MS;
 // Office PCs warn while stopped. Other or long unseen names (old test and stand-in machines) show only while active.
 const OFFICE_PC_ID = /^okul-pc-runner-(\d+)$/;
+/** Names people see, by technical id; keep in step with FRIENDLY_NAMES in scripts/office_panel/office_status.py. */
+const OFFICE_PC_NAMES = new Map([
+    ['okul-pc-runner-1', 'Gri Dell PC'],
+    ['okul-pc-runner-2', 'Ofis Bilgisayarı 2']
+]);
 const OFFICE_PC_KEPT_MS = 30 * DAY_MS;
 // The PC's last heartbeat carries this engine version when its scanner is switched off on purpose.
 const SWITCHED_OFF = 'switched-off';
@@ -144,7 +149,7 @@ function readOfficePcs(status, now) {
         const isKept = Boolean(officeNumber) && (isReading || readAge(lastContact, now) <= OFFICE_PC_KEPT_MS);
         return {
             id, scan, read, lastContact, isReading, isActive, isKept,
-            name: officeNumber ? `Ofis Bilgisayarı ${officeNumber}` : id,
+            name: OFFICE_PC_NAMES.get(id) || (officeNumber ? `Ofis Bilgisayarı ${officeNumber}` : id),
             canScan: scan === 'scanning' || scan === 'ready',
             health: runner?.health,
             signatureAt: runner?.signature_updated_at,
