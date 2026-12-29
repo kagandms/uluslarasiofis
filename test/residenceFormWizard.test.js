@@ -699,25 +699,25 @@ test('photos are read on the office PC and fill step 1 like a PDF, with a reques
         TR.bubbleReadingPage.replace('{page}', number), TR.estimateSeconds.replace('{seconds}', seconds)]));
     assert.deepEqual(server.reads, ['POST ', 'POST /r1/pages/1', 'POST /r1/pages/2']);
     assert.equal(page.find('.residence-prefill-summary').textContent,
-        TR.summarySome.replace('{total}', 9).replace('{filled}', 8).replace('{missing}', 1));
+        TR.summarySome.replace('{total}', 9).replace('{filled}', 5).replace('{missing}', 4));
     assert.equal(page.field('nationality').value, 'Kazakistan');
-    assert.equal(page.document.activeElement, page.field('student_phone'));
+    // This browser cannot look at the picture, so nothing confirmed the names and the address.
+    for (const name of ['first_name', 'last_name', 'student_email']) assert.equal(page.field(name).value, '', name);
+    assert.equal(page.document.activeElement, page.field('first_name'));
     const compared = () => [...page.root.querySelectorAll('.residence-prefill-compare')].map((mark) => mark.closest('[data-prefill-field]').dataset.prefillField);
-    assert.deepEqual(compared().sort(), ['first_name', 'last_name', 'passport_number', 'student_email', 'student_number']);
-    const hint = (name) => page.find(`[data-prefill-field="${name}"] .residence-prefill-compare`).textContent;
-    assert.equal(hint('first_name'), TR.badgeDottedI, 'AYLİN may have lost or gained the dot');
-    assert.equal(hint('last_name'), TR.badgeCompare, 'ÖRNEK has no such letter');
+    assert.deepEqual(compared().sort(), ['passport_number', 'student_number']);
     page.type('passport_number', 'N12345679');
     assert.equal(compared().includes('passport_number'), false, 'a corrected value was compared');
-    assert.equal(compared().length, 4);
+    assert.equal(compared().length, 1);
     page.type('passport_number', 'N12345678');
-    assert.equal(compared().length, 5);
+    assert.equal(compared().length, 2);
 
     const reloaded = await openPage(context, server, { storage: page.storage, isReload: true });
     assert.equal(reloaded.field('passport_number').value, 'N12345678');
-    assert.equal(reloaded.root.querySelectorAll('.residence-prefill-compare').length, 5);
+    assert.equal(reloaded.root.querySelectorAll('.residence-prefill-compare').length, 2);
 
-    page.type('student_phone', '05000000004');
+    Object.entries({ first_name: 'AYLİN', last_name: 'ÖRNEK', student_email: 'aylin@example.com', student_phone: '05000000004' })
+        .forEach(([name, value]) => page.type(name, value));
     await page.goToDocuments();
     assert.equal(server.application.fingerprint_code, SYNTHETIC_FINGERPRINT_CODE);
     page.click('previous');
@@ -728,7 +728,7 @@ test('photos are read on the office PC and fill step 1 like a PDF, with a reques
     assert.doesNotMatch(logs.join('\n'), /AYLİN|N12345678|27012345678|GI3401/u);
 });
 
-test('dot-certain names from cell check show the normal compare badge across reload, while old drafts keep the I/İ warning', async (context) => {
+test('a name confirmed by the picture is filled, an unconfirmed one stays empty, and old drafts keep the I/İ warning', async (context) => {
     const server = createServer();
     server.scanPages = {
         1: {
@@ -820,12 +820,11 @@ test('dot-certain names from cell check show the normal compare badge across rel
     await page.uploadPhotos(4);
     assert.equal(page.field('first_name').value, 'AYLİN');
     assert.equal(page.find('[data-prefill-field="first_name"] .residence-prefill-compare').textContent, TR.badgeCompare);
-    assert.equal(page.find('[data-prefill-field="last_name"] .residence-prefill-compare').textContent, TR.badgeDottedI);
+    assert.equal(page.field('last_name').value, '');
 
-    // Reloading preserves dotCertain for first_name and keeps dotted-i for last_name.
+    // Reloading preserves dotCertain for first_name.
     const reloaded = await openPage(context, server, { storage: page.storage, isReload: true });
     assert.equal(reloaded.find('[data-prefill-field="first_name"] .residence-prefill-compare').textContent, TR.badgeCompare);
-    assert.equal(reloaded.find('[data-prefill-field="last_name"] .residence-prefill-compare').textContent, TR.badgeDottedI);
 
     // Old drafts without dotCertain (or with invalid dotCertain) fall back to today's dotted-i warning.
     for (const badDotCertain of [undefined, 'bad', ['passport_number']]) {
@@ -871,7 +870,7 @@ test('a scanned PDF is read like photos; Topi keeps the place in the queue', asy
     page.document.dispatchEvent(new page.window.Event('public:locale-changed'));
     await page.uploadPdf(pdfFile(await createScannedPdf(4)));
     assert.deepEqual(queue, [TR.bubbleQueue, true]);
-    assert.equal(page.field('first_name').value, 'AYLİN');
+    assert.equal(page.field('passport_number').value, 'N12345678');
     assert.equal(page.find('[data-prefill-panel]').dataset.prefillPanel, 'photo');
 });
 

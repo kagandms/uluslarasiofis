@@ -7,8 +7,8 @@
 /** Long-edge pixel cap the browser should downscale to before extracting grayscale bytes. */
 export const PHOTO_QUALITY_LONG_EDGE = 1600;
 
-/** 90th-percentile normalized 3x3 Sobel slope floor calibrated with 0 false warnings on readable photos. */
-const SHARPNESS_THRESHOLD = 0.277;
+/** 90th-percentile normalized 3x3 Sobel slope floor: on 288 synthetic phone photos 35 of 41 unreadable and 0 of 178 readable ones fall below. */
+const SHARPNESS_THRESHOLD = 0.32;
 const BORDER_FRACTION = 0.04;
 const RANGE_RADIUS = 3;
 const MIN_DIMENSION = 24;

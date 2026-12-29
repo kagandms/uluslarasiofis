@@ -497,8 +497,9 @@ export async function checkCells(source, cells, { signal, document } = {}) {
             small.gray, small.width, small.height,
             reader.sentWidth, reader.sentHeight,
             cells.anchors, cells.items
-        );
-        if (turn === null || signal?.aborted) return {};
+        ) ?? 0;
+        // On a strongly tilted page no turn stands out. Most photos are upright, and a wrong guess finds no matching print.
+        if (signal?.aborted) return {};
 
         const scaleX = reader.width / reader.sentWidth;
         const scaleY = reader.height / reader.sentHeight;

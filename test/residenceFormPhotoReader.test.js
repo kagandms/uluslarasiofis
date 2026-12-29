@@ -5,9 +5,13 @@ import { readResidenceFormPhotos } from '../src/public/residenceFormPhotoReader.
 
 const READS_URL = '/api/public/residence-form-reads';
 const PAGES = {
-    1: { is_form: true, fields: { first_name: 'AYLİN', last_name: 'ÖRNEK', passport_number: 'N12345678', student_email: null }, code_is_handwritten: false },
-    2: { is_form: true, fields: { first_name: null, student_email: 'ornek@example.com', student_number: '27012345678' }, code_is_handwritten: false }
+    1: { is_form: true, fields: { first_name: 'AYLİN', last_name: 'ÖRNEK', passport_number: 'N12345678', student_email: null }, code_is_handwritten: false,
+        cells: { anchors: [], items: [{ field: 'first_name', text: 'AYLİN' }, { field: 'last_name', text: 'ÖRNEK' }] } },
+    2: { is_form: true, fields: { first_name: null, student_email: 'ornek@example.com', student_number: '27012345678' }, code_is_handwritten: false,
+        cells: { anchors: [], items: [{ field: 'student_email', text: 'ornek@example.com' }] } }
 };
+/** The picture confirms what the engine read. */
+const confirmCells = async (_source, { items }) => Object.fromEntries(items.map(({ field, text }) => [field, { value: text, isDotCertain: true }]));
 const photo = (name = 'sayfa.jpg') => new File(['x'], name, { type: 'image/jpeg' });
 const settle = async () => { for (let turn = 0; turn < 20; turn += 1) await new Promise((resolve) => setImmediate(resolve)); };
 
@@ -56,7 +60,7 @@ function createBrowser(context, { width = 3024, height = 4032, sizeFor = () => 9
         const stages = [];
         const result = { value: null };
         const promise = readResidenceFormPhotos(files, {
-            document: browser.document, onProgress: (stage, details) => stages.push(details ? [stage, details] : [stage]), ...options
+            document: browser.document, checkCells: confirmCells, onProgress: (stage, details) => stages.push(details ? [stage, details] : [stage]), ...options
         }).then((value) => { result.value = value; return value; });
         return { promise, stages, result };
     };
@@ -77,7 +81,8 @@ test('both pages are read one after the other and their fields are put together'
     browser.answerPage(2);
     assert.deepEqual(await promise, {
         status: 'filled', source: 'photo',
-        fields: { first_name: 'AYLİN', last_name: 'ÖRNEK', passport_number: 'N12345678', student_email: 'ornek@example.com', student_number: '27012345678' }
+        fields: { first_name: 'AYLİN', last_name: 'ÖRNEK', passport_number: 'N12345678', student_email: 'ornek@example.com', student_number: '27012345678' },
+        dotCertainFields: ['first_name', 'last_name']
     });
     assert.deepEqual(stages, [['received'], ['granted', { waitSeconds: 3, pageSeconds: 9, estimateSeconds: 30, pageCount: 2 }], ['page', { page: 1 }], ['page', { page: 2 }], ['writing']]);
     for (const { options } of browser.requests) assert.equal(options.credentials, 'same-origin');
@@ -142,7 +147,8 @@ test('a page that is not the form gives nothing, and two different answers are n
     assert.deepEqual(await read({ ...PAGES[1], is_form: false }, { ...PAGES[2], is_form: false }), { status: 'unreadable' });
     const swapped = await read(PAGES[2], PAGES[1]);
     assert.deepEqual([swapped.fields.first_name, swapped.fields.student_number], ['AYLİN', '27012345678']);
-    const different = await read(PAGES[1], { is_form: true, fields: { first_name: 'DENİZ', last_name: 'ÖRNEK' } });
+    const different = await read(PAGES[1], { is_form: true, fields: { first_name: 'DENİZ', last_name: 'ÖRNEK' },
+        cells: { anchors: [], items: [{ field: 'first_name', text: 'DENİZ' }, { field: 'last_name', text: 'ÖRNEK' }] } });
     assert.deepEqual([different.fields.first_name, different.fields.last_name], [null, 'ÖRNEK']);
 });
 
@@ -216,7 +222,7 @@ test('page.cells verification runs while the next page is read, works for scanne
         items: [{ field: 'first_name', text: 'AYLIN', quad: [[50, 100], [450, 100], [450, 140], [50, 140]] }]
     };
 
-    // 1. Background execution on page 1 starts before page 2 finishes; errors leave OCR values untouched.
+    // 1. Background execution on page 1 starts before page 2 finishes; an error leaves the address unconfirmed.
     const browser = createBrowser(context);
     const events = [];
     const { promise } = browser.start({
@@ -237,7 +243,7 @@ test('page.cells verification runs while the next page is read, works for scanne
     assert.deepEqual(photoOutcome, {
         status: 'filled',
         source: 'photo',
-        fields: { first_name: 'AYLİN', passport_number: 'N12345678', student_email: 'ornek@example.com' },
+        fields: { first_name: 'AYLİN', passport_number: 'N12345678', student_email: null },
         dotCertainFields: ['first_name']
     });
 
@@ -282,7 +288,7 @@ test('page.cells verification runs while the next page is read, works for scanne
     assert.deepEqual(pdfOutcome, {
         status: 'filled',
         source: 'photo',
-        fields: { first_name: 'AYLİN', last_name: null, passport_number: 'N12345678', student_email: 'ornek@example.com' },
+        fields: { first_name: 'AYLİN', last_name: null, passport_number: 'N12345678', student_email: null },
         dotCertainFields: ['first_name']
     });
 });
@@ -325,4 +331,22 @@ test('photo-path cell checks run on the serialized page queue without overlappin
     const outcome = await run.promise;
     assert.equal(outcome.fields.first_name, 'İREM');
     assert.deepEqual(outcome.dotCertainFields, ['first_name']);
+});
+
+test('names and the address need the picture\'s word for every dot and mark; numbers do not', async (context) => {
+    const cells = { anchors: [], items: [{ field: 'first_name', text: 'AYLIN' }] };
+    const fields = { first_name: 'AYLIN', last_name: 'ORNEK', student_email: 'ornek@example.com', passport_number: 'N12345678' };
+    const read = async (outcome) => {
+        const browser = createBrowser(context);
+        const { promise } = browser.start({ checkCells: async () => outcome });
+        browser.grant();
+        await settle();
+        browser.answerPage(1, { is_form: true, fields, cells });
+        await settle();
+        browser.answerPage(2, { is_form: true, fields: {} });
+        return Object.fromEntries(Object.entries((await promise).fields).filter(([, value]) => value));
+    };
+    assert.deepEqual(await read({}), { passport_number: 'N12345678' });
+    assert.deepEqual(await read({ first_name: { value: 'AYLIN', isDotCertain: false } }), { passport_number: 'N12345678' });
+    assert.deepEqual(await read({ first_name: { value: 'AYLİN', isDotCertain: true } }), { first_name: 'AYLİN', passport_number: 'N12345678' });
 });

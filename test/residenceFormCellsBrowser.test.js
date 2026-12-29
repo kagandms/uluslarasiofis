@@ -330,7 +330,7 @@ test('checkCells only reads bounding-box regions via getImageData and cleans up 
     assert.deepEqual(await checkCells({ file }, null), {});
 });
 
-test('merge matrix, 1.5s post-last-page limit, 45s budget, and cancel in readResidenceFormPhotos', async (context) => {
+test('merge matrix, 3s post-last-page limit, 45s budget, and cancel in readResidenceFormPhotos', async (context) => {
     const READS_URL = '/api/public/residence-form-reads';
     const setup = () => {
         const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'https://portal.test/' });
@@ -401,12 +401,12 @@ test('merge matrix, 1.5s post-last-page limit, 45s budget, and cancel in readRes
         assert.deepEqual(await promise, {
             status: 'filled',
             source: 'photo',
-            fields: { first_name: 'ALİ', last_name: null, passport_number: 'P123', student_email: 'aylin@example.com' },
+            fields: { first_name: 'ALİ', last_name: null, passport_number: 'P123', student_email: null },
             dotCertainFields: ['first_name']
         });
     }
 
-    // 2. When checkCells returns isDotCertain: false for a rescued name, dotCertainFields omits it.
+    // 2. When checkCells returns isDotCertain: false for a rescued name, the name stays empty.
     {
         const { window, requests } = setup();
         const promise = readResidenceFormPhotos([files[0]], {
@@ -422,11 +422,11 @@ test('merge matrix, 1.5s post-last-page limit, 45s budget, and cancel in readRes
         assert.deepEqual(await promise, {
             status: 'filled',
             source: 'photo',
-            fields: { first_name: 'ALİ', passport_number: 'P123' }
+            fields: { first_name: null, passport_number: 'P123' }
         });
     }
 
-    // 3. 1.5s post-last-page timeout aborts hanging checkCells and keeps today's OCR values.
+    // 3. 3s post-last-page timeout aborts hanging checkCells and leaves the unconfirmed name empty.
     {
         const { window, requests } = setup();
         context.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
@@ -443,22 +443,22 @@ test('merge matrix, 1.5s post-last-page limit, 45s budget, and cancel in readRes
         requests[0].answer(201, { read: { id: 'r1', estimated_page_seconds: 5, estimated_wait_seconds: 0 } });
         await settle();
         requests[1].answer(200, {
-            page: { is_form: true, fields: { first_name: 'AYLİN' }, cells: dummyCells }
+            page: { is_form: true, fields: { first_name: 'AYLİN', passport_number: 'P123' }, cells: dummyCells }
         });
         await settle();
         assert.equal(resolved, false);
         assert.equal(cellSignal.aborted, false);
-        context.mock.timers.tick(1499);
+        context.mock.timers.tick(2999);
         await settle();
         assert.equal(resolved, false);
         context.mock.timers.tick(1);
         const outcome = await promise;
         assert.equal(cellSignal.aborted, true);
-        assert.deepEqual(outcome, { status: 'filled', source: 'photo', fields: { first_name: 'AYLİN' } });
+        assert.deepEqual(outcome, { status: 'filled', source: 'photo', fields: { first_name: null, passport_number: 'P123' } });
         context.mock.timers.reset();
     }
 
-    // 4. 45s total budget caps the post-last-page wait if less than 1.5s remains.
+    // 4. 45s total budget caps the post-last-page wait if less than 3s remains.
     {
         const { window, requests } = setup();
         context.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
@@ -477,7 +477,7 @@ test('merge matrix, 1.5s post-last-page limit, 45s budget, and cancel in readRes
         await settle();
         context.mock.timers.tick(9500);
         requests[1].answer(200, {
-            page: { is_form: true, fields: { first_name: 'AYLİN' }, cells: dummyCells }
+            page: { is_form: true, fields: { first_name: 'AYLİN', passport_number: 'P123' }, cells: dummyCells }
         });
         await settle();
         context.mock.timers.tick(499);
@@ -486,11 +486,11 @@ test('merge matrix, 1.5s post-last-page limit, 45s budget, and cancel in readRes
         context.mock.timers.tick(1);
         const outcome = await promise;
         assert.equal(cellSignal.aborted, true);
-        assert.deepEqual(outcome, { status: 'filled', source: 'photo', fields: { first_name: 'AYLİN' } });
+        assert.deepEqual(outcome, { status: 'filled', source: 'photo', fields: { first_name: null, passport_number: 'P123' } });
         context.mock.timers.reset();
     }
 
-    // 5. External signal abort during the 1.5s wait cancels checkCells immediately and returns unreadable.
+    // 5. External signal abort during the 3s wait cancels checkCells immediately and returns unreadable.
     {
         const { window, requests } = setup();
         const ac = new AbortController();

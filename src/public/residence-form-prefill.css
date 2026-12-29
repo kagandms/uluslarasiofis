@@ -303,16 +303,11 @@
 .photo-crop-picture { position: relative; }
 .photo-crop-picture[hidden] { display: none; }
 .photo-crop-picture canvas { display: block; width: 100%; height: 100%; }
-.photo-crop-shade { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.photo-crop-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.photo-crop-shade { fill: rgb(20 22 28 / 58%); fill-rule: evenodd; }
+.photo-crop-outline { fill: none; stroke: #fff; stroke-width: 2px; vector-effect: non-scaling-stroke; }
 
-.photo-crop-frame {
-    position: absolute;
-    box-sizing: border-box;
-    border: 2px solid #fff;
-    box-shadow: 0 0 0 200vmax rgb(20 22 28 / 58%);
-}
-
-/* 48 px to hold, a smaller dot to see. */
+/* 48 px to hold, a smaller ring to see: the corner of the paper stays visible inside it. */
 .photo-crop-handle {
     position: absolute;
     width: 3rem;
@@ -329,10 +324,10 @@
     content: '';
     position: absolute;
     inset: 0.75rem;
-    border: 3px solid #fff;
+    border: 3px solid var(--public-burgundy, #7e1830);
     border-radius: 50%;
-    background: var(--public-burgundy, #7e1830);
-    box-shadow: 0 1px 4px rgb(0 0 0 / 45%);
+    background: rgb(255 255 255 / 30%);
+    box-shadow: 0 0 0 2px #fff, 0 1px 5px 2px rgb(0 0 0 / 45%);
 }
 
 .photo-crop-handle:focus-visible { outline: none; }

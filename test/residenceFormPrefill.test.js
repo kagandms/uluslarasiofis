@@ -334,14 +334,14 @@ test('a cropped photo is checked again and is the one that is read; the original
     await settle();
     assert.equal(intake.root.querySelectorAll('.has-warning').length, 1);
     assert.equal(intake.root.querySelectorAll('[data-action="crop-photo"]').length, 2);
-    assert.match(intake.find('[data-action="crop-photo"]').getAttribute('aria-label'), /Kırp.*1\. sayfa/u);
+    assert.match(intake.find('[data-action="crop-photo"]').getAttribute('aria-label'), /Kırp ve düzelt.*1\. sayfa/u);
 
     intake.click('crop-photo');
     intake.click('crop-photo', 1);
     await settle();
     assert.equal(crops.length, 1, 'one crop screen at a time');
     assert.deepEqual([crops[0].options.page, crops[0].options.file, crops[0].options.crop], [1, first, null]);
-    const area = { turns: 0, x: 0.1, y: 0.1, width: 0.8, height: 0.8 };
+    const area = { turns: 0, corners: [[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]] };
     const cropped = intake.photo('1-kirpik.jpg');
     await crops[0].answer({ file: cropped, crop: area });
     assert.deepEqual(checked, ['1.jpg', '2.jpg', '1-kirpik.jpg']);

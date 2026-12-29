@@ -87,9 +87,17 @@ const BOXES = Object.freeze({
 
 const MIN_LABELS = 12;
 /** When most of the known words were misread, an unknown word on the same photo cannot be trusted either. */
-const MIN_LEGIBLE_SHARE = 0.5;
-/** How far a value may stand from its printed place: a later start or another width means lost or added characters. */
-const START_RANGE = [-9, 3];
+const MIN_LEGIBLE_SHARE = 0.65;
+/** The same for a number, among the labels around it: digits are equally wide, so nothing else shows a misread one. */
+const MIN_LEGIBLE_SHARE_NEAR_NUMBER = 0.85;
+const NEAR_NUMBER = 90;
+/**
+ * How far a value may stand from its printed place: a later start or another width means lost or added characters. An
+ * earlier start happens on bent paper; an added character there still shows in the width.
+ */
+const START_RANGE = [-14, 3];
+/** Usual distance between the box of a value and its printed left edge. */
+const LABEL_GAP = 4.5;
 const WIDTH_TOLERANCE = 5.5;
 /** Names and addresses have no fixed pattern, so also a lost narrow letter ("i", "l") must show in the width. */
 const FREE_TEXT_WIDTH_TOLERANCE = 3.5;
@@ -334,7 +342,7 @@ function readBox(page, name) {
         if (start > START_RANGE[1]) return null;
         if (start >= START_RANGE[0]) return { text, width: x1 - x0 };
         const value = removeLabel(text, box.labels);
-        return value && { text: value, width: x1 - dx - box.left - START_RANGE[0] / 2 };
+        return value && { text: value, width: x1 - dx - box.left + LABEL_GAP };
     });
     return texts.every(Boolean) ? texts : null;
 }
@@ -368,6 +376,13 @@ function isRowLegible(page, name) {
         && Math.abs(label.y - BOXES[name].middle) < BOXES[name].height / 2);
 }
 
+/** Whether the labels around this box were read letter by letter; a blurred, shaded or folded spot fails here. */
+function isAreaLegible(page, name) {
+    const near = REFERENCE_LABELS[page.pageNumber].filter(({ y }) => Math.abs(y - BOXES[name].middle) < NEAR_NUMBER);
+    const read = page.matches.filter(({ label, line }) => near.includes(label) && label.key === line.key);
+    return isRowLegible(page, name) && read.length >= near.length * MIN_LEGIBLE_SHARE_NEAR_NUMBER;
+}
+
 const NAME_PATTERN = /^[A-ZÇĞİÖŞÜÂÎÛ][A-ZÇĞİÖŞÜÂÎÛ .'’-]*$/u;
 
 /**
@@ -394,7 +409,7 @@ function readNameCandidate(page, name) {
 
 /** The form prints birth dates as "7 / 11 / 2005"; the engine often drops the blanks. */
 function readDate(page, name, today) {
-    if (!isRowLegible(page, name)) return null;
+    if (!isAreaLegible(page, name)) return null;
     return parsePastDate(readSingleLine(page, name, { normalize: (text) => text.replace(/ ?\/ ?/g, ' / ') }), today);
 }
 
@@ -454,7 +469,7 @@ function listPassportReadings(text) {
  * also be "CO4718256" unless the country's own pattern decides.
  */
 function readPassportNumber(page, nationalityCode) {
-    if (!isRowLegible(page, 'passportNumber')) return null;
+    if (!isAreaLegible(page, 'passportNumber')) return null;
     const text = readSingleLine(page, 'passportNumber');
     if (!/^[A-Z0-9]+$/.test(text)) return null;
     const pattern = PASSPORT_PATTERNS[nationalityCode];
@@ -476,12 +491,12 @@ function validateEmailText(rawText) {
 
 /** An address has no spare information: any character that may be another one makes it unusable. */
 function readEmail(page) {
-    if (!isRowLegible(page, 'email')) return null;
+    if (!isAreaLegible(page, 'email')) return null;
     return validateEmailText(readSingleLine(page, 'email', { tolerance: FREE_TEXT_WIDTH_TOLERANCE }));
 }
 
 function readEmailCandidate(page) {
-    if (!isRowLegible(page, 'email')) return null;
+    if (!isAreaLegible(page, 'email')) return null;
     const lines = readBox(page, 'email');
     return lines?.length === 1 ? validateEmailText(lines[0].text) : null;
 }
@@ -490,11 +505,11 @@ function readEmailCandidate(page) {
 function readPhone(page) {
     const name = page.flat.some((piece) => piece.x0 > BOXES.phone1.left - 20 && Math.abs(piece.y - BOXES.phone1.middle) < BOXES.phone1.height / 2)
         ? 'phone1' : 'phone2';
-    return isRowLegible(page, name) ? parsePhone(readSingleLine(page, name)) : null;
+    return isAreaLegible(page, name) ? parsePhone(readSingleLine(page, name)) : null;
 }
 
 function readStudentNumber(page) {
-    if (!isRowLegible(page, 'studentNumber') || !isTopkapiSchool(readWrappedText(page, 'schoolName'))) return null;
+    if (!isAreaLegible(page, 'studentNumber') || !isTopkapiSchool(readWrappedText(page, 'schoolName'))) return null;
     const text = readSingleLine(page, 'studentNumber');
     return /^\d{5,20}$/.test(text) ? text : null;
 }
@@ -563,6 +578,14 @@ function readCode(page) {
     return readSingleLine(page, 'printedCode', { normalize: (text) => findCodes(text)[0] || '' }) === code ? { code, isHandwritten: false } : none;
 }
 
+const APPLICATION_TYPE_TEXTS = ['İlk Başvuru', 'Uzatma Başvurusu', 'Geçiş Başvurusu'];
+
+/** Only three texts are possible and they are far apart, so "lk Başvuru" can still mean only one of them. */
+function readApplicationType(page) {
+    const key = toKey(readBox(page, 'applicationType')?.map(({ text }) => text).join(' ') ?? '');
+    return parseApplicationType(APPLICATION_TYPE_TEXTS.find((text) => isWithinDistance(key, toKey(text), 2)) ?? '');
+}
+
 function readPage(page, { findCountryCode, today }) {
     if (page.pageNumber === 2) {
         return { student_phone: readPhone(page), student_email: readEmail(page), student_number: readStudentNumber(page) };
@@ -574,7 +597,7 @@ function readPage(page, { findCountryCode, today }) {
         nationality_code: nationalityCode,
         date_of_birth: readDate(page, 'birthDate', today),
         passport_number: readPassportNumber(page, nationalityCode),
-        application_type: parseApplicationType(readWrappedText(page, 'applicationType')),
+        application_type: readApplicationType(page),
         residence_application_date: readRegistrationDate(page, today)
     };
 }

@@ -2,42 +2,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
 import { RESIDENCE_FORM_PREFILL_MESSAGES } from '../src/public/i18n/residence-form-prefill-messages.js';
-import { moveCropCorner, openPhotoCrop, renderPhotoCrop, turnCrop, WHOLE_PHOTO } from '../src/public/photoCropDialog.js';
+import { openPhotoCrop, renderPhotoCrop } from '../src/public/photoCropDialog.js';
 import { waitFor } from './helpers/wait-for.js';
 
 const TR = RESIDENCE_FORM_PREFILL_MESSAGES.tr;
-const TOP_LEFT = { isLeft: true, isTop: true };
-const BOTTOM_RIGHT = { isLeft: false, isTop: false };
-const PHOTO = { width: 3000, height: 4000 };
-const round = (crop) => Object.fromEntries(Object.entries(crop).map(([key, value]) => [key, Math.round(value * 1000) / 1000]));
+const round = ({ turns, corners }) => ({ turns, corners: corners.map((corner) => corner.map((value) => Math.round(value * 1000) / 1000)) });
 
-test('a corner moves alone, stays on the photo and cannot make the part too small or a strip', () => {
-    assert.deepEqual(round(moveCropCorner(WHOLE_PHOTO, TOP_LEFT, { x: 0.1, y: 0.2 }, PHOTO)), { turns: 0, x: 0.1, y: 0.2, width: 0.9, height: 0.8 });
-    assert.deepEqual(round(moveCropCorner(WHOLE_PHOTO, TOP_LEFT, { x: -3, y: -3 }, PHOTO)), WHOLE_PHOTO);
-    assert.deepEqual(round(moveCropCorner(WHOLE_PHOTO, BOTTOM_RIGHT, { x: -1, y: -1 }, PHOTO)), { turns: 0, x: 0, y: 0, width: 0.3, height: 0.3 });
-    // 600 px of a small photo are more than 30%.
-    assert.deepEqual(round(moveCropCorner(WHOLE_PHOTO, BOTTOM_RIGHT, { x: 0, y: 0 }, { width: 1000, height: 1200 })), { turns: 0, x: 0, y: 0, width: 0.6, height: 0.5 });
-    for (const size of [PHOTO, { width: 900, height: 2000 }, { width: 4000, height: 1800 }, { width: 500, height: 700 }]) {
-        let crop = WHOLE_PHOTO;
-        for (let step = 0; step < 400; step += 1) {
-            const corner = { isLeft: step % 2 === 0, isTop: step % 3 === 0 };
-            crop = moveCropCorner(crop, corner, { x: (step * 0.37) % 1.4 - 0.2, y: (step * 0.61) % 1.4 - 0.2 }, size);
-            const [width, height] = [crop.width * size.width, crop.height * size.height];
-            assert.ok(crop.x > -1e-9 && crop.y > -1e-9 && crop.x + crop.width < 1 + 1e-9 && crop.y + crop.height < 1 + 1e-9, JSON.stringify(crop));
-            assert.ok(Math.max(width / height, height / width) < 3.001, `${width}x${height}`);
-            assert.ok(Math.min(width, height) > Math.min(600, size.width, size.height) - 1, `${width}x${height}`);
-        }
-    }
-});
-
-test('four quarter turns lead back to the same part', () => {
-    const crop = { turns: 0, x: 0.1, y: 0.2, width: 0.5, height: 0.6 };
-    const turned = turnCrop(crop);
-    assert.deepEqual(round(turned), { turns: 1, x: 0.2, y: 0.1, width: 0.6, height: 0.5 });
-    assert.deepEqual(round(turnCrop(turnCrop(turnCrop(turned)))), crop);
-});
-
-function createBrowser(context, { width = 3000, height = 4000, isBroken = false } = {}) {
+/** `paintGray` fills the small grey copy in which the page is searched; plain grey shows no page. */
+function createBrowser(context, { width = 3000, height = 4000, isBroken = false, paintGray = () => 128 } = {}) {
     const dom = new JSDOM('<!doctype html><button id="opener"></button>', { url: 'https://portal.test/basvuru/' });
     context.after(() => dom.window.close());
     const { window } = dom;
@@ -54,8 +26,14 @@ function createBrowser(context, { width = 3000, height = 4000, isBroken = false 
     window.URL.createObjectURL = () => 'blob:x';
     window.URL.revokeObjectURL = () => {};
     window.HTMLCanvasElement.prototype.getContext = function getContext() {
-        return { fillRect() {}, translate() {}, setTransform() {}, rotate: (angle) => { browser.angle = angle; },
-            drawImage: (image, ...numbers) => browser.draws.push(numbers.map(Math.round)) };
+        const create = (across, down) => ({ width: across, height: down, data: new Uint8ClampedArray(across * down * 4) });
+        return { fillRect() {}, translate() {}, rotate() {}, putImageData() {}, createImageData: create,
+            drawImage: (image, ...numbers) => browser.draws.push(numbers.map((value) => Math.round(value) + 0)),
+            getImageData(left, top, across, down) {
+                const picture = create(across, down);
+                for (let i = 0; i < across * down; i += 1) picture.data.fill(paintGray((i % across) / across, Math.floor(i / across) / down), i * 4, i * 4 + 4);
+                return picture;
+            } };
     };
     window.HTMLCanvasElement.prototype.toBlob = function toBlob(done, type) {
         browser.canvases.push([this.width, this.height]);
@@ -76,29 +54,48 @@ function createBrowser(context, { width = 3000, height = 4000, isBroken = false 
     return browser;
 }
 
-test('the chosen part is cut from the original in full size and turned', async (context) => {
+test('only the chosen part of the original is taken, in full size and turned', async (context) => {
     const browser = createBrowser(context);
-    const cropped = await renderPhotoCrop(browser.file, { turns: 1, x: 0.25, y: 0, width: 0.5, height: 1 }, browser.document);
+    const cropped = await renderPhotoCrop(browser.file, { turns: 1, corners: [[0.25, 0], [0.75, 0], [0.75, 1], [0.25, 1]] }, browser.document);
     assert.deepEqual([cropped.name, cropped.type], ['IMG_1.jpg', 'image/jpeg']);
     // Turned once clockwise the photo is 4000x3000; its middle half is the middle 2000 rows of the original.
-    assert.deepEqual(browser.draws[0].slice(0, 4), [0, 1000, 3000, 2000]);
-    assert.deepEqual(browser.canvases, [[1867, 2800]]);
+    assert.deepEqual(browser.draws, [[0, -999, 3000, 4000]]);
+    assert.deepEqual(browser.canvases, [[1653, 2480]]);
     assert.equal(browser.bitmaps[0].isClosed, true);
+});
+
+test('the corners of a page that stands out are suggested once, and one tap takes them', async (context) => {
+    const isPage = (x, y) => x > 0.15 && x < 0.85 && y > 0.1 && y < 0.88;
+    const browser = createBrowser(context, { paintGray: (x, y) => (isPage(x, y) ? 210 : 80) });
+    const first = await browser.open();
+    assert.equal(first.status(), TR.cropSuggested);
+    first.find(TR.cropApply).click();
+    await waitFor('the answer', () => first.answer.value);
+    const { crop } = first.answer.value;
+    [[0.15, 0.1], [0.85, 0.1], [0.85, 0.88], [0.15, 0.88]].forEach((corner, index) => corner
+        .forEach((value, axis) => assert.ok(Math.abs(crop.corners[index][axis] - value) < 0.02, JSON.stringify(crop))));
+    const second = await browser.open({ crop });
+    assert.equal(second.status(), '', 'the choice of the student is not replaced');
+    second.find(TR.cropReset).click();
+    second.find(TR.cropApply).click();
+    await waitFor('the original', () => second.answer.value);
+    assert.deepEqual(second.answer.value, { file: browser.file, crop: null });
 });
 
 test('crop with the keyboard, reset to the original, cancel without a change', async (context) => {
     const browser = createBrowser(context);
     const first = await browser.open();
-    assert.equal(first.dialog.querySelector('h3').textContent, '2. sayfayı kırp');
+    assert.equal(first.dialog.querySelector('h3').textContent, '2. sayfayı düzelt');
+    assert.equal(first.status(), '', 'no page stands out');
     assert.equal(first.find(TR.cropReset).disabled, true);
     first.press('cropTopLeft', 'ArrowRight', { shiftKey: true });
     first.press('cropTopLeft', 'ArrowDown');
-    assert.equal(first.status(), 'Seçilen alan: genişlik %90, yükseklik %98');
+    assert.equal(first.status(), 'Seçilen alan: genişlik %100, yükseklik %100');
     first.find(TR.cropApply).click();
     await waitFor('the answer', () => first.answer.value);
     const { file, crop } = first.answer.value;
     assert.notEqual(file, browser.file);
-    assert.deepEqual(round(crop), { turns: 0, x: 0.1, y: 0.02, width: 0.9, height: 0.98 });
+    assert.deepEqual(round(crop), { turns: 0, corners: [[0.1, 0.02], [1, 0], [1, 1], [0, 1]] });
     assert.equal(browser.document.querySelector('.photo-crop'), null);
     assert.ok(browser.bitmaps.every((bitmap) => bitmap.isClosed), 'nothing stays in memory');
 

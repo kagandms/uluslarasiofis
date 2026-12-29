@@ -157,10 +157,12 @@ test('dates must be real, in the past and not after the printing time in the foo
     assert.equal(readWithText(PAGE_1, '20.12.2026', '28.12.2026').residence_application_date, null);
 });
 
-test('application type and nationality are matched completely', () => {
-    assert.equal(readWithText(PAGE_1, 'Geçiş Başvurusu', 'GECIS BASVURUSU').application_type, null, 'capitals would be wider');
+test('one of three application types may be misread by two letters, a nationality not at all', () => {
+    assert.equal(readWithText(PAGE_1, 'Geçiş Başvurusu', 'GECIS BASVURUSU').application_type, 'transition');
     assert.equal(readWithText(PAGE_1, 'Geçiş Başvurusu', 'Gecis Basvurusu').application_type, 'transition');
-    assert.equal(readWithText(PAGE_1, 'Geçiş Başvurusu', 'Geçş Başvurusu').application_type, null);
+    assert.equal(readWithText(PAGE_1, 'Geçiş Başvurusu', 'Geçş Başvurusu').application_type, 'transition');
+    for (const text of ['lk Başvuru', 'llk Başvuru', 'Ik Başvuru']) assert.equal(readWithText(PAGE_1, 'Geçiş Başvurusu', text).application_type, 'initial');
+    for (const text of ['Başvuru', 'Geçici Başvuru', 'Başvurusu']) assert.equal(readWithText(PAGE_1, 'Geçiş Başvurusu', text).application_type, null, text);
     assert.equal(readWithText(PAGE_1, 'Suriye Arap Cumhuriyeti', 'Suriye Arab Cumhuriyeti').nationality_code, null);
 });
 
@@ -292,4 +294,13 @@ test('3000 boxes take under 100 ms of processor time', () => {
         return (user + system) / 1000;
     });
     assert.ok(Math.min(...runs) < 100, `${Math.min(...runs).toFixed(0)} ms`);
+});
+
+test('a number is not taken when the labels around it were misread', () => {
+    const near = new Set(['Student Number', 'Department', 'Name of School', 'Postal Code', 'Ülke']);
+    const lines = FIXTURES[PAGE_2].map(([text, ...box]) => [near.has(text) ? `${text.slice(0, -1)}x` : text, ...box]);
+    const { fields } = read(lines);
+    assert.equal(read(FIXTURES[PAGE_2]).fields.student_number, '26020991854');
+    assert.equal(fields.student_number, null);
+    assert.equal(fields.student_phone, '+905000000003', 'the labels around the phone are fine');
 });

@@ -1,63 +1,26 @@
-/** Lets the student crop and turn a photo on the device. Loaded only when somebody taps "Crop". */
+/** Lets the student crop, straighten and turn a photo on the device. Loaded only when somebody taps "Crop". */
 
 import { getResidenceFormPrefillMessages } from './i18n/residence-form-prefill-messages.js';
-import { decodePhoto, readFileDimensions } from './photoQualityCheck.js';
+import { CORNER_SEARCH_EDGE, findPageCorners } from '../shared/pageCorners.js';
+import { chooseFlatSize, flattenQuad, measureQuad, moveCropCorner, turnCrop, WHOLE_PHOTO } from '../shared/pageQuad.js';
+import { decodePhoto, readFileDimensions, toGrayscale } from './photoQualityCheck.js';
 
 const PREVIEW_EDGE = 1200;
-// A little more than the stored document (2480 px) and the reader (2300 px) use.
-const OUTPUT_EDGE = 2800;
+// What the stored document uses; the reader gets 2300 px.
+const OUTPUT_EDGE = 2480;
 const OUTPUT_QUALITY = 0.92;
-// Below these limits a part of a page cannot be read; the reader also refuses long strips.
-const MIN_SHARE = 0.3;
-const MIN_EDGE_PX = 600;
-const MAX_RATIO = 3;
 const KEY_STEP = 0.02;
 const LARGE_KEY_STEP = 0.1;
 /** Free space around the picture, so a corner on its edge can still be held. */
 const STAGE_MARGIN_PX = 26;
-const CORNERS = Object.freeze([
-    { name: 'cropTopLeft', isLeft: true, isTop: true },
-    { name: 'cropTopRight', isLeft: false, isTop: true },
-    { name: 'cropBottomLeft', isLeft: true, isTop: false },
-    { name: 'cropBottomRight', isLeft: false, isTop: false }
-]);
+/** In the order of the corners of a crop. */
+const CORNER_NAMES = Object.freeze(['cropTopLeft', 'cropTopRight', 'cropBottomRight', 'cropBottomLeft']);
+const SVG = 'http://www.w3.org/2000/svg';
 const ARROWS = Object.freeze({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] });
 
-/** The whole photo, upright. `x`, `y`, `width` and `height` are shares of the turned picture. */
-export const WHOLE_PHOTO = Object.freeze({ turns: 0, x: 0, y: 0, width: 1, height: 1 });
-
-const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
-
-/** One quarter turn clockwise; the same part of the photo stays chosen. */
-export function turnCrop({ turns, x, y, width, height }) {
-    return { turns: (turns + 1) % 4, x: Math.max(0, 1 - y - height), y: x, width: height, height: width };
-}
-
-/**
- * Moves one corner while the opposite one stays.
- * @param {typeof WHOLE_PHOTO} crop
- * @param {{ isLeft: boolean, isTop: boolean }} corner
- * @param {{ x: number, y: number }} point Wanted place of the corner, as shares of the picture.
- * @param {{ width: number, height: number }} size The turned photo in its own pixels.
- * @returns {typeof WHOLE_PHOTO} Never outside the photo, never too small and never a strip.
- */
-export function moveCropCorner(crop, { isLeft, isTop }, point, size) {
-    const anchorX = isLeft ? crop.x + crop.width : crop.x;
-    const anchorY = isTop ? crop.y + crop.height : crop.y;
-    const roomX = (isLeft ? anchorX : 1 - anchorX) * size.width;
-    const roomY = (isTop ? anchorY : 1 - anchorY) * size.height;
-    const fit = (wanted, room, edge) => clamp(wanted, Math.min(room, Math.max(edge * MIN_SHARE, MIN_EDGE_PX)), room);
-    let width = fit((isLeft ? anchorX - point.x : point.x - anchorX) * size.width, roomX, size.width);
-    let height = fit((isTop ? anchorY - point.y : point.y - anchorY) * size.height, roomY, size.height);
-    width = Math.min(roomX, Math.max(width, height / MAX_RATIO));
-    height = Math.min(roomY, Math.max(height, width / MAX_RATIO));
-    width = Math.min(width, height * MAX_RATIO) / size.width;
-    height = Math.min(height, width * size.width * MAX_RATIO) / size.height;
-    return { turns: crop.turns, x: isLeft ? anchorX - width : anchorX, y: isTop ? anchorY - height : anchorY, width, height };
-}
-
-const isWhole = ({ turns, width, height }) => turns === 0 && width > 0.999 && height > 0.999;
-const isSame = (a, b) => Object.keys(WHOLE_PHOTO).every((key) => Math.abs(a[key] - b[key]) < 0.001);
+const isSame = (a, b) => a.turns === b.turns
+    && a.corners.every((corner, index) => corner.every((value, axis) => Math.abs(value - b.corners[index][axis]) < 0.001));
+const isWhole = (crop) => isSame(crop, WHOLE_PHOTO);
 
 /** Decodes no larger than needed; some browsers stretch the picture when they shrink and turn it in one step. */
 async function openUpright(file, longEdge, document) {
@@ -70,38 +33,57 @@ async function openUpright(file, longEdge, document) {
     return { photo: whole, longEdge: Math.max(whole.width, whole.height) };
 }
 
-/** Draws one part of an upright photo, turned, over the whole canvas. */
-function drawTurned(canvas, image, [left, top, width, height], turns) {
+/** Draws the whole upright photo, turned, over the canvas. */
+function drawTurned(canvas, { image, width, height }, turns) {
+    [canvas.width, canvas.height] = turns % 2 ? [height, width] : [width, height];
     const context = canvas.getContext('2d');
-    // Transparent areas would turn black in a JPEG.
     context.fillStyle = '#fff';
     context.fillRect(0, 0, canvas.width, canvas.height);
-    context.imageSmoothingQuality = 'high';
     context.translate(canvas.width / 2, canvas.height / 2);
     context.rotate(turns * Math.PI / 2);
-    const [across, down] = turns % 2 ? [canvas.height, canvas.width] : [canvas.width, canvas.height];
-    context.drawImage(image, left, top, width, height, -across / 2, -down / 2, across, down);
-    context.setTransform(1, 0, 0, 1, 0, 0);
+    context.drawImage(image, -width / 2, -height / 2, width, height);
+}
+
+/** @returns {typeof WHOLE_PHOTO|null} The sheet of paper on the photo, when it stands out clearly. */
+function suggestCrop(photo, document) {
+    const { gray, width, height } = toGrayscale(photo, CORNER_SEARCH_EDGE, document) ?? {};
+    const corners = gray && findPageCorners(gray, width, height);
+    return corners ? { turns: 0, corners } : null;
 }
 
 /**
- * Makes the cropped photo from the original, so cropping twice loses nothing.
+ * Makes the cropped and flattened photo from the original, so cropping twice loses nothing.
  * @param {File} file
  * @param {typeof WHOLE_PHOTO} crop
  * @param {Document} document
  * @returns {Promise<File>}
  */
 export async function renderPhotoCrop(file, crop, document) {
-    const { photo } = await openUpright(file, Math.ceil(OUTPUT_EDGE / Math.max(crop.width, crop.height)), document);
+    // The same corners on the photo before it was turned; the order still tells what comes to the top left.
+    let corners = crop.corners;
+    for (let turn = 0; turn < crop.turns; turn += 1) corners = corners.map(([x, y]) => [y, 1 - x]);
+    const [xs, ys] = [0, 1].map((axis) => corners.map((corner) => corner[axis]));
+    const share = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+    const { photo } = await openUpright(file, Math.ceil(OUTPUT_EDGE / share), document);
     const canvas = document.createElement('canvas');
     try {
-        let part = crop;
-        while (part.turns !== 0) part = turnCrop(part);
-        const area = [part.x * photo.width, part.y * photo.height, part.width * photo.width, part.height * photo.height];
-        const scale = Math.min(1, OUTPUT_EDGE / Math.max(area[2], area[3]));
-        const [width, height] = [area[2], area[3]].map((edge) => Math.max(1, Math.round(edge * scale)));
-        [canvas.width, canvas.height] = crop.turns % 2 ? [height, width] : [width, height];
-        drawTurned(canvas, photo.image, area, crop.turns);
+        const { width, height } = photo;
+        const left = Math.max(0, Math.floor(Math.min(...xs) * width) - 1);
+        const top = Math.max(0, Math.floor(Math.min(...ys) * height) - 1);
+        canvas.width = Math.min(width, Math.ceil(Math.max(...xs) * width) + 1) - left;
+        canvas.height = Math.min(height, Math.ceil(Math.max(...ys) * height) + 1) - top;
+        const context = canvas.getContext('2d', { willReadFrequently: true });
+        // Transparent areas would turn black in a JPEG.
+        context.fillStyle = '#fff';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(photo.image, -left, -top, width, height);
+        photo.release();
+        const source = context.getImageData(0, 0, canvas.width, canvas.height);
+        const flat = chooseFlatSize(corners, photo, OUTPUT_EDGE);
+        [canvas.width, canvas.height] = [flat.width, flat.height];
+        const target = context.createImageData(flat.width, flat.height);
+        flattenQuad(source, corners.map(([x, y]) => [x * width - left, y * height - top]), target);
+        context.putImageData(target, 0, 0);
         const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', OUTPUT_QUALITY));
         if (!blob) throw new Error('PHOTO_CROP_FAILED');
         return new document.defaultView.File([blob], `${file.name.replace(/\.[^.]*$/u, '')}.jpg`, { type: 'image/jpeg' });
@@ -112,7 +94,7 @@ export async function renderPhotoCrop(file, crop, document) {
 }
 
 /**
- * Opens the crop screen. The back button of the phone closes it and does not leave the page.
+ * Opens the crop screen with the corners of the page already suggested. The back button of the phone closes it and does not leave the page.
  * @param {Document} document
  * @param {object} options
  * @param {string} options.locale
@@ -127,6 +109,7 @@ export function openPhotoCrop(document, { locale, page, file, crop: savedCrop = 
     const messages = getResidenceFormPrefillMessages(locale);
     const firstCrop = savedCrop || WHOLE_PHOTO;
     let crop = firstCrop;
+    let grip = null;
     let opened = null;
     let isOver = false;
     let settle;
@@ -160,19 +143,27 @@ export function openPhotoCrop(document, { locale, page, file, crop: savedCrop = 
     const picture = create('div', 'photo-crop-picture');
     picture.hidden = true;
     const canvas = create('canvas');
-    const shade = create('div', 'photo-crop-shade');
-    const frame = create('div', 'photo-crop-frame');
-    shade.append(frame);
-    const handles = CORNERS.map((corner) => {
+    const overlay = document.createElementNS(SVG, 'svg');
+    overlay.setAttribute('class', 'photo-crop-overlay');
+    overlay.setAttribute('viewBox', '0 0 1 1');
+    overlay.setAttribute('preserveAspectRatio', 'none');
+    overlay.setAttribute('aria-hidden', 'true');
+    const [shade, outline] = ['photo-crop-shade', 'photo-crop-outline'].map((className) => {
+        const path = document.createElementNS(SVG, 'path');
+        path.setAttribute('class', className);
+        overlay.append(path);
+        return path;
+    });
+    const handles = CORNER_NAMES.map((name, index) => {
         const handle = create('button', 'photo-crop-handle');
         handle.type = 'button';
-        handle.dataset.corner = corner.name;
-        handle.setAttribute('aria-label', messages[corner.name]);
+        handle.dataset.corner = name;
+        handle.setAttribute('aria-label', messages[name]);
         handle.setAttribute('aria-describedby', hint.id);
-        addHandleEvents(handle, corner);
+        addHandleEvents(handle, index);
         return handle;
     });
-    picture.append(canvas, shade, ...handles);
+    picture.append(canvas, overlay, ...handles);
     stage.append(picture);
     const status = create('p', 'photo-crop-status', messages.cropLoading);
     status.setAttribute('role', 'status');
@@ -210,56 +201,51 @@ export function openPhotoCrop(document, { locale, page, file, crop: savedCrop = 
     }
 
     function redraw() {
-        const { photo } = opened;
-        [canvas.width, canvas.height] = crop.turns % 2 ? [photo.height, photo.width] : [photo.width, photo.height];
-        drawTurned(canvas, photo.image, [0, 0, photo.width, photo.height], crop.turns);
+        drawTurned(canvas, opened.photo, crop.turns);
         layOut();
     }
 
     function change(next, { shouldRedraw = false, shouldTell = false } = {}) {
         crop = next;
         if (shouldRedraw) redraw();
-        const percent = (share) => `${share * 100}%`;
-        Object.assign(frame.style, { left: percent(crop.x), top: percent(crop.y), width: percent(crop.width), height: percent(crop.height) });
-        CORNERS.forEach(({ isLeft, isTop }, index) => Object.assign(handles[index].style, {
-            left: percent(isLeft ? crop.x : crop.x + crop.width), top: percent(isTop ? crop.y : crop.y + crop.height)
-        }));
+        const page = `M${crop.corners.map((corner) => corner.join(' ')).join('L')}Z`;
+        outline.setAttribute('d', page);
+        shade.setAttribute('d', `M0 0H1V1H0Z${page}`);
+        crop.corners.forEach(([x, y], index) => Object.assign(handles[index].style, { left: `${x * 100}%`, top: `${y * 100}%` }));
         // A disabled button would drop the focus.
         if (isWhole(crop) && document.activeElement === reset) rotate.focus();
         reset.disabled = isWhole(crop);
         // Only for the keyboard and the buttons: a finger would make a screen reader talk without end.
         if (shouldTell) {
-            status.textContent = messages.cropArea.replace('{width}', Math.round(crop.width * 100)).replace('{height}', Math.round(crop.height * 100));
+            const { width, height } = measureQuad(crop.corners, { width: 100, height: 100 });
+            status.textContent = messages.cropArea.replace('{width}', Math.round(width)).replace('{height}', Math.round(height));
         }
     }
 
-    function addHandleEvents(handle, corner) {
-        let grip = null;
-        const readPlace = () => ({
-            x: corner.isLeft ? crop.x : crop.x + crop.width, y: corner.isTop ? crop.y : crop.y + crop.height
-        });
-        const move = (place, options) => change(moveCropCorner(crop, corner, place, readSize()), options);
+    function addHandleEvents(handle, index) {
+        const move = (point, options) => change(moveCropCorner(crop, index, point, readSize()), options);
         handle.addEventListener('pointerdown', (event) => {
-            if (event.button || handle.disabled) return;
+            if (event.button || handle.disabled || grip) return;
             const box = canvas.getBoundingClientRect();
-            const place = readPlace();
+            const [x, y] = crop.corners[index];
             // The corner stays where the finger took it and does not jump under the finger.
-            grip = { id: event.pointerId, box, x: event.clientX - place.x * box.width, y: event.clientY - place.y * box.height };
+            grip = { id: event.pointerId, box, x: event.clientX - x * box.width, y: event.clientY - y * box.height };
             handle.setPointerCapture?.(event.pointerId);
             status.textContent = '';
         });
         handle.addEventListener('pointermove', (event) => {
             if (grip?.id !== event.pointerId || handle.disabled) return;
-            move({ x: (event.clientX - grip.x) / grip.box.width, y: (event.clientY - grip.y) / grip.box.height });
+            move([(event.clientX - grip.x) / grip.box.width, (event.clientY - grip.y) / grip.box.height]);
         });
-        for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) handle.addEventListener(type, () => { grip = null; });
+        for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+            handle.addEventListener(type, (event) => { if (grip?.id === event.pointerId) grip = null; });
+        }
         handle.addEventListener('keydown', (event) => {
             const direction = ARROWS[event.key];
             if (!direction || handle.disabled) return;
             event.preventDefault();
             const step = event.shiftKey ? LARGE_KEY_STEP : KEY_STEP;
-            const place = readPlace();
-            move({ x: place.x + direction[0] * step, y: place.y + direction[1] * step }, { shouldTell: true });
+            move(crop.corners[index].map((value, axis) => value + direction[axis] * step), { shouldTell: true });
         });
     }
 
@@ -272,8 +258,9 @@ export function openPhotoCrop(document, { locale, page, file, crop: savedCrop = 
             }
             opened = next;
             picture.hidden = false;
-            change(crop, { shouldRedraw: true });
-            status.textContent = '';
+            const suggestion = savedCrop ? null : suggestCrop(next.photo, document);
+            change(suggestion ?? crop, { shouldRedraw: true });
+            status.textContent = suggestion ? messages.cropSuggested : '';
             setReady(true);
         } catch {
             if (!isOver) status.textContent = messages.cropFailed;

@@ -6,8 +6,8 @@ const READS_URL = '/api/public/residence-form-reads';
 const PAGE_NUMBERS = [1, 2];
 /** From the first moment to the last answer; then the student writes what is missing. */
 const TOTAL_LIMIT_MS = 45_000;
-/** Maximum extra wait after the last OCR page finishes so on-device cell verification never delays the student. */
-const CELL_CHECK_LIMIT_MS = 1500;
+/** Extra wait after the last page for the look at the picture. A name or address that it does not confirm in time stays empty. */
+const CELL_CHECK_LIMIT_MS = 3000;
 const DEFAULT_PAGE_SECONDS = 9;
 const ESTIMATE_STEPS = [10, 15, 20, 30, 45];
 
@@ -193,12 +193,21 @@ function describeTime({ estimated_wait_seconds: wait, estimated_page_seconds: pa
 }
 
 const DOT_CERTAIN_FIELD_NAMES = new Set(['first_name', 'last_name']);
+const CONFIRMED_FIELD_NAMES = new Set([...DOT_CERTAIN_FIELD_NAMES, 'student_email']);
 
+/**
+ * Names and the address stay only when the picture confirmed them, with every dot and mark. The engine misreads them on
+ * tilted, bent and blurred photos without any sign of it, and nobody notices "AYLIN" for "AYLİN" as quickly as an empty box.
+ */
 function applyCellResult(pageFields, cellResult) {
     const fields = { ...(pageFields || {}) };
     const dotCertain = new Set();
+    for (const field of CONFIRMED_FIELD_NAMES) {
+        if (fields[field] && cellResult?.[field]?.isDotCertain !== true) fields[field] = null;
+    }
     if (!cellResult || typeof cellResult !== 'object') return { fields, dotCertain };
     for (const [field, outcome] of Object.entries(cellResult)) {
+        if (CONFIRMED_FIELD_NAMES.has(field) && outcome?.isDotCertain !== true) continue;
         if (!outcome || typeof outcome !== 'object') continue;
         if (outcome.value === null) {
             fields[field] = null;
@@ -304,7 +313,7 @@ export async function readResidenceFormPhotos(files, {
                     entry.cellResult = result;
                 }
             } catch {
-                // Any failure in on-device cell verification leaves the OCR result untouched.
+                // Without the picture's word the names and the address of this page stay empty.
             } finally {
                 if (canvas) releaseCanvas(canvas);
             }

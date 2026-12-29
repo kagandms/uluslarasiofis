@@ -46,6 +46,8 @@ const LOWER_MARKS = Object.freeze({ S: false, C: false, Ş: true, Ç: true });
 /** A mark reaches this far beyond the round letter itself, which passes cap height and baseline by about 0.3 units. */
 const MARK_MIN_REACH = 1.5;
 const MARK_MAX_REACH = 3.6;
+/** Faint ink there, in square units: letters without a mark stayed below 3 in 99 of 100 cases, lost marks came to 5 or more. */
+const MAX_UNMARKED_INK = 2;
 
 const toBase = (character) => {
     if (character === 'ı') return 'ı';
@@ -345,7 +347,8 @@ function measureDots(gray, bg, width, text, expectedWidth, inkLeft, inkRight, ba
 
 /**
  * Compares the marks of Ö, Ü, Ğ, Ş and Ç with the text. The width cannot tell "TAŞÇI" from "TASÇI", the picture can.
- * @returns {boolean} False when a letter clearly has a mark that its text lacks, or lacks one that its text has.
+ * @returns {boolean|null} False when a letter clearly has a mark that its text lacks, or lacks one that its text has; null when
+ *   a mark may be missing.
  */
 function hasExpectedMarks(gray, bg, width, height, text, expectedWidth, inkLeft, inkRight, isRowBorder, peak, threshold, k) {
     const isInk = (x, y, limit) => (bg[x] - gray[y * width + x]) / Math.max(1, bg[x]) > limit;
@@ -374,11 +377,11 @@ function hasExpectedMarks(gray, bg, width, height, text, expectedWidth, inkLeft,
         const first = rows.findIndex((dark) => dark > 0);
         return { center: letter.center, top: first, bottom: rows.length - 1 - [...rows].reverse().findIndex((dark) => dark > 0) };
     }).filter(({ top, bottom }) => top >= 0 && Math.abs((bottom - top) / k - DEFAULT_CAP_HEIGHT) < 1.2);
-    if (plain.length === 0) return true;
-    return letters.every(({ character, center, half }) => {
+    const isMarkable = ({ character }) => UPPER_MARKS[character] !== undefined || LOWER_MARKS[character] !== undefined;
+    if (plain.length === 0) return letters.some((letter) => isMarkable(letter) && !(UPPER_MARKS[letter.character] ?? LOWER_MARKS[letter.character])) ? null : true;
+    const results = letters.filter(isMarkable).map(({ character, center, half }) => {
         const upper = UPPER_MARKS[character];
         const lower = LOWER_MARKS[character];
-        if (upper === undefined && lower === undefined) return true;
         const near = plain.reduce((best, letter) => (Math.abs(letter.center - center) < Math.abs(best.center - center) ? letter : best));
         const [from, to] = upper !== undefined
             ? [near.top - MARK_MAX_REACH * k, near.top - MARK_MIN_REACH * k]
@@ -392,17 +395,19 @@ function hasExpectedMarks(gray, bg, width, height, text, expectedWidth, inkLeft,
                 if (isInk(x, y, peak * 0.22)) weak += 1;
             }
         }
-        // Between the two the picture does not say; the text then stays as the engine read it.
-        const hasMark = strong >= k * k * 0.4 ? true : (weak < k * k * 0.2 ? false : null);
-        return hasMark === null || hasMark === (upper ?? lower);
+        // Between the two the picture does not say. The engine loses marks but does not invent them, so a mark it read stays.
+        const hasMark = strong >= k * k * 0.4 ? true : (weak < k * k * MAX_UNMARKED_INK ? false : null);
+        const isMarked = upper ?? lower;
+        return hasMark === null ? isMarked || null : hasMark === isMarked;
     });
+    return results.includes(false) ? false : results.includes(null) ? null : true;
 }
 
 /**
  * Verifies one cropped value cell against its candidate text by ink width and, for names, I/İ dot height.
  * @param {{ gray: Uint8Array, width: number, height: number }} cell Perspective-corrected grayscale cell at `CELL.scale`.
  * @param {{ text: string, kind: 'name'|'email' }} candidate Normalized candidate from OCR.
- * @returns {{ hasExpectedWidth: boolean|null, text: string, isDotCertain: boolean }}
+ * @returns {{ hasExpectedWidth: boolean|null, text: string, isDotCertain: boolean }} `isDotCertain`: every dot and mark was seen.
  */
 export function measureCell(cell, candidate) {
     const rawText = typeof candidate?.text === 'string' ? candidate.text.trim() : '';
@@ -494,9 +499,10 @@ export function measureCell(cell, candidate) {
         return { hasExpectedWidth: true, text: rawText, isDotCertain: true };
     }
 
-    if (!hasExpectedMarks(gray, bg, width, height, rawText, expectedWidth, inkLeft, inkRight, isRowBorder, peak, threshold, k)) {
+    const areMarksRight = hasExpectedMarks(gray, bg, width, height, rawText, expectedWidth, inkLeft, inkRight, isRowBorder, peak, threshold, k);
+    if (areMarksRight === false) {
         return { hasExpectedWidth: false, text: rawText, isDotCertain: false };
     }
     const dots = measureDots(gray, bg, width, rawText, expectedWidth, inkLeft, inkRight, bandTop, bandBottom, isRowBorder, peak, threshold, k);
-    return { hasExpectedWidth: true, text: dots.text, isDotCertain: dots.isDotCertain };
+    return { hasExpectedWidth: true, text: dots.text, isDotCertain: dots.isDotCertain && areMarksRight === true };
 }
