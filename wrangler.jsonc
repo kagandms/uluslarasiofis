@@ -80,6 +80,7 @@
         "MAIL_SENDER_ADDRESS": "bildirim@topkapiunigoc.com",
         "MAIL_REPLY_TO": "international.office.topkapi@topkapi.edu.tr",
         "RESUBMISSION_MAIL_ENABLED": "true",
+        "MIGRATION_MAIL_ENABLED": "true",
         "OFFICE_OCR_READ": "only"
       },
       "services": [
