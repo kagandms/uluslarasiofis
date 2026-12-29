@@ -39,6 +39,9 @@ const MIN_SHARPNESS = 0.055;
 /** How much a bent sheet may stretch a line, and how much better its text must then fit than its neighbours (right: 0.076 or more, wrong: -0.04 or less). */
 const STRETCH_RANGE = [0.94, 1.04];
 const MIN_GAP_ADVANTAGE = 0.02;
+/** Ink missing between the first stems, as a share of a stem: "rn" -0.03 or less, "m" on a clear photo -0.02 or more. */
+const PAIR_GAP = -0.025;
+const ARCH_GAP = -0.02;
 /** Bends of the line that are tried, in form units at its middle. */
 const BENDS = [-1.5, -1, -0.5, 0, 0.5, 1, 1.5];
 /** Clear gap above cap height between an undotted I (<= 0.50) and a dotted İ (>= 1.25). */
@@ -481,6 +484,33 @@ export function compareLetterGaps(profile, inkLeft, inkRight, text) {
 }
 
 /**
+ * The engine takes "rn" for "m" and both are almost equally wide. Both show three stems, but between the first two only "rn"
+ * has a gap; the arches of "m" are alike. So the ink there is compared with the ink between the last two.
+ */
+function hasExpectedJoins(profile, inkLeft, inkRight, text) {
+    const letters = [...text].map(toLetter);
+    const width = letters.reduce((sum, { advance }) => sum + advance, 0) - letters[0].start - (letters.at(-1).advance - letters.at(-1).end);
+    const findPeak = (from, to) => {
+        let best = Math.max(0, Math.round(from));
+        for (let x = best; x <= Math.min(profile.length - 1, to); x += 1) if (profile[x] > profile[best]) best = x;
+        return best;
+    };
+    let cursor = -letters[0].start;
+    return letters.every(({ start, end, advance }, index) => {
+        const isPair = text.startsWith('rn', index);
+        const from = inkLeft + (inkRight - inkLeft) * (cursor + start) / width;
+        const lastEnd = isPair ? advance + letters[index + 1].end : end;
+        const across = (inkRight - inkLeft) * (lastEnd - start) / width;
+        cursor += advance;
+        if (!isPair && text[index] !== 'm') return true;
+        const stems = [[-0.06, 0.2], [0.36, 0.64], [0.82, 1.06]].map(([left, right]) => findPeak(from + across * left, from + across * right));
+        const [first, second] = [0, 1].map((stem) => Math.min(...profile.slice(stems[stem], stems[stem + 1] + 1)));
+        const difference = (first - second) * 3 / stems.reduce((sum, x) => sum + profile[x], 0);
+        return isPair ? difference < PAIR_GAP : difference > ARCH_GAP;
+    });
+}
+
+/**
  * Verifies one cropped value cell against its candidate text by ink width and, for names, I/İ dot height.
  * @param {{ gray: Uint8Array, width: number, height: number }} cell Perspective-corrected grayscale cell at `CELL.scale`.
  * @param {{ text: string, kind: 'name'|'email' }} candidate Normalized candidate from OCR.
@@ -574,7 +604,8 @@ export function measureCell(cell, candidate) {
 
     if (candidate?.kind !== 'name') {
         const profile = readInkProfile(gray, bg, width, bandTop, bandBottom, isRowBorder);
-        const isRight = compareLetterGaps(profile, inkLeft, inkRight, rawText) > MIN_GAP_ADVANTAGE;
+        const isRight = hasExpectedJoins(profile, inkLeft, inkRight, rawText)
+            && compareLetterGaps(profile, inkLeft, inkRight, rawText) > MIN_GAP_ADVANTAGE;
         return { hasExpectedWidth: isRight, text: rawText, isDotCertain: isRight };
     }
 

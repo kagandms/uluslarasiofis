@@ -253,6 +253,16 @@ test('an address on bent paper is confirmed, with one letter more or less it is 
     }
 });
 
+test('"rn" and "m" are told apart although they are almost equally wide', () => {
+    for (const [text, wrong] of [['ornek@example.com', 'omek@example.com'], ['omek@example.com', 'ornek@example.com'], ['a.turna@example.com', 'a.tuma@example.com']]) {
+        const cell = renderSyntheticCell(text, { height: 200, blurPasses: 2 });
+        for (const shown of [cell, bendCell(cell, 0.97)]) {
+            assert.equal(measureCell(shown, { text, kind: 'email' }).hasExpectedWidth, true, text);
+            assert.equal(measureCell(shown, { text: wrong, kind: 'email' }).hasExpectedWidth, false, wrong);
+        }
+    }
+});
+
 test('returns hasExpectedWidth: null for low-contrast, heavily blurred, or invalid inputs', () => {
     const lowContrast = renderSyntheticCell('AYLİN', { bg: 210, ink: 196, borderInk: 196, border: true });
     assert.deepEqual(measureCell(lowContrast, { text: 'AYLİN', kind: 'name' }), { hasExpectedWidth: null, text: 'AYLİN', isDotCertain: false });
