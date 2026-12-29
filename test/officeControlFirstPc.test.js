@@ -64,10 +64,44 @@ test('a hand-made start file gets one changed line and comes back unchanged', ()
     for (const marker of ['scanner-off', 'reader-off', 'printer-off']) assert.ok(script.includes(`'${marker}'`) && panel.includes(`'${marker}'`));
 });
 
+const git = (directory, ...values) => execFileSync('git', ['-C', directory, '-c', 'user.name=t', '-c', 'user.email=t@example.test', ...values],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+
+test('the guide\'s download also works in a clone of a single branch, and a failed download runs nothing', (context) => {
+    const guide = read('docs/bilgisayar-yonetimi.md');
+    const block = guide.split('```powershell\n').map((part) => part.split('```')[0]).find((part) => part.includes('-Denetle'));
+    const refspec = block.match(/^git -C \$r fetch origin "([^"]+)"$/m)[1];
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'first-pc-'));
+    context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const [source, panel] = [path.join(root, 'source'), path.join(root, 'panel')];
+    fs.mkdirSync(source);
+    git(source, 'init', '-q', '-b', 'production');
+    git(source, 'commit', '-q', '--allow-empty', '-m', 'old');
+    git(source, 'branch', 'agent/old');
+    execFileSync('git', ['clone', '-q', '--single-branch', '--branch', 'agent/old', source, panel]);
+    const resolve = () => git(panel, 'rev-parse', '--verify', '--quiet', 'origin/production');
+    git(panel, 'fetch', '-q', 'origin', 'production');
+    assert.throws(resolve, 'the short form leaves origin/production missing');
+    for (const message of ['new', 'newer']) {
+        git(source, 'commit', '-q', '--allow-empty', '-m', message);
+        git(panel, 'fetch', '-q', 'origin', refspec);
+        assert.equal(resolve(), git(source, 'rev-parse', 'production'));
+    }
+
+    // Windows PowerShell 5.1 has no &&, and an exit would close the window the block was pasted into.
+    assert.doesNotMatch(block, /&&|\|\||\bexit\b/);
+    assert.equal(block.match(/if \(\$LASTEXITCODE -eq 0\)/g).length, 2);
+    // The script runs, and replaces the copy that -GeriAl needs, only inside the second check.
+    const guarded = block.slice(block.lastIndexOf('if ($LASTEXITCODE'), block.indexOf('} else {'));
+    for (const command of ['Move-Item', 'powershell -ExecutionPolicy']) {
+        assert.equal(block.split(command).length, 2);
+        assert.ok(guarded.includes(command));
+    }
+});
+
 test('the folder moves to the new version and back without losing the branch or untracked files', (context) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'first-pc-'));
     context.after(() => fs.rmSync(root, { recursive: true, force: true }));
-    const git = (directory, ...values) => execFileSync('git', ['-C', directory, '-c', 'user.name=t', '-c', 'user.email=t@example.test', ...values], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
     const [source, panel] = [path.join(root, 'source'), path.join(root, 'panel')];
     fs.mkdirSync(source);
     git(source, 'init', '-q', '-b', 'production');

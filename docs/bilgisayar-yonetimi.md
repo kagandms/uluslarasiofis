@@ -51,19 +51,36 @@ Tarama ve yazdırma orada elle kurulmuştur; tarama ayrı, okuma ile panel ayrı
 
 Taramanın sürümü bilerek yükseltilmez: yönetim için gerekmez ve çalışan tarayıcının kodunu altından değiştirirdi.
 
-Önce masaüstündeki ofis paneli penceresi kapatılır. Sonra normal PowerShell'de (`<PANEL_KLASORU>`: `TopkapiOfisBekcisi` görevinin kullandığı klasör):
+Önce masaüstündeki ofis paneli penceresi kapatılır. Her blok normal PowerShell'e tek parça yapıştırılır.
+
+**1. Denetim.** Betiği indirir ve yalnız kontrol eder. İndirme başarısızsa hiçbir betik çalışmaz. Beklenen: `SONUC: GECISE HAZIR`.
 
 ```powershell
-$r = '<PANEL_KLASORU>'
+$r = (Get-ScheduledTask TopkapiOfisBekcisi).Actions.Arguments -replace '^"?(.+?)\\scripts\\.*$', '$1'
 $b = "$env:USERPROFILE\.uluslarasiofis-scanner\yonetim-gecisi.ps1"
-git -C $r fetch origin production
-cmd /c "git -C $r show origin/production:scripts/office_panel/setup-office-control-first-pc.ps1 > `"$b`""
-powershell -ExecutionPolicy Bypass -File $b -Denetle
+git -C $r fetch origin "+refs/heads/production:refs/remotes/origin/production"
+if ($LASTEXITCODE -eq 0) { cmd /c "git -C $r show origin/production:scripts/office_panel/setup-office-control-first-pc.ps1 > `"$b.yeni`"" }
+if ($LASTEXITCODE -eq 0) {
+    Move-Item -Force "$b.yeni" $b
+    powershell -ExecutionPolicy Bypass -File $b -Denetle
+} else { Write-Host '[HATA] Betik indirilemedi. Hicbir sey degistirilmedi.' -ForegroundColor Red }
 ```
 
-`SONUC: GECISE HAZIR` çıkarsa aynı betik `-Denetle` olmadan çalıştırılır; beklenen `SONUC: BAGLANDI`. Yarıda kalırsa hizmetler çalışmaya devam eder ve aynı komut yeniden çalıştırılabilir. Sonraki güncellemeler de bu satırlarla yapılır.
+**2. Geçiş.** Yalnız denetim `GECISE HAZIR` dediyse. Beklenen: `SONUC: BAGLANDI`.
 
-Geri alma: `powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.uluslarasiofis-scanner\yonetim-gecisi.ps1" -GeriAl`. Başlatıcılar ve klasör sürümü eski hâline döner, portaldan kapatılmış hizmetler 5 dakika içinde açılır. Yedekler `yonetim-yedek-<tarih>` klasöründe kalır.
+```powershell
+powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.uluslarasiofis-scanner\yonetim-gecisi.ps1"
+```
+
+Yarıda kalırsa hizmetler çalışmaya devam eder ve aynı komut yeniden çalıştırılabilir. Sonraki güncellemeler de bu iki blokla yapılır.
+
+**Geri alma.** Beklenen: `SONUC: GERI ALINDI`.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.uluslarasiofis-scanner\yonetim-gecisi.ps1" -GeriAl
+```
+
+Başlatıcılar ve klasör sürümü eski hâline döner, portaldan kapatılmış hizmetler 5 dakika içinde açılır. Yedekler `yonetim-yedek-<tarih>` klasöründe kalır.
 
 ## Kullanım tahmini (iki bilgisayar, günlük)
 
