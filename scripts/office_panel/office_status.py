@@ -79,7 +79,7 @@ def is_switched_off(service: Service, state_dir: Path = STATE_DIR) -> bool:
 # Names people see, by technical id; keep in step with OFFICE_PC_NAMES in src/staff/scanner-manager.js.
 FRIENDLY_NAMES = {
     'okul-pc-runner-1': 'Gri Dell PC',
-    'okul-pc-runner-2': 'Ofis Bilgisayarı 2',
+    'okul-pc-runner-2': 'Lenovo ThinkPad',
 }
 
 

@@ -100,7 +100,7 @@ const OFFICE_PC_ID = /^okul-pc-runner-(\d+)$/;
 /** Names people see, by technical id; keep in step with FRIENDLY_NAMES in scripts/office_panel/office_status.py. */
 const OFFICE_PC_NAMES = new Map([
     ['okul-pc-runner-1', 'Gri Dell PC'],
-    ['okul-pc-runner-2', 'Ofis Bilgisayarı 2']
+    ['okul-pc-runner-2', 'Lenovo ThinkPad']
 ]);
 const OFFICE_PC_KEPT_MS = 30 * DAY_MS;
 // The PC's last heartbeat carries this engine version when its scanner is switched off on purpose.

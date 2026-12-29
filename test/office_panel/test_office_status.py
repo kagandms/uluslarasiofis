@@ -225,7 +225,7 @@ class PresentationTests(unittest.TestCase):
 
     def test_friendly_name(self) -> None:
         self.assertEqual(office.friendly_name('okul-pc-runner-1'), 'Gri Dell PC')
-        self.assertEqual(office.friendly_name('okul-pc-runner-2'), 'Ofis Bilgisayarı 2')
+        self.assertEqual(office.friendly_name('okul-pc-runner-2'), 'Lenovo ThinkPad')
         self.assertEqual(office.friendly_name('okul-pc-runner-3'), 'Ofis Bilgisayarı 3')
         self.assertEqual(office.friendly_name('deneme'), 'Ofis Bilgisayarı')
 
