@@ -1,4 +1,5 @@
 import { PUBLIC_MESSAGES } from '../public/i18n/messages.js';
+import { createOfficePcControls, listVersionFacts } from './office-pc-controls.js';
 
 const QUEUED_POLL_INTERVAL_MS = 60_000;
 const IDLE_POLL_INTERVAL_MS = 300_000;
@@ -90,6 +91,10 @@ function formatScanTime(isoString) {
     }
 }
 
+function formatScanDate(isoString) {
+    return new Date(isoString).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' });
+}
+
 const DAY_MS = 86_400_000;
 const CONTACT_LIMIT_MS = 120_000;
 const SIGNATURE_WARNING_AGE_MS = 2 * DAY_MS;
@@ -105,10 +110,9 @@ const OFFICE_PC_NAMES = new Map([
 const OFFICE_PC_KEPT_MS = 30 * DAY_MS;
 // The PC's last heartbeat carries this engine version when its scanner is switched off on purpose.
 const SWITCHED_OFF = 'switched-off';
-const CHECK_PANEL = 'ofis panelini kontrol edin';
 
 const SCAN_LABELS = { scanning: 'Tarıyor', ready: 'Hazır', stopped: 'Durdu', not_ready: 'Hazır değil', switched_off: 'Bilerek kapalı', none: 'Kapalı' };
-const READ_LABELS = { ready: 'Bağlı', reading: 'Okuyor', offline: 'Bağlantı kesildi', none: 'Kurulu değil', unknown: 'Bilinmiyor' };
+const READ_LABELS = { ready: 'Bağlı', reading: 'Okuyor', offline: 'Bağlantı kesildi', switched_off: 'Bilerek kapalı', none: 'Kurulu değil', unknown: 'Bilinmiyor' };
 const GOOD_STATES = new Set(['scanning', 'ready', 'reading']);
 const BAD_STATES = new Set(['stopped', 'not_ready', 'offline']);
 
@@ -137,21 +141,28 @@ function readScanState(runner, now) {
 function readOfficePcs(status, now) {
     const runners = new Map((status.runners || []).map((runner) => [runner.runner_id, runner]));
     const readers = new Map((status.readers || []).map((reader) => [reader.name, reader]));
-    return [...new Set([...runners.keys(), ...readers.keys()])].map((id) => {
-        const [runner, reader] = [runners.get(id), readers.get(id)];
+    const controls = new Map((status.controls || []).map((control) => [control.name, control]));
+    return [...new Set([...runners.keys(), ...readers.keys(), ...controls.keys()])].map((id) => {
+        const [runner, reader, control] = [runners.get(id), readers.get(id), controls.get(id)];
+        const reported = control?.report?.services;
         const officeNumber = OFFICE_PC_ID.exec(id)?.[1];
-        const lastContact = [runner?.seen_at, reader?.last_seen_at].filter(Boolean)
+        const lastContact = [runner?.seen_at, reader?.last_seen_at, control?.last_seen_at].filter(Boolean)
             .sort((left, right) => Date.parse(right) - Date.parse(left))[0] || null;
-        const scan = readScanState(runner, now);
-        const read = reader?.state || (status.readers ? 'none' : 'unknown');
+        // A scanner that was closed on purpose sends nothing more; a heartbeat after that report means it was opened again.
+        const isScanOff = reported?.scanner?.state === 'off' && !(Date.parse(runner?.seen_at) > Date.parse(control.reported_at));
+        const scan = isScanOff ? 'switched_off' : readScanState(runner, now);
+        const link = reader?.state || (status.readers ? 'none' : 'unknown');
+        const read = reported?.reader?.state === 'off' && link === 'offline' ? 'switched_off' : link;
         const isReading = read === 'ready' || read === 'reading';
-        const isActive = isReading || runner?.scanning || readAge(runner?.seen_at, now) <= CONTACT_LIMIT_MS;
+        const isActive = isReading || control?.connected || runner?.scanning || readAge(runner?.seen_at, now) <= CONTACT_LIMIT_MS;
         const isKept = Boolean(officeNumber) && (isReading || readAge(lastContact, now) <= OFFICE_PC_KEPT_MS);
         return {
-            id, scan, read, lastContact, isReading, isActive, isKept,
+            id, scan, read, lastContact, isReading, isActive, isKept, control,
             name: OFFICE_PC_NAMES.get(id) || (officeNumber ? `Ofis Bilgisayarı ${officeNumber}` : id),
             canScan: scan === 'scanning' || scan === 'ready',
             health: runner?.health,
+            engineVersion: runner?.engine_version,
+            signatureVersion: runner?.signature_version,
             signatureAt: runner?.signature_updated_at,
             signatureAge: readAge(runner?.signature_updated_at, now),
             // A link that dropped a moment ago usually reconnects by itself.
@@ -168,6 +179,12 @@ function describeEngineProblem(pc) {
     return pc.health === 'update_failed' ? 'virüs veritabanı güncellenemiyor' : 'tarama motoru hazır değil';
 }
 
+/** What to do about a problem: press the button when the PC can be reached from here, otherwise go to it. */
+function readAdvice(pc, firstCheck) {
+    if (pc.control?.connected) return 'Ayrıntılar bölümünde Başlat\'a basın.';
+    return pc.control ? 'Bilgisayarın açık ve internete bağlı olduğunu kontrol edin.' : `${firstCheck} ofis panelini kontrol edin.`;
+}
+
 /** Describes one PC's problems without relative times, so an unchanged problem gives unchanged text. @returns {{label: string, text: string}|null} */
 function readPcProblem(pc, pcs) {
     if (!pc.isKept) return null;
@@ -177,22 +194,22 @@ function readPcProblem(pc, pcs) {
     const sentences = [];
     if (isStopped && pc.isReaderLost) {
         labels.push('bağlantı yok');
-        sentences.push(`Belge tarama ve okuma durdu. Bilgisayarı açın; açıksa ${CHECK_PANEL}.`);
+        sentences.push(`Belge tarama ve okuma durdu. ${readAdvice(pc, 'Bilgisayarı açın; açıksa')}`);
     } else {
         if (isStopped) {
             labels.push('belge taraması durdu');
-            sentences.push(`Belge taraması durdu. ${pc.isReading ? `Bilgisayar açık; ${CHECK_PANEL}.` : `Bilgisayarı açın; açıksa ${CHECK_PANEL}.`}`);
+            sentences.push(`Belge taraması durdu. ${readAdvice(pc, pc.isReading ? 'Bilgisayar açık;' : 'Bilgisayarı açın; açıksa')}`);
         } else if (pc.scan === 'not_ready') {
             const problem = describeEngineProblem(pc);
             labels.push(problem);
-            sentences.push(`${problem[0].toLocaleUpperCase('tr')}${problem.slice(1)}; bu bilgisayar tarama yapmıyor. İnterneti ve ${CHECK_PANEL}.`);
+            sentences.push(`${problem[0].toLocaleUpperCase('tr')}${problem.slice(1)}; bu bilgisayar tarama yapmıyor. ${readAdvice(pc, 'İnterneti ve')}`);
         } else if (pc.canScan && pc.signatureAge > SIGNATURE_WARNING_AGE_MS) {
             labels.push('Virüs veritabanı 2 günden eski');
-            sentences.push(`Virüs veritabanı 2 günden eski; güncelleme gecikiyor, tarama sürüyor. İnterneti ve ${CHECK_PANEL}.`);
+            sentences.push(`Virüs veritabanı 2 günden eski; güncelleme gecikiyor, tarama sürüyor. ${readAdvice(pc, 'İnterneti ve')}`);
         }
         if (pc.isReaderLost) {
             labels.push('belge okuma bağlantısı kesildi');
-            sentences.push(`Belge okuma bağlantısı kesildi${pc.canScan ? '; bu bilgisayarda tarama sürüyor' : ''}. Bilgisayarı ve ${CHECK_PANEL}.`);
+            sentences.push(`Belge okuma bağlantısı kesildi${pc.canScan ? '; bu bilgisayarda tarama sürüyor' : ''}. ${readAdvice(pc, 'Bilgisayarı ve')}`);
         }
     }
     if (labels.length === 0) return null;
@@ -332,9 +349,12 @@ export function initializeScannerManager(root, api = createScannerApi()) {
         }));
     }
 
-    function createPcCard(pc, hasProblem, now) {
+    const officeControls = createOfficePcControls({ document, send: api.sendCommand, reload: () => loadStatus() });
+
+    function createPcCard(pc, hasProblem, now, { pcs, canControl }) {
         const card = document.createElement('li');
         card.className = 'staff-scanner-pc';
+        card.dataset.pc = pc.id;
         card.classList.toggle('is-warning', hasProblem);
         const heading = document.createElement('div');
         heading.className = 'staff-scanner-pc-heading';
@@ -359,13 +379,27 @@ export function initializeScannerManager(root, api = createScannerApi()) {
             fact.append(term, description);
             facts.append(fact);
         };
-        addFact('Belge tarama', SCAN_LABELS[pc.scan], { state: pc.scan });
-        addFact('Belge okuma', READ_LABELS[pc.read], { state: pc.read });
+        const hasControls = Boolean(pc.control?.report);
+        if (hasControls) {
+            const others = pcs.filter((other) => other !== pc);
+            card.append(heading, officeControls.draw(pc, pc.control, { canControl,
+                knownLabels: { scanner: { text: SCAN_LABELS[pc.scan], isGood: GOOD_STATES.has(pc.scan) },
+                    reader: { text: READ_LABELS[pc.read], isGood: GOOD_STATES.has(pc.read) } },
+                isLast: (service) => service === 'scanner' ? !others.some((other) => other.canScan)
+                    : service === 'reader' && !others.some((other) => other.isReading) }));
+            for (const [label, value] of listVersionFacts(pc.control, formatScanDate)) addFact(label, value);
+            if (pc.engineVersion && pc.engineVersion !== SWITCHED_OFF) addFact('Virüs programı', `ClamAV ${pc.engineVersion}`);
+        } else {
+            addFact('Belge tarama', SCAN_LABELS[pc.scan], { state: pc.scan });
+            addFact('Belge okuma', READ_LABELS[pc.read], { state: pc.read });
+        }
         addFact('Son bağlantı', formatAge(readAge(pc.lastContact, now)), { at: pc.lastContact });
         if (!['switched_off', 'none'].includes(pc.scan)) {
-            addFact('Virüs veritabanı', formatAge(pc.signatureAge), { at: pc.signatureAt });
+            const version = hasControls && pc.signatureVersion ? `${pc.signatureVersion} · ` : '';
+            addFact('Virüs veritabanı', `${version}${formatAge(pc.signatureAge)}`, { at: pc.signatureAt });
         }
-        card.append(heading, facts);
+        if (!hasControls) card.append(heading);
+        card.append(facts);
         return card;
     }
 
@@ -405,7 +439,8 @@ export function initializeScannerManager(root, api = createScannerApi()) {
         }
 
         renderWarnings([...warningItems, ...(isOffline ? pcs.filter((pc) => pc.isKept && pc.scan === 'switched_off') : [])
-            .map(({ name }) => ({ name, text: 'Yedek tarayıcısı kapalı; açma adımı kurulum rehberinde.' }))]);
+            .map(({ name, control }) => ({ name, text: control?.connected
+                ? 'Taraması bilerek kapalı; Ayrıntılar bölümünde Başlat ile açılır.' : 'Yedek tarayıcısı kapalı; açma adımı kurulum rehberinde.' }))]);
 
         setText(summary, `Kuyrukta veya işlemde: ${backlog}. Doğrulanamayan dosya: ${failedTotal}${sampleNotice}. ${hostSummary} Son başarılı tarama: ${formatScanTime(status.last_successful_scan)}`);
         detailsBody.replaceChildren();
@@ -413,8 +448,10 @@ export function initializeScannerManager(root, api = createScannerApi()) {
             const cards = document.createElement('ul');
             cards.className = 'staff-scanner-pcs';
             cards.setAttribute('aria-label', 'Ofis bilgisayarları');
-            cards.append(...pcs.map((pc, index) => createPcCard(pc, Boolean(problems[index]), now)));
+            cards.append(...pcs.map((pc, index) => createPcCard(pc, Boolean(problems[index]), now,
+                { pcs, canControl: status.can_control === true })));
             detailsBody.append(cards);
+            officeControls.restoreFocus(cards);
         }
 
         if (failedJobs.length > 0) {
