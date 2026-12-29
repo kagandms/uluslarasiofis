@@ -142,6 +142,20 @@ test('a missing or broken answer is called unknown, never done', async (context)
     }
 });
 
+test('a missing PIN setting shows the portal\'s own sentence, because nothing was sent', async (context) => {
+    const sentence = 'Puantaj şifresi henüz tanımlanmamış. Site yöneticisine haber verin.';
+    const page = await show(context, {}, async () => { throw Object.assign(new Error(sentence), { status: 503, code: 'PIN_NOT_CONFIGURED' }); });
+    page.press(PC_2, 'reader', 'stop');
+    await page.submit('any');
+    assert.equal(page.dialog.querySelector('[role="alert"]').textContent, sentence);
+    assert.equal(page.root.querySelector('.office-pc-message'), null);
+
+    const other = await show(context, {}, async () => { throw Object.assign(new Error('x'), { status: 503, code: 'SERVICE_UNAVAILABLE' }); });
+    other.press(PC_2, 'reader', 'stop');
+    await other.submit('any');
+    assert.match(other.root.querySelector('.office-pc-message').textContent, /sonuç bilinmiyor/);
+});
+
 test('every code has words', async (context) => {
     for (const reason of CONTROL_REASONS) {
         const page = await show(context, { controls: [control(PC_1, { scanner: service('problem', { reason }) })] });

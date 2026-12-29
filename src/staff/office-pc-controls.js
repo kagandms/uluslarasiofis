@@ -223,8 +223,8 @@ export function createOfficePcControls({ document, send = sendOfficePcCommand, r
                 await finish(status);
             } catch (failure) {
                 running.delete(pc.id);
-                // Without a clear refusal the command may have reached the PC.
-                if (!(failure?.status >= 400 && failure.status < 500)) {
+                // Without a clear refusal the command may have reached the PC. A missing PIN setting is one, although it is a 503.
+                if (!(failure?.status >= 400 && failure.status < 500) && failure?.code !== 'PIN_NOT_CONFIGURED') {
                     await finish('unknown');
                     return;
                 }

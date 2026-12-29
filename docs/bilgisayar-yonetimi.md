@@ -36,7 +36,7 @@ Son açık tarama veya okuma ikinci bir onay ister. Bir belge yazdırılırken y
 
 Yeni veritabanı değişikliği, şifre veya Worker ayarı yoktur. ThinkPad'de tarama, tarama şifresi gelene kadar "Kurulu değil" görünür.
 
-Geri alma (bilgisayarda): aynı betik `-GeriAl` ile. Portaldan kapatılmış okuma varsa yeniden açılır; tarayıcının seçimi değişmez.
+Geri alma (bilgisayarda): aynı betik `-GeriAl` ile. Yalnız dinleyici kapanır; portaldan başlatılmış hizmetler çalışmayı sürdürür. Portaldan kapatılmış okuma varsa yeniden açılır; tarayıcının seçimi değişmez.
 
 ## Kullanım tahmini (iki bilgisayar, günlük)
 

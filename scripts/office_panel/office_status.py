@@ -390,7 +390,14 @@ def wait_until(check: Callable[[], bool], sleep: Callable[[float], None], attemp
 
 
 def stop(service: Service, processes: Callable[[], list[Process]] = list_processes, sleep: Callable[[float], None] = time.sleep) -> None:
-    """End exactly this service, its supervisor first so it cannot respawn; raises RuntimeError unless it is seen gone."""
+    """End exactly this service, its supervisor first so it cannot respawn; raises RuntimeError unless it is seen gone.
+
+    Its whole tree goes (/T), for example a running clamscan. That is safe because no service ever starts another one; only the
+    listener does, so the listener itself must never be ended this way.
+    """
+    if service.key == CONTROL.key:
+        raise ValueError('listener_has_children')
+
     def is_gone() -> bool:
         now = processes()
         return not find_supervisors(service, now) and not find_workers(service, now)

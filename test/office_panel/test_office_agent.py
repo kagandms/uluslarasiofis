@@ -33,6 +33,7 @@ class FakeWindows:
         self.running, self.stubborn, self.broken = {item.key for item in running}, stubborn, broken
         self.supervised = set(self.running)
         self.started: list[str] = []
+        self.killed: list[int] = []
 
     def list(self) -> list[office.Process]:
         found = []
@@ -44,6 +45,8 @@ class FakeWindows:
         return found
 
     def hidden(self, arguments: tuple[str, ...], timeout: int = 30) -> SimpleNamespace:
+        if arguments[0] == 'taskkill':
+            self.killed.append(int(arguments[2]))
         if arguments[0] == 'taskkill' and not self.stubborn:
             service = (*office.SERVICES, office.READER)[int(arguments[2]) // 10]
             self.supervised.discard(service.key)
@@ -121,6 +124,19 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(agent.carry_out('reader', 'start'), 'done')
         self.assertEqual(windows.started, ['ocr'], 'a healthy service is left alone')
         self.assertFalse((self.state / 'reader-off').exists())
+
+    def test_closing_one_service_ends_only_its_own_processes(self) -> None:
+        windows = FakeWindows()
+        agent = self.make(windows)
+        for index, name in enumerate(('scanner', 'printer', 'reader')):
+            windows.running = {'scanner', 'printer', 'ocr'}
+            windows.supervised, windows.killed = set(windows.running), []
+            self.assertEqual(agent.carry_out(name, 'stop'), 'done')
+            self.assertEqual(windows.killed, [index * 10 + 1, index * 10 + 2])
+            self.assertEqual(len(windows.running), 2)
+        # The listener is the parent of what it started, so ending its tree would end those services too.
+        with self.assertRaises(ValueError):
+            office.stop(office.CONTROL, lambda: [])
 
     def test_a_program_that_stays_or_never_comes_is_not_reported_as_done(self) -> None:
         windows = FakeWindows(SCANNER, stubborn=True)

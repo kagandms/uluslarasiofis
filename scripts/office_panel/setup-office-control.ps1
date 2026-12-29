@@ -31,12 +31,13 @@ function Get-ScriptProcess([string]$Script) {
         Where-Object { Test-Contains "$($_.CommandLine)" $Script }
 }
 
-# The loop ends first, so it cannot start the program again.
+# The loop ends first, so it cannot start the program again. Never with taskkill /T: a reader or printer loop that was
+# started from the staff screen is a child of the listener and must keep running.
 function Stop-Listener {
     foreach ($Attempt in 1..10) {
         $Running = @(Get-ScriptProcess 'TopkapiYonetim.vbs') + @(Get-ScriptProcess 'office_agent.py')
         if ($Running.Count -eq 0) { return $true }
-        & cmd.exe /c "taskkill /PID $($Running[0].ProcessId) /T /F >NUL 2>&1"
+        & cmd.exe /c "taskkill /PID $($Running[0].ProcessId) /F >NUL 2>&1"
         Start-Sleep -Seconds 1
     }
     return $false

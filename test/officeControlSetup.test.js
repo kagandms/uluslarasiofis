@@ -17,6 +17,15 @@ test('the setup script is ASCII and changes nothing before every check has passe
     for (const known of ['.topkapi-print-agent', 'TopkapiScanner.vbs', 'runner-id.txt', 'TopkapiPrintAgent.vbs']) assert.ok(install.slice(0, firstChange).includes(known));
 });
 
+test('ending the listener leaves the services it started alone', () => {
+    const [body] = setup.match(/^function Stop-Listener \{[\s\S]*?^\}/m);
+    assert.match(body, /taskkill \/PID \$\(\$Running\[0\]\.ProcessId\) \/F /);
+    assert.doesNotMatch(body, /\/T\b/i);
+    // The first process found is ended first, so the loop has to come before the program.
+    assert.match(body, /\$Running = @\(Get-ScriptProcess 'TopkapiYonetim\.vbs'\) \+ @\(Get-ScriptProcess 'office_agent\.py'\)/);
+    assert.equal(setup.match(/taskkill/g).length, 2, 'one call and the comment that explains it');
+});
+
 test('every service loop ends while its own marker exists', () => {
     const panel = read('scripts/office_panel/office_status.py');
     for (const [path, marker] of [['scripts/scanner/TopkapiScanner.vbs', 'scanner-off'], ['scripts/scanner/TopkapiOkuma.vbs', 'reader-off'],
