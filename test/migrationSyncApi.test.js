@@ -1181,7 +1181,7 @@ test('preview with 500 students uses a constant number of queries (one per table
     assert.equal(syncQueries.filter((sql) => sql.includes('FROM physical_intakes')).length, 1);
 });
 
-test('the bulk sync mails each student whose status changed once, and nobody else', async () => {
+test('the bulk sync mails only the student whose application was forwarded, once, and nobody about an approval', async () => {
     const { database, environment } = createEnvironment();
     const mails = [];
     Object.assign(environment, {
@@ -1209,9 +1209,8 @@ test('the bulk sync mails each student whose status changed once, and nobody els
     assert.equal((await (await apply()).json()).applied.length, 3);
     await apply();
     await Promise.all(tasks);
-    const sent = Object.fromEntries(mails.map(({ to, text }) => [to, text]));
-    assert.equal(mails.length, 3);
-    assert.match(sent['ogrenci0@example.invalid'], /approved[^]*ITU-26-7K9M4X2$/u);
-    assert.match(sent['ogrenci1@example.invalid'], /approved[^]*ITU-26-7K9M4X3$/u);
-    assert.match(sent['ogrenci2@example.invalid'], /forwarded[^]*ITU-26-7K9M4X4$/u);
+    assert.deepEqual(mails.map(({ to }) => to), ['ogrenci2@example.invalid']);
+    assert.match(mails[0].text, /forwarded[^]*ITU-26-7K9M4X4$/u);
+    const { queued } = await database.prepare('SELECT COUNT(*) AS queued FROM notification_outbox').first();
+    assert.equal(queued, 1, 'an approval is not even queued');
 });

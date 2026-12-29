@@ -1685,11 +1685,11 @@ test('optimistic locking conflict during autosave surfaces localized conflict al
 
 test('submission confirmation promises only the e-mails that are really sent, right before the tracking link in all five languages', () => {
     const expectedCallouts = {
-        tr: 'Başvurunuz Göç İdaresine iletilince, Göç İdaresi onaylayınca veya bir belgeyi yeniden yüklemeniz gerekince size kendiliğinden e-posta göndeririz. Başvurunuzun durumunu “Başvurumu Sorgula” sayfasından görebilirsiniz.',
-        en: 'We automatically e-mail you when your application is forwarded to the Migration Authority, when the Migration Authority approves it, or when you need to upload a document again. You can see the status of your application on the “Track my application” page.',
-        ru: 'Мы автоматически отправим вам письмо, когда заявка будет передана в Миграционное управление, когда управление её одобрит или когда нужно будет повторно загрузить документ. Статус заявки можно посмотреть на странице «Проверить статус заявки».',
-        tk: 'Arzaňyz Migrasiýa edarasyna iberilende, Migrasiýa edarasy ony tassyklanda ýa-da resminamany täzeden ýüklemeli bolanyňyzda size awtomatik e-poçta ibereris. Arzaňyzyň ýagdaýyny «Arzamyň ýagdaýyny barla» sahypasynda görüp bilersiňiz.',
-        ar: 'نرسل إليك بريدًا إلكترونيًا تلقائيًا عند إرسال طلبك إلى إدارة الهجرة، وعند موافقة إدارة الهجرة عليه، وعندما تحتاج إلى رفع مستند مرة أخرى. يمكنك الاطلاع على حالة طلبك في صفحة «تتبّع طلبي».'
+        tr: 'Başvurunuz Göç İdaresine iletilince veya bir belgeyi yeniden yüklemeniz gerekince size kendiliğinden e-posta göndeririz. Başvurunuzun durumunu “Başvurumu Sorgula” sayfasından görebilirsiniz.',
+        en: 'We automatically e-mail you when your application is forwarded to the Migration Authority or when you need to upload a document again. You can see the status of your application on the “Track my application” page.',
+        ru: 'Мы автоматически отправим вам письмо, когда заявка будет передана в Миграционное управление или когда нужно будет повторно загрузить документ. Статус заявки можно посмотреть на странице «Проверить статус заявки».',
+        tk: 'Arzaňyz Migrasiýa edarasyna iberilende ýa-da resminamany täzeden ýüklemeli bolanyňyzda size awtomatik e-poçta ibereris. Arzaňyzyň ýagdaýyny «Arzamyň ýagdaýyny barla» sahypasynda görüp bilersiňiz.',
+        ar: 'نرسل إليك بريدًا إلكترونيًا تلقائيًا عند إرسال طلبك إلى إدارة الهجرة، وعندما تحتاج إلى رفع مستند مرة أخرى. يمكنك الاطلاع على حالة طلبك في صفحة «تتبّع طلبي».'
     };
     assert.deepEqual([...SUPPORTED_LOCALES].sort(), Object.keys(expectedCallouts).sort());
     for (const locale of SUPPORTED_LOCALES) {

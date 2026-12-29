@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import worker from '../src/server/worker.js';
 import { createNotificationRepository } from '../src/server/repositories/d1/notificationRepository.js';
 import { buildMigrationMail, MIGRATION_MAIL_DAILY_LIMIT, notifyMigrationStatuses, runMigrationMailBatch } from '../src/server/services/migrationMailService.js';
+import { createRateLimitRepository } from '../src/server/repositories/d1/rateLimitRepository.js';
+import { consumePublicRateLimit } from '../src/server/security/requestRateLimit.js';
 import { readMailQuotaStatus } from '../src/server/services/referenceMailService.js';
 import { createNotificationFixture, notificationRequest, TEST_STAFF_ID } from './helpers/notification-fixtures.js';
 
@@ -48,33 +50,32 @@ async function createFixture({ cloudflare = async () => ({}), status = 'under_re
   return { ...fixture, environment, mails, reference, setStatus, move, queue };
 }
 
-test('each mail is one sentence and the application number in the language of the student', () => {
+test('the mail is one sentence and the application number in the language of the student', () => {
   const seen = new Set();
   for (const language of ['tr', 'en', 'ru', 'tk', 'ar']) {
-    for (const status of ['sent_to_migration', 'migration_approved']) {
-      const { subject, text } = buildMigrationMail({ language, status, referenceNumber: 'ITU-26-7K9M4X2' });
-      const lines = text.split('\n');
-      assert.equal(lines.length, 3);
-      assert.equal(lines[1], `${subject}.`);
-      assert.match(lines[2], /: ITU-26-7K9M4X2$/u);
-      assert.doesNotMatch(text, /https?:|\d{11}|@/u);
-      seen.add(subject);
-    }
+    const { subject, text } = buildMigrationMail({ language, referenceNumber: 'ITU-26-7K9M4X2' });
+    const lines = text.split('\n');
+    assert.equal(lines.length, 3);
+    assert.equal(lines[1], `${subject}.`);
+    assert.match(lines[2], /: ITU-26-7K9M4X2$/u);
+    assert.doesNotMatch(text, /https?:|\d{11}|@/u);
+    seen.add(subject);
   }
-  assert.equal(seen.size, 10);
-  assert.equal(buildMigrationMail({ language: 'tr', status: 'sent_to_migration', referenceNumber: 'ITU-26-7K9M4X2' }).text,
+  assert.equal(seen.size, 5);
+  assert.equal(buildMigrationMail({ language: 'tr', referenceNumber: 'ITU-26-7K9M4X2' }).text,
     'Merhaba,\nBaşvurunuz Göç İdaresine iletildi.\nBaşvuru numaranız: ITU-26-7K9M4X2');
-  assert.throws(() => buildMigrationMail({ language: 'tr', status: 'completed', referenceNumber: 'ITU-26-7K9M4X2' }), TypeError);
-  assert.throws(() => buildMigrationMail({ language: 'tr', status: 'sent_to_migration', referenceNumber: 'X' }), TypeError);
+  assert.throws(() => buildMigrationMail({ language: 'de', referenceNumber: 'ITU-26-7K9M4X2' }), TypeError);
+  assert.throws(() => buildMigrationMail({ language: 'tr', referenceNumber: 'X' }), TypeError);
 });
 
-test('staff transitions send one mail for each of the two statuses and none for the others', async () => {
+test('only forwarding to the Migration Authority sends a mail, once; its approval queues nothing', async () => {
   const fixture = await createFixture();
   await fixture.move('sent_to_migration', 'migration_approved', 'completed');
-  assert.deepEqual(fixture.mails.map(({ subject }) => subject), ['Başvurunuz Göç İdaresine iletildi', 'Göç İdaresi başvurunuzu onayladı']);
+  assert.deepEqual(fixture.mails.map(({ subject }) => subject), ['Başvurunuz Göç İdaresine iletildi']);
   assert.ok(fixture.mails.every(({ text, to }) => text.includes(fixture.reference) && to === 'student@example.invalid'));
   await fixture.move('migration_approved', 'sent_to_migration', 'under_review', 'sent_to_migration', 'migration_approved');
-  assert.equal(fixture.mails.length, 2, 'undoing and repeating a step sends nothing again');
+  assert.equal(fixture.mails.length, 1, 'undoing and repeating a step sends nothing again');
+  assert.deepEqual(await fixture.queue(), [['sent_to_migration', 'sent', 1, null]]);
 });
 
 test('the direct transfer of the GöçNet extension counts too, a refused transition does not', async () => {
@@ -105,14 +106,12 @@ test('nothing is sent or queued while the switch or the mail setup is missing, a
   }
 });
 
-test('an application that was in a status before this mail existed gets no mail for that status, but one for the next', async () => {
+test('an application that was in a status before this mail existed gets no mail', async () => {
   const fixture = await createFixture({ MIGRATION_MAIL_ENABLED: 'false' });
   await fixture.move('sent_to_migration', 'under_review');
   fixture.environment.MIGRATION_MAIL_ENABLED = 'true';
   await fixture.move('sent_to_migration');
   assert.equal(fixture.mails.length, 0);
-  await fixture.move('migration_approved');
-  assert.deepEqual(fixture.mails.map(({ subject }) => subject), ['Göç İdaresi başvurunuzu onayladı']);
 
   const synced = await createFixture();
   await synced.database.prepare(`INSERT INTO audit_events (id, event_type, actor_type, actor_staff_id, application_id, request_id, safe_metadata_json)
@@ -183,17 +182,20 @@ test('an interrupted send is not repeated, an interrupted claim is', async () =>
 test('its own daily limit leaves the shares of the number and reminder mails alone, and what waits is sent later', async () => {
   const fixture = await createFixture();
   const before = await readMailQuotaStatus(fixture.database);
+  const { endpoint, identity, maxRequests, windowSeconds } = MIGRATION_MAIL_DAILY_LIMIT;
+  const limits = createRateLimitRepository(fixture.database);
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  for (let sent = 0; sent < maxRequests; sent += 1) {
+    assert.equal(await consumePublicRateLimit(limits, { endpoint, identity, maxRequests, windowSeconds, nowSeconds }), true);
+  }
   await fixture.move('sent_to_migration');
-  await fixture.database.prepare('UPDATE public_rate_limits SET request_count = ? WHERE endpoint = ?')
-    .bind(MIGRATION_MAIL_DAILY_LIMIT.maxRequests, MIGRATION_MAIL_DAILY_LIMIT.endpoint).run();
-  await fixture.move('migration_approved');
-  assert.equal(fixture.mails.length, 1);
-  assert.deepEqual((await fixture.queue()).at(-1), ['migration_approved', 'retry', 0, 'quota']);
+  assert.equal(fixture.mails.length, 0);
+  assert.deepEqual(await fixture.queue(), [['sent_to_migration', 'retry', 0, 'quota']]);
   assert.deepEqual(await readMailQuotaStatus(fixture.database), before);
   await runMigrationMailBatch(fixture.environment, { now: after(2 * 3_600_000) });
-  assert.equal(fixture.mails.length, 1, 'still the same day');
+  assert.equal(fixture.mails.length, 0, 'still the same day');
   await runMigrationMailBatch(fixture.environment, { now: after(DAY_MS + 4 * 3_600_000) });
-  assert.equal(fixture.mails.length, 2);
+  assert.equal(fixture.mails.length, 1);
 
   const account = await createFixture({ cloudflare: async () => { throw mailError('E_DAILY_LIMIT_EXCEEDED'); } });
   await account.move('sent_to_migration');
@@ -209,7 +211,8 @@ test('a waiting mail is dropped when its sentence is no longer true', async () =
   approved.mails.length = 0;
   await approved.move('migration_approved');
   await runMigrationMailBatch(approved.environment, { now: after(DAY_MS) });
-  assert.deepEqual(approved.mails.map(({ subject }) => subject), ['Göç İdaresi başvurunuzu onayladı']);
+  assert.equal(approved.mails.length, 0);
+  assert.deepEqual(await approved.queue(), [['sent_to_migration', 'dead', 0, 'status_changed']]);
 
   isDown = true;
   const undone = await createFixture({ cloudflare });

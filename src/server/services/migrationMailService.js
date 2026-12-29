@@ -1,6 +1,6 @@
 /**
- * Başvuru Göç İdaresine iletilince ve Göç İdaresi onaylayınca öğrenciye başvuru numaralı kısa bir e-posta gönderir.
- * Her başvuruya her durum için bir kez gider. Kuyruk `notifications` ve `notification_outbox` tablolarındadır; adres ve
+ * Başvuru Göç İdaresine iletilince öğrenciye başvuru numaralı kısa bir e-posta gönderir. Onayı Göç İdaresi kendisi
+ * bildirir; onun için e-posta yoktur. Her başvuruya bir kez gider. Kuyruk `notifications` ve `notification_outbox` tablolarındadır; adres ve
  * gövde saklanmaz, loglanmaz.
  */
 import { suggestLanguageForNationality } from '../../shared/missingDocumentMessage.js';
@@ -22,50 +22,17 @@ export const MIGRATION_MAIL_DAILY_LIMIT = Object.freeze({
   endpoint: 'migration-mail-daily', identity: 'global', maxRequests: 100, windowSeconds: 86_400
 });
 
-/**
- * `undoneFrom`: bu durumlardan gelen geçiş bir geri almadır, haber değildir.
- * `stillTrueIn`: e-posta beklerken başvuru bu durumlardan çıktıysa cümle artık doğru değildir.
- */
-const MAIL_STATUSES = Object.freeze({
-  sent_to_migration: Object.freeze({
-    template: 'migration_mail_sent',
-    undoneFrom: Object.freeze(['migration_approved', 'completed', 'rejected']),
-    stillTrueIn: Object.freeze(['sent_to_migration']),
-    syncStates: Object.freeze(['reviewing', 'missing_documents'])
-  }),
-  migration_approved: Object.freeze({
-    template: 'migration_mail_approved',
-    undoneFrom: Object.freeze(['completed']),
-    stillTrueIn: Object.freeze(['migration_approved', 'completed']),
-    syncStates: Object.freeze(['approved'])
-  })
-});
-const TEMPLATES = Object.freeze(Object.values(MAIL_STATUSES).map(({ template }) => template));
-const STATUS_BY_TEMPLATE = new Map(Object.entries(MAIL_STATUSES).map(([status, { template }]) => [template, status]));
+const MAIL_STATUS = 'sent_to_migration';
+const MAIL_TEMPLATE = 'migration_mail_sent';
+// Bu durumlardan gelen geçiş bir geri almadır, haber değildir.
+const UNDONE_FROM = new Set(['migration_approved', 'completed', 'rejected']);
 
 const MAIL_TEXT = Object.freeze({
-  tr: {
-    greeting: 'Merhaba,', reference: 'Başvuru numaranız',
-    sent_to_migration: 'Başvurunuz Göç İdaresine iletildi', migration_approved: 'Göç İdaresi başvurunuzu onayladı'
-  },
-  en: {
-    greeting: 'Hello,', reference: 'Your application number',
-    sent_to_migration: 'Your application has been forwarded to the Migration Authority',
-    migration_approved: 'The Migration Authority has approved your application'
-  },
-  ru: {
-    greeting: 'Здравствуйте!', reference: 'Номер вашей заявки',
-    sent_to_migration: 'Ваша заявка передана в Миграционное управление',
-    migration_approved: 'Миграционное управление одобрило вашу заявку'
-  },
-  tk: {
-    greeting: 'Salam,', reference: 'Arzaňyzyň belgisi',
-    sent_to_migration: 'Arzaňyz Migrasiýa edarasyna iberildi', migration_approved: 'Migrasiýa edarasy arzaňyzy tassyklady'
-  },
-  ar: {
-    greeting: 'مرحبًا،', reference: 'رقم طلبك',
-    sent_to_migration: 'تم إرسال طلبك إلى إدارة الهجرة', migration_approved: 'وافقت إدارة الهجرة على طلبك'
-  }
+  tr: { greeting: 'Merhaba,', reference: 'Başvuru numaranız', sentence: 'Başvurunuz Göç İdaresine iletildi' },
+  en: { greeting: 'Hello,', reference: 'Your application number', sentence: 'Your application has been forwarded to the Migration Authority' },
+  ru: { greeting: 'Здравствуйте!', reference: 'Номер вашей заявки', sentence: 'Ваша заявка передана в Миграционное управление' },
+  tk: { greeting: 'Salam,', reference: 'Arzaňyzyň belgisi', sentence: 'Arzaňyz Migrasiýa edarasyna iberildi' },
+  ar: { greeting: 'مرحبًا،', reference: 'رقم طلبك', sentence: 'تم إرسال طلبك إلى إدارة الهجرة' }
 });
 
 /** The mail is a separate switch and never leaves an environment without the Cloudflare mail setup. */
@@ -75,17 +42,17 @@ export function isMigrationMailEnabled(environment) {
 
 /**
  * Builds the plain-text mail: one sentence and the application number, nothing else.
- * @param {{language: string, status: 'sent_to_migration'|'migration_approved', referenceNumber: string}} input
+ * @param {{language: string, referenceNumber: string}} input
  * @returns {{subject: string, text: string}} Mail subject and body.
- * @throws {TypeError} When the language, status or number is not supported.
+ * @throws {TypeError} When the language or number is not supported.
  */
-export function buildMigrationMail({ language, status, referenceNumber }) {
+export function buildMigrationMail({ language, referenceNumber }) {
   const labels = Object.hasOwn(MAIL_TEXT, language) ? MAIL_TEXT[language] : null;
-  if (!labels || !Object.hasOwn(MAIL_STATUSES, status)) throw new TypeError('Unsupported migration mail.');
+  if (!labels) throw new TypeError('Unsupported migration mail.');
   if (!isValidReferenceMailNumber(referenceNumber)) throw new TypeError('Invalid application reference.');
   return {
-    subject: labels[status],
-    text: [labels.greeting, `${labels[status]}.`, `${labels.reference}: ${referenceNumber}`].join('\n')
+    subject: labels.sentence,
+    text: [labels.greeting, `${labels.sentence}.`, `${labels.reference}: ${referenceNumber}`].join('\n')
   };
 }
 
@@ -93,21 +60,12 @@ function addSeconds(now, seconds) {
   return new Date(Date.parse(now) + seconds * 1000).toISOString();
 }
 
-function placeholders(values) {
-  return values.map(() => '?').join(', ');
-}
-
-function readMailKey(status, applicationId) {
-  return `migration-mail:${status}:${applicationId}`;
-}
-
 /**
  * Queues the mail of one stored transition. The key is unique, so a repeated transition adds nothing; an application
  * that was in this status before (also before this mail existed) gets none.
  */
-async function enqueueMail(database, { applicationId, previousStatus, status, requestId, now }) {
-  const { template, undoneFrom, syncStates } = MAIL_STATUSES[status];
-  if (undoneFrom.includes(previousStatus)) return;
+async function enqueueMail(database, { applicationId, previousStatus, requestId, now }) {
+  if (UNDONE_FROM.has(previousStatus)) return;
   const application = await database.prepare(`
     SELECT applications.student_email, applications.reference_number, applications.nationality,
            notification_preferences.whatsapp_consent_language AS chosen_language
@@ -117,7 +75,7 @@ async function enqueueMail(database, { applicationId, previousStatus, status, re
   `).bind(applicationId).first();
   if (!isValidReferenceMailRecipient(application?.student_email) || !isValidReferenceMailNumber(application.reference_number)) return;
 
-  const key = readMailKey(status, applicationId);
+  const key = `migration-mail:${MAIL_STATUS}:${applicationId}`;
   const language = normalizeMailLanguage(application.chosen_language) ?? suggestLanguageForNationality(application.nationality);
   await database.batch([
     database.prepare(`
@@ -132,9 +90,9 @@ async function enqueueMail(database, { applicationId, previousStatus, status, re
             AND ((event_type = 'staff.application_status_changed'
                   AND json_extract(safe_metadata_json, '$.applicationStatus') = ?)
               OR (event_type = 'staff.yoksis_sync_applied'
-                  AND json_extract(safe_metadata_json, '$.targetState') IN (${placeholders(syncStates)})))
+                  AND json_extract(safe_metadata_json, '$.targetState') IN ('reviewing', 'missing_documents')))
         )
-    `).bind(key, template, language, now, applicationId, requestId, status, ...syncStates),
+    `).bind(key, MAIL_TEMPLATE, language, now, applicationId, requestId, MAIL_STATUS),
     database.prepare(`
       INSERT OR IGNORE INTO notification_outbox (id, notification_id, idempotency_key, status, next_attempt_at, created_at, updated_at)
       SELECT ?, id, ?, 'pending', ?, ?, ? FROM notifications WHERE id = ?
@@ -156,13 +114,13 @@ async function claimNextMail(database, now) {
     WHERE id = (
       SELECT outbox.id FROM notification_outbox AS outbox
       JOIN notifications ON notifications.id = outbox.notification_id
-      WHERE notifications.template_key IN (${placeholders(TEMPLATES)})
+      WHERE notifications.template_key = ?
         AND ((outbox.status IN ('pending', 'retry') AND outbox.next_attempt_at <= ?)
           OR (outbox.status = 'processing' AND outbox.locked_at <= ? AND outbox.dispatch_started_at IS NULL))
       ORDER BY outbox.next_attempt_at, outbox.created_at LIMIT 1
     )
     RETURNING id, attempt_count
-  `).bind(now, leaseToken, now, ...TEMPLATES, now, addSeconds(now, -LEASE_SECONDS)).all();
+  `).bind(now, leaseToken, now, MAIL_TEMPLATE, now, addSeconds(now, -LEASE_SECONDS)).all();
   return results?.[0] ? { ...results[0], leaseToken } : null;
 }
 
@@ -172,8 +130,8 @@ async function closeInterruptedMails(database, now) {
     UPDATE notification_outbox
     SET status = 'dead', last_error_code = 'outcome_unknown', locked_at = NULL, lease_token = NULL, updated_at = ?
     WHERE status = 'processing' AND dispatch_started_at IS NOT NULL AND locked_at <= ?
-      AND notification_id IN (SELECT id FROM notifications WHERE template_key IN (${placeholders(TEMPLATES)}))
-  `).bind(now, addSeconds(now, -LEASE_SECONDS), ...TEMPLATES).run();
+      AND notification_id IN (SELECT id FROM notifications WHERE template_key = ?)
+  `).bind(now, addSeconds(now, -LEASE_SECONDS), MAIL_TEMPLATE).run();
 }
 
 async function finishMail(database, mail, { status, errorCode = null, now, nextAttemptAt = now, attemptCount = mail.attempt_count }) {
@@ -198,7 +156,7 @@ async function finishMail(database, mail, { status, errorCode = null, now, nextA
 async function deliverMail(environment, mail, now) {
   const database = environment.DB;
   const row = await database.prepare(`
-    SELECT notifications.template_key, notifications.language, applications.status, applications.student_email,
+    SELECT notifications.language, applications.status, applications.student_email,
            applications.reference_number,
            EXISTS (SELECT 1 FROM application_deletions WHERE application_id = applications.id) AS is_deleted
     FROM notification_outbox
@@ -206,13 +164,12 @@ async function deliverMail(environment, mail, now) {
     JOIN applications ON applications.id = notifications.application_id
     WHERE notification_outbox.id = ?
   `).bind(mail.id).first();
-  const status = STATUS_BY_TEMPLATE.get(row?.template_key);
-  const { stillTrueIn } = MAIL_STATUSES[status];
   if (row.is_deleted || !isValidReferenceMailRecipient(row.student_email) || !isValidReferenceMailNumber(row.reference_number)) {
     await finishMail(database, mail, { status: 'dead', errorCode: 'no_recipient', now });
     return 'continue';
   }
-  if (!stillTrueIn.includes(row.status)) {
+  // Beklerken geri alınan veya onaylanan başvuruda cümle artık güncel değildir.
+  if (row.status !== MAIL_STATUS) {
     await finishMail(database, mail, { status: 'dead', errorCode: 'status_changed', now });
     return 'continue';
   }
@@ -228,9 +185,9 @@ async function deliverMail(environment, mail, now) {
     UPDATE notification_outbox SET dispatch_started_at = ?, updated_at = ?
     WHERE id = ? AND lease_token = ? AND status = 'processing' AND EXISTS (
       SELECT 1 FROM notifications JOIN applications ON applications.id = notifications.application_id
-      WHERE notifications.id = notification_outbox.notification_id AND applications.status IN (${placeholders(stillTrueIn)})
+      WHERE notifications.id = notification_outbox.notification_id AND applications.status = ?
     )
-  `).bind(now, now, mail.id, mail.leaseToken, ...stillTrueIn).run();
+  `).bind(now, now, mail.id, mail.leaseToken, MAIL_STATUS).run();
   if (started?.meta?.changes !== 1) {
     await finishMail(database, mail, { status: 'dead', errorCode: 'status_changed', now });
     return 'continue';
@@ -238,7 +195,7 @@ async function deliverMail(environment, mail, now) {
 
   // No Gmail fallback: it would use up the daily share of the application number mails.
   const outcome = await sendMail(environment, {
-    to: row.student_email, ...buildMigrationMail({ language: row.language, status, referenceNumber: row.reference_number })
+    to: row.student_email, ...buildMigrationMail({ language: row.language, referenceNumber: row.reference_number })
   });
   const attemptCount = mail.attempt_count + 1;
   if (outcome.status === 'sent') {
@@ -293,7 +250,7 @@ async function queueAndSend(environment, transitions, { requestId, now }) {
 }
 
 /**
- * Tells students about stored status changes. Call it only after the change was saved. It never throws, and with an
+ * Tells students that their application was forwarded to the Migration Authority. Call it only after the change was saved. It never throws, and with an
  * execution context the staff response does not wait for it.
  * @param {object} environment Worker bindings.
  * @param {{applicationId: string, previousStatus: string, status: string}[]} transitions Saved online transitions.
@@ -301,7 +258,7 @@ async function queueAndSend(environment, transitions, { requestId, now }) {
  * @returns {Promise<void>}
  */
 export async function notifyMigrationStatuses(environment, transitions, { requestId, executionContext = null, now = new Date().toISOString() }) {
-  const relevant = transitions.filter(({ previousStatus, status }) => Object.hasOwn(MAIL_STATUSES, status) && previousStatus !== status);
+  const relevant = transitions.filter(({ previousStatus, status }) => status === MAIL_STATUS && previousStatus !== status);
   if (relevant.length === 0 || !isMigrationMailEnabled(environment)) return;
   const task = queueAndSend(environment, relevant, { requestId, now });
   if (typeof executionContext?.waitUntil === 'function') executionContext.waitUntil(task);

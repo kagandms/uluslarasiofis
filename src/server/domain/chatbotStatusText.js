@@ -427,11 +427,11 @@ const NOTIFICATION_TIP_STATUSES = Object.freeze([
 ]);
 
 const STATUS_NOTIFICATION_TIPS = Object.freeze({
-    tr: 'Başvurunuz Göç İdaresine iletilince, Göç İdaresi onaylayınca veya bir belgeyi yeniden yüklemeniz gerekince size kendiliğinden e-posta göndeririz.',
-    en: 'We automatically e-mail you when your application is forwarded to the Migration Authority, when the Migration Authority approves it, or when you need to upload a document again.',
-    ru: 'Мы автоматически отправим вам письмо, когда заявка будет передана в Миграционное управление, когда управление её одобрит или когда нужно будет повторно загрузить документ.',
-    tk: 'Arzaňyz Migrasiýa edarasyna iberilende, Migrasiýa edarasy ony tassyklanda ýa-da resminamany täzeden ýüklemeli bolanyňyzda size awtomatik e-poçta ibereris.',
-    ar: 'نرسل إليك بريدًا إلكترونيًا تلقائيًا عند إرسال طلبك إلى إدارة الهجرة، وعند موافقة إدارة الهجرة عليه، وعندما تحتاج إلى رفع مستند مرة أخرى.'
+    tr: 'Başvurunuz Göç İdaresine iletilince veya bir belgeyi yeniden yüklemeniz gerekince size kendiliğinden e-posta göndeririz.',
+    en: 'We automatically e-mail you when your application is forwarded to the Migration Authority or when you need to upload a document again.',
+    ru: 'Мы автоматически отправим вам письмо, когда заявка будет передана в Миграционное управление или когда нужно будет повторно загрузить документ.',
+    tk: 'Arzaňyz Migrasiýa edarasyna iberilende ýa-da resminamany täzeden ýüklemeli bolanyňyzda size awtomatik e-poçta ibereris.',
+    ar: 'نرسل إليك بريدًا إلكترونيًا تلقائيًا عند إرسال طلبك إلى إدارة الهجرة، وعندما تحتاج إلى رفع مستند مرة أخرى.'
 });
 
 /**
