@@ -1,9 +1,12 @@
 # HANDOFF
 
-> Public repository: keep every entry public-safe (see `AGENTS.md` → redaction rule). Updated at the end of each session. Last update: 2026-12-28 · Claude Code
+> Public repository: keep every entry public-safe (see `AGENTS.md` → redaction rule). Updated at the end of each session. Last update: 2026-12-29 · Claude Code
 
 ## 1. Aktif Branch ve Son Commit
-- Branch: `agent/form-ile-doldurma` (yerel; push, PR, canlı yayın ve LAN bağlantısı yok).
+- Branch: `agent/form-ile-doldurma-temiz` (yerel; push, PR ve canlı yayın yok). Eski yerel dal `agent/form-ile-doldurma` gönderilmez.
+- **Canlı sürümle birleştirme (2026-12-29, Claude):** `production` `1d128e2` merge commit ile alındı, metin çakışması yok. `test/officeControlWithStudentReading.test.js` bilgisayar yönetimi ile öğrenci okumasını birlikte deniyor. Migration, `wrangler.jsonc` ve secret listesi farkı yok. Yayında önce aktarıcı, sonra portal; ofis bilgisayarlarında güncelleme gerekmez.
+  - Testler: Node 3.775 (1 atlandı; yük altında takılan iki test tek başına geçti), Python 66 + 47 + 41 (4 atlandı), `build:production` ve `ci:local` temiz.
+  - Sıradaki: sahibin telefon denemesi, sonra PR onayı. `MIGRATION_MAIL_ENABLED` ve `CLOUDFLARE_BILLING_DAY` kararı sahipte.
 - Son yerel commit'ler:
   - `14f71c0` `feat(ocr): cihaz içi kutu kesitiyle genişlik ve I/İ nokta doğrulaması`
   - `1b94dd5` `feat(ocr): cihaz içi bulanık fotoğraf uyarısı ve 5 dil arayüz desteği`
