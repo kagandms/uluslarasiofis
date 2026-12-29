@@ -106,6 +106,24 @@ function isConfiguredUsername(username, sharedUsername) {
     }
 }
 
+/**
+ * Asks the signed-in staff member for the password again, with the same attempt limits as the login page.
+ * This is the one place to change if office PC control ever gets its own password.
+ * @throws {ApiError} 403 for a wrong password, so the page does not take it for an ended session; 429 after too many attempts.
+ */
+export async function confirmStaffPassword(request, environment, staff, password) {
+    const repositories = createRepositories(environment);
+    const isReadable = typeof password === 'string' && password.length > 0 && password.length <= 1024;
+    try {
+        if (!isReadable) throw new ApiError(401, 'INVALID_CREDENTIALS', '');
+        const { browserKey } = await authenticateStaff(repositories, request, { username: staff.username, password }, readSharedStaffUsername(environment));
+        await repositories.sessions.clearLoginAttempts(browserKey);
+    } catch (error) {
+        if (error?.code === 'INVALID_CREDENTIALS') throw new ApiError(403, 'PASSWORD_INCORRECT', 'Şifre hatalı. Tekrar deneyin.');
+        throw error;
+    }
+}
+
 async function createStaffLoginSession(repositories, staff, requestId, maxAge) {
     const token = createOpaqueSessionToken();
     const createdAt = new Date().toISOString();
