@@ -39,12 +39,16 @@ foreach ($Secret in $Secrets) {
     if ($Missing -notcontains $Secret) { Write-Host "$($Secret.Title) zaten var, degistirilmedi." }
 }
 if ($Missing.Count -eq 0) { exit 0 }
+# Without the installed Wrangler, npx would ask whether to download it and take the secret on its input as the answer.
+if (-not (Test-Path (Join-Path $RepoRoot 'node_modules\wrangler\package.json')) -or -not (Get-Command npx.cmd -ErrorAction SilentlyContinue)) {
+    Stop-Setup 'Wrangler kurulu degil. Repo klasorunde once: npm.cmd ci'
+}
 
 $Failed = ''
 Push-Location $RepoRoot
 try {
     Write-Host 'Internet tarayicisinda Cloudflare girisi acilacak...'
-    & npx.cmd wrangler login
+    & npx.cmd --no-install wrangler login
     if ($LASTEXITCODE -ne 0) { $Failed = 'Cloudflare girisi yapilamadi.' }
     foreach ($Secret in $Missing) {
         if ($Failed) { break }
@@ -52,7 +56,7 @@ try {
         $Draft = "$File.yeni"
         try {
             New-SecretFile $Draft
-            & cmd.exe /c "npx wrangler secret put $($Secret.Name) $($Secret.Target) < `"$Draft`""
+            & cmd.exe /c "npx --no-install wrangler secret put $($Secret.Name) $($Secret.Target) < `"$Draft`""
             # The programs see the file only after Cloudflare has the same value.
             if ($LASTEXITCODE -eq 0) {
                 Move-Item $Draft $File
@@ -63,7 +67,7 @@ try {
         }
     }
 } finally {
-    & npx.cmd wrangler logout
+    & npx.cmd --no-install wrangler logout
     Pop-Location
 }
 if ($Failed) { Stop-Setup "$Failed Ayni komutu yeniden calistirin; tamamlanan sifre degismez." }

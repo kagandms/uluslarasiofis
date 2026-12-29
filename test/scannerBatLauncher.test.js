@@ -151,5 +151,9 @@ test('setup-office-secrets.ps1 never shows a secret and keeps a file only after 
   assert.doesNotMatch(code, /Clipboard|ReadAll|\btype\b|Tee-Object|Start-Transcript/i);
   assert.match(code, /secret put [^\n]* < `"\$Draft`""\s+if \(\$LASTEXITCODE -eq 0\) \{\s+Move-Item \$Draft \$File/);
   assert.match(code, /finally \{\s+if \(Test-Path \$Draft\) \{ Remove-Item \$Draft \}/);
-  assert.match(code, /finally \{\s+& npx\.cmd wrangler logout/);
+  assert.match(code, /finally \{\s+& npx\.cmd --no-install wrangler logout/);
+  // A missing Wrangler must stop the script: npx would ask to download it and read the secret as the answer.
+  assert.equal(code.match(/npx(\.cmd)? --no-install wrangler /g).length, 3);
+  assert.doesNotMatch(code, /npx(\.cmd)? wrangler/);
+  assert.ok(code.indexOf('node_modules\\wrangler\\package.json') < code.indexOf('wrangler login'));
 });

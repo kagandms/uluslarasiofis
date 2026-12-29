@@ -19,6 +19,8 @@ Yetkili ekranı → portal → aktarıcı `goc-okuma` (`/control`) → bilgisaya
 
 `admin` başlatır ve kapatır, `reviewer` yalnız görür. Her basışta yönetim şifresi sorulur; bu, Çalışma Saatleri'ndeki şifredir ve giriş şifresi değildir. İkisi aynı deneme sınırını paylaşır: 15 dakikada 5 yanlış. Şifre yanlışsa komut gönderilmez; şifre kayda, günlüğe ve tarayıcıya yazılmaz. Kayıt (`audit_events`, `office_pc.*`) kişiyi değil, ortak hesabı ve saati gösterir.
 
+Başlat'tan sonra bağlantı henüz yoksa kart okumada en çok 90 saniye "Bağlanıyor", taramada en çok 3 dakika "Başlıyor" yazar; sonra gerçek uyarı çıkar. Bu bilgi yalnız düğmeye basılan sayfadadır.
+
 Son açık tarama veya okuma ikinci bir onay ister. Bir belge yazdırılırken yazdırma kapatılmaz.
 
 ## Yayın sırası

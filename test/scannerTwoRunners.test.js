@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
+import worker from '../src/server/worker.js';
 import { createScannerRepository } from '../src/server/repositories/d1/scanner-repository.js';
 import { createScanQueue, finishScan, toIso } from './simulations/scan-lease-peak.mjs';
 
@@ -76,4 +77,27 @@ test('truly parallel claims on a real local D1 never share a document', { timeou
     assert.equal(claimed.length, 20);
     assert.equal(new Set(claimed.map((job) => job.id)).size, 20);
     assert.deepEqual([...new Set(claimed.map((job) => job.runner_id))].sort(), PCS);
+});
+
+test('two PCs with their own secrets never get the same document from the portal', async () => {
+    const { database } = await createScanQueue({ applications: 3, documents: 4 });
+    database.exec("UPDATE document_scan_jobs SET available_at='2026-01-01T00:00:00.000Z'");
+    const secrets = ['a'.repeat(64), 'b'.repeat(64)];
+    const environment = { DB: database, DOCUMENTS: {}, APP_ENV: 'test', SCANNER_SECRET: secrets[0], SCANNER_SECRET_2: secrets[1] };
+    const claim = async (index, runnerId = PCS[index]) => {
+        const response = await worker.fetch(new Request('https://portal.test/api/scanner/claim', { method: 'POST',
+            headers: { Authorization: `Bearer ${secrets[index]}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ runner_id: runnerId }) }), environment);
+        return [response.status, (await response.json()).job];
+    };
+    const answers = await Promise.all(Array.from({ length: 14 }, (_, turn) => claim(turn % 2)));
+    assert.ok(answers.every(([status]) => status === 200));
+    const jobs = answers.map(([, job]) => job).filter(Boolean);
+    assert.equal(jobs.length, 12);
+    assert.equal(new Set(jobs.map(({ file_id }) => file_id)).size, 12);
+    assert.equal(new Set(jobs.map(({ lease_token }) => lease_token)).size, 12);
+    const owners = database.prepare("SELECT runner_id,count(*) AS total FROM document_scan_jobs WHERE status='leased' GROUP BY runner_id ORDER BY runner_id").all().results;
+    assert.deepEqual(owners.map((row) => [row.runner_id, row.total]), [[PCS[0], 6], [PCS[1], 6]]);
+    // Neither secret can take work under the other PC's name.
+    assert.equal((await claim(0, PCS[1]))[0], 401);
+    assert.equal((await claim(1, PCS[0]))[0], 401);
 });

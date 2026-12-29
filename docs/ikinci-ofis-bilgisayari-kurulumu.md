@@ -1,7 +1,7 @@
 # İkinci ofis bilgisayarı kurulumu
 
 - **Tarih:** 29 Aralık 2026 Salı için hazırlandı (yazım: 27 Aralık 2026).
-- **Durum:** Kod ve betikler Mac'te test edildi. Windows adımları ilk kez Salı günü denenecek. İkinci tarayıcı şifresi (28 Aralık 2026) henüz yayında değil: Salı günü 6b ve 7 atlanır, okuma bunlarsız kurulur.
+- **Durum:** Kod ve betikler Mac'te test edildi. Okuma ve portaldan yönetim ikinci bilgisayarda çalışıyor (29 Aralık 2026). İkinci tarayıcı şifresi henüz yayında değil: 6b ve 7, onu tanıyan portal yayınlanınca yapılır.
 - **Amaç:** İki ofis bilgisayarı sürekli birlikte çalışır. İkinci bilgisayarda (8 GB bellek) **belge okuma önce gelir**. Virüs tarayıcısı kurulur ama **kapalı** durur; ilk bilgisayar bozulursa elle açılır.
 - **Kullanım:** Bu bilgisayar günlük internet bilgisayarı değildir. Açık bir internet tarayıcısı tek başına belleğin çoğunu doldurabilir ve okumayı yavaşlatır. Kurulum bitince internet tarayıcısını ve diğer programları kapalı tutun.
 - **Adlar:** ilk bilgisayar `okul-pc-runner-1`, ikinci bilgisayar `okul-pc-runner-2`.
@@ -160,18 +160,23 @@ git pull --ff-only
 powershell -ExecutionPolicy Bypass -File .\scripts\scanner\setup-office-secrets.ps1
 ```
 
+`[TAMAM] Tarayici sifresi olusturuldu ve gonderildi.` beklenir.
+
 - 6a yapıldıysa okuma şifresine dokunmaz, yalnız tarayıcı şifresini ekler.
 - Yarıda kalırsa aynı komutu yeniden çalıştırın; tamamlanan şifre değişmez.
 - Şifre dosyası ancak Cloudflare şifreyi kabul edince oluşur.
+- `Wrangler kurulu degil` derse önce `npm.cmd ci` çalıştırın.
 - Portala yeni şifre eklenmesi, aynı kodla yeni bir Worker sürümü açar. Bir sonraki yayında bu sürümün görünmesi beklenir.
 
 Sonra tarayıcı şifresini belge almadan deneyin:
 
 ```powershell
-.\scripts\scanner\setup-office-pc.ps1 -Scanner Off
+powershell -ExecutionPolicy Bypass -File .\scripts\scanner\setup-office-pc.ps1 -Scanner Off
 ```
 
 `Portala bildirildi: tarayici bilerek kapali.` çıkarsa şifre çalışıyordur. Çıkmazsa bir dakika sonra bir kez daha deneyin; yine çıkmazsa yeni portal canlıda değildir veya şifre eklenmemiştir.
+
+En geç 2 dakika sonra, yetkili ekranı yenilenince kartta "Kurulu değil" yerine "Bilerek kapalı" ve **Başlat** görünür. "Virüs programı kurulu değil" yazarsa ClamAV eksiktir (2. adım).
 
 ### Bağlantıyı kontrol
 
@@ -199,7 +204,7 @@ Panel penceresinin ekran görüntüsünü al ve dosya yolunu yaz. Başka pencere
 
 6b yapılmadıysa bu adımı atlayın. Okuma bu adıma bağlı değildir.
 
-**7.1 Birlikte ölçüm.** Önce **siz, elle** okumayı durdurun: `ocr-link.secret` dosyasının adını `ocr-link.secret.kapali` yapın ve bilgisayarı yeniden başlatın. Bu sırada okumayı ilk bilgisayar yapar.
+**7.1 Birlikte ölçüm.** Yetkili ekranında ikinci bilgisayarın **belge okumasını** Kapat ile kapatın. Bu sırada okumayı ilk bilgisayar yapar; kapatmadan önce onun okumasının "Bağlı" olduğuna bakın.
 
 ```text
 Virüs imzalarını indir (tarayıcı açılmaz, portala bağlanılmaz):
@@ -211,9 +216,11 @@ Sonra bütün pencereleri kapat ve ölçümü çalıştır; bitene kadar bilgisa
 
 Ölçüm uydurma sayfalar okur, ikinci bölümde aynı anda uydurma bir PDF'i sürekli virüs taramasından geçirir. Sonuç, tarayıcı kapalı ve açıkken sayfa başına saniyeyi, en düşük boş belleği ve virüs tarama programının en çok kullandığı belleği yazar.
 
-Bitince **siz, elle** dosyanın adını yeniden `ocr-link.secret` yapın; okuma 5 dakika içinde açılır.
+Bitince yetkili ekranında belge okumayı Başlat ile açın.
 
 **Bana gönderin:** iki tablo ve `ONERI` satırları.
+
+**Bellek.** `clamscan` her belgede imza veritabanını baştan belleğe yükler. ClamAV bu veritabanı için 3 GiB ve üstü bellek önerir ([kaynak](https://docs.clamav.net/)); gerçek kullanımı tablodaki `Tarama, en cok RAM` satırı gösterir. `scanner-low-priority` dosyası taramayı yalnız işlemcide geri plana atar, belleği sınırlamaz. Bellek yetmezse Windows diske yazar, okuma yavaşlar ve 25 saniyede yanıt gelmeyen sayfa ilk bilgisayara da verilir.
 
 **Varsayılan: yalnız okuma, tarayıcı kapalı.** Tarayıcı ancak iki ölçümde de aşağıdaki sınırların hepsi sağlanırsa açık bırakılır. Kararı siz verirsiniz:
 
@@ -223,25 +230,20 @@ Bitince **siz, elle** dosyanın adını yeniden `ocr-link.secret` yapın; okuma 
 | Boş bellek herhangi bir anda 1,5 GB altına iniyor, tarayıcı açıkken okuma yavaşlıyor (%10'dan fazla) veya bir iş hata veriyor | Yalnız okur, tarayıcı kapalı kalır |
 | En kötü anda en az 1,5 GB boş bellek var, okuma yavaşlamıyor, hata yok | İkisi birlikte açılabilir; tarayıcı düşük öncelikle çalışır |
 
-**7.2 Açma ve kapama.** Tarayıcı açıkken sırada bekleyen gerçek belgeleri de alır; bu normaldir.
+**7.2 Açma ve kapama.** Yetkili ekranında ikinci bilgisayarın **belge taraması** için Başlat veya Kapat (yönetim şifresi sorulur). Tarayıcı açıkken sırada bekleyen gerçek belgeleri de alır; bu normaldir. Bir belgeyi aynı anda yalnız bir bilgisayar alır.
 
-```text
-Aç: .\scripts\scanner\setup-office-pc.ps1 -Scanner On
-5 dakika bekle; %USERPROFILE%\.uluslarasiofis-scanner\scanner.log dosyasının son 15 satırını ver.
-Kapat: .\scripts\scanner\setup-office-pc.ps1 -Scanner Off
-Çıktının tamamını ver.
-```
+Açtıktan sonra kartta önce "Başlıyor", imzalar güncellenince "Hazır" beklenir. Bilgisayarın başındayken aynı iş `setup-office-pc.ps1 -Scanner On` ve `-Scanner Off` ile de yapılır; ikisi aynı işareti kullanır.
 
-**Bana gönderin:** log satırları ve kapatma çıktısı. Kapatmada `Portala bildirildi: tarayici bilerek kapali.` beklenir. Bu satır çıkmazsa `-Scanner Off` komutunu tekrarlayın; yoksa yetkili ekranı bilgisayarı "Durdu" sanır.
+Tarayıcı açıkken bu klasörde `git pull` yapmayın: çalışan `run-scanner.bat` değişebilir. Önce taramayı kapatın.
 
-Ölçüm iki işin birlikte iyi çalıştığını gösterdiyse ve siz böyle karar verdiyseniz tarayıcıyı `-Scanner On` ile açık bırakın.
+Ölçüm iki işin birlikte iyi çalıştığını gösterdiyse ve siz böyle karar verdiyseniz tarayıcı açık kalabilir.
 
 **Yalnız bu bilgisayarın tarayıcı erişimini kesme (siz, elle):** `npx.cmd wrangler secret delete SCANNER_SECRET_2 --env production`. İlk bilgisayar etkilenmez. Yeniden vermek için `scanner.secret` dosyasının adını değiştirip 6b'yi çalıştırın.
 
 ### İlk bilgisayar bozulursa
 
-- **Aç:** `.\scripts\scanner\setup-office-pc.ps1 -Scanner On`
-- **İlk bilgisayar dönünce kapat:** `.\scripts\scanner\setup-office-pc.ps1 -Scanner Off`
+- **Aç:** yetkili ekranında belge taraması → Başlat
+- **İlk bilgisayar dönünce kapat:** aynı yerde Kapat
 
 Seçim yeniden başlatmada korunur. İmzalar kapalıyken güncellenmez; açınca önce güncellenir, ilk tarama birkaç dakika gecikebilir.
 

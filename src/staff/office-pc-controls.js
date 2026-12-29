@@ -33,6 +33,8 @@ const STOP_TEXTS = {
     printer: 'Öğrenciler ve personel belge yazdıramaz.'
 };
 const MESSAGE_MS = 5 * 60_000;
+/** A started program needs a moment before the portal sees it: the reader loads its engine, the scanner first updates its signatures. */
+const START_GRACE_MS = { reader: 90_000, scanner: 180_000 };
 
 /** Which buttons make sense in a state. A faulty service can be started again or closed. */
 const ACTIONS = { running: ['stop'], starting: ['stop'], problem: ['start', 'stop'], stopped: ['start', 'stop'], off: ['start'], absent: ['start'] };
@@ -76,6 +78,7 @@ export function listVersionFacts({ report }, formatDate) {
 export function createOfficePcControls({ document, send = sendOfficePcCommand, reload }) {
     const messages = new Map();
     const running = new Set();
+    const started = new Map();
     let focusAfterDraw = null;
 
     const make = (tag, className, text) => {
@@ -91,9 +94,10 @@ export function createOfficePcControls({ document, send = sendOfficePcCommand, r
         const text = make('div', 'office-pc-service-text');
         const title = make('strong', '', TITLES[name]);
         // Without a live link the last report may be old, so only what the portal itself sees is shown.
-        const label = isConnected ? (service.state === 'running' && knownLabel?.isGood ? knownLabel.text : STATE_LABELS[service.state])
+        const isWaiting = isConnected && knownLabel?.isStarting && ['running', 'starting'].includes(service.state);
+        const label = isWaiting ? knownLabel.text : isConnected ? (service.state === 'running' && knownLabel?.isGood ? knownLabel.text : STATE_LABELS[service.state])
             : (service.state === 'off' ? STATE_LABELS.off : knownLabel?.isGood ? knownLabel.text : 'Ulaşılamıyor');
-        const tone = isConnected ? service.state : service.state === 'off' ? 'off' : knownLabel?.isGood ? 'running' : 'unreachable';
+        const tone = isWaiting ? 'starting' : isConnected ? service.state : service.state === 'off' ? 'off' : knownLabel?.isGood ? 'running' : 'unreachable';
         const state = make('span', `office-pc-state is-${tone}`, label);
         const heading = make('div', 'office-pc-service-heading');
         heading.append(title, state);
@@ -142,6 +146,11 @@ export function createOfficePcControls({ document, send = sendOfficePcCommand, r
             box.append(line);
         }
         return box;
+    }
+
+    /** Whether a service was started from this page a moment ago, so its missing link is no fault yet. */
+    function isStarting(id, service) {
+        return Date.now() - started.get(`${id}:${service}`) < START_GRACE_MS[service];
     }
 
     /** Puts the focus back on the pressed service once the page has drawn its new cards. */
@@ -194,6 +203,8 @@ export function createOfficePcControls({ document, send = sendOfficePcCommand, r
         let isSending = false;
         const close = () => { pinInput.value = ''; dialog.close?.(); dialog.remove(); };
         const finish = async (status) => {
+            if (action === 'start' && ['done', 'pending'].includes(status)) started.set(`${pc.id}:${service}`, Date.now());
+            else started.delete(`${pc.id}:${service}`);
             messages.set(pc.id, { at: Date.now(), status, text: describeResult(service, action, status) });
             focusAfterDraw = { id: pc.id, service };
             close();
@@ -251,5 +262,5 @@ export function createOfficePcControls({ document, send = sendOfficePcCommand, r
         pinInput.focus();
     }
 
-    return { draw, restoreFocus };
+    return { draw, restoreFocus, isStarting };
 }

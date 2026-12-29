@@ -7,7 +7,7 @@ The preflight compares the complete set of Worker secret names against a checked
 - The second office PC's own scanner secret (2026-12-28; status: tested locally, not released). The preflight passes with and without it, because deleting it is how the owner shuts out only that PC. When present it must appear once and have type `secret_text`. Every other unknown name still stops the preflight.
 - `src/server/routes/scanner-routes.js` accepts it only for `okul-pc-runner-2`. How it is made: [second PC runbook](../ikinci-ofis-bilgisayari-kurulumu.md).
 - Add the secret to the live Worker only after the release that contains this change. An older checkout's preflight would report it as unknown.
-- `scripts/ci/runtime-secret-metadata.mjs` is a protected path, so this change needs the owner's separate approval and a new `code_only_baseline_sha` before it can be released.
+- `scripts/ci/runtime-secret-metadata.mjs` is a protected path, so this change needs the owner's separate approval and a new `code_only_baseline_sha` before it can be released. The other protected paths (`wrangler.jsonc`, `migrations/`) do not change. Order: approval and baseline, merge commit, release of the code, and only then the secret.
 
 ## Evidence for D1_ANALYTICS_API_TOKEN
 
