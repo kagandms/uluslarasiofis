@@ -156,6 +156,67 @@ test('a missing PIN setting shows the portal\'s own sentence, because nothing wa
     assert.match(other.root.querySelector('.office-pc-message').textContent, /sonuç bilinmiyor/);
 });
 
+test('a service started a moment ago is connecting, not broken, and only for a limited time', async (context) => {
+    const start = Date.now();
+    let elapsed = 0;
+    context.mock.method(Date, 'now', () => start + elapsed);
+    for (const [name, limit, label, before] of [['reader', 90_000, 'Bağlanıyor', 'okuma bağlantısı kesildi'], ['scanner', 180_000, 'Başlıyor', 'taraması durdu']]) {
+        elapsed = 0;
+        const lost = { runners: [runner(PC_1), runner(PC_2, name === 'scanner' ? 60 * MINUTE : 10_000)], readers: [reader(PC_1), reader(PC_2, name === 'reader' ? 'offline' : 'ready', 60 * MINUTE)] };
+        const page = await show(context, { ...lost, controls: [control(PC_1), control(PC_2, { [name]: service('problem', { reason: 'other' }) })] }, async (command, current) => {
+            current.controls[1].report.services[name] = service('running');
+            return 'done';
+        });
+        const delays = [];
+        page.window.setTimeout = (_, delay) => delays.push(delay);
+        const warnings = () => page.root.querySelector('.staff-scanner-warnings').textContent;
+        const refresh = async () => { page.root.querySelector('[data-action="refresh-scanner"]').click(); await flush(); };
+        assert.ok(warnings().includes(before));
+
+        page.press(PC_2, name, 'start');
+        await page.submit('right');
+        assert.equal(warnings(), '');
+        assert.ok(page.text(PC_2, name).includes(label));
+        assert.equal(delays.at(-1), 20_000, 'the page looks again by itself');
+        elapsed = limit - 1;
+        // A live PC keeps reporting; only the missing link stays old.
+        page.current.runners[0].seen_at = ago(0);
+        page.current.readers[0].last_seen_at = ago(0);
+        if (name === 'reader') page.current.runners[1].seen_at = ago(0);
+        await refresh();
+        assert.equal(warnings(), '');
+        elapsed = limit;
+        await refresh();
+        assert.ok(warnings().includes(before));
+        assert.equal(delays.at(-1), 300_000);
+        // It runs without its link, so the page names the two buttons that restart it.
+        assert.match(warnings(), /Kapat'a, sonra Başlat'a basın/);
+        assert.deepEqual(page.buttons(PC_2, name), ['Kapat']);
+
+        // The link arrives: nothing is left of the wait.
+        page.current.controls[1].report.services[name] = service('stopped');
+        await refresh();
+        assert.match(warnings(), /bölümünde Başlat'a basın/);
+        page.press(PC_2, name, 'start');
+        await page.submit('right');
+        if (name === 'reader') page.current.readers[1] = reader(PC_2);
+        else page.current.runners[1] = runner(PC_2);
+        await refresh();
+        assert.equal(warnings(), '');
+        assert.match(page.text(PC_2, name), /Bağlı|Hazır/);
+        assert.equal(delays.at(-1), 300_000);
+    }
+});
+
+test('a start that failed or is unknown keeps the warning', async (context) => {
+    for (const status of ['failed', 'unknown', 'offline']) {
+        const page = await show(context, { readers: [reader(PC_1), reader(PC_2, 'offline', 60 * MINUTE)], controls: [control(PC_1), control(PC_2, { reader: service('stopped') })] }, async () => status);
+        page.press(PC_2, 'reader', 'start');
+        await page.submit('right');
+        assert.match(page.root.querySelector('.staff-scanner-warnings').textContent, /okuma bağlantısı kesildi/);
+    }
+});
+
 test('every code has words', async (context) => {
     for (const reason of CONTROL_REASONS) {
         const page = await show(context, { controls: [control(PC_1, { scanner: service('problem', { reason }) })] });

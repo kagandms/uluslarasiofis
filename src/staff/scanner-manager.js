@@ -3,6 +3,8 @@ import { createOfficePcControls, listVersionFacts } from './office-pc-controls.j
 
 const QUEUED_POLL_INTERVAL_MS = 60_000;
 const IDLE_POLL_INTERVAL_MS = 300_000;
+// Only while a service started from this page has no link yet; that wait is limited, so these are a few extra reads.
+const STARTING_POLL_INTERVAL_MS = 20_000;
 const VIEW_CHANGE_MIN_INTERVAL_MS = 15_000;
 const NON_RETRYABLE_CODES = new Set(['unsupported_content', 'policy_blocked']);
 const MIGRATION_LOCKED_STATUSES = new Set(['sent_to_migration', 'migration_approved']);
@@ -111,8 +113,8 @@ const OFFICE_PC_KEPT_MS = 30 * DAY_MS;
 // The PC's last heartbeat carries this engine version when its scanner is switched off on purpose.
 const SWITCHED_OFF = 'switched-off';
 
-const SCAN_LABELS = { scanning: 'Tarıyor', ready: 'Hazır', stopped: 'Durdu', not_ready: 'Hazır değil', switched_off: 'Bilerek kapalı', none: 'Kapalı' };
-const READ_LABELS = { ready: 'Bağlı', reading: 'Okuyor', offline: 'Bağlantı kesildi', switched_off: 'Bilerek kapalı', none: 'Kurulu değil', unknown: 'Bilinmiyor' };
+const SCAN_LABELS = { starting: 'Başlıyor', scanning: 'Tarıyor', ready: 'Hazır', stopped: 'Durdu', not_ready: 'Hazır değil', switched_off: 'Bilerek kapalı', none: 'Kapalı' };
+const READ_LABELS = { connecting: 'Bağlanıyor', ready: 'Bağlı', reading: 'Okuyor', offline: 'Bağlantı kesildi', switched_off: 'Bilerek kapalı', none: 'Kurulu değil', unknown: 'Bilinmiyor' };
 const GOOD_STATES = new Set(['scanning', 'ready', 'reading']);
 const BAD_STATES = new Set(['stopped', 'not_ready', 'offline']);
 
@@ -137,8 +139,8 @@ function readScanState(runner, now) {
     return runner.scanning ? 'scanning' : 'ready';
 }
 
-/** Merges scanners and readers by name into the PCs worth showing. */
-function readOfficePcs(status, now) {
+/** Merges scanners and readers by name into the PCs worth showing. `isStarting` names services started a moment ago. */
+function readOfficePcs(status, now, isStarting) {
     const runners = new Map((status.runners || []).map((runner) => [runner.runner_id, runner]));
     const readers = new Map((status.readers || []).map((reader) => [reader.name, reader]));
     const controls = new Map((status.controls || []).map((control) => [control.name, control]));
@@ -150,9 +152,13 @@ function readOfficePcs(status, now) {
             .sort((left, right) => Date.parse(right) - Date.parse(left))[0] || null;
         // A scanner that was closed on purpose sends nothing more; a heartbeat after that report means it was opened again.
         const isScanOff = reported?.scanner?.state === 'off' && !(Date.parse(runner?.seen_at) > Date.parse(control.reported_at));
-        const scan = isScanOff ? 'switched_off' : readScanState(runner, now);
+        const seenScan = isScanOff ? 'switched_off' : readScanState(runner, now);
+        const isScanUnseen = !isScanOff && ['stopped', 'switched_off', 'none'].includes(seenScan);
+        const scan = isScanUnseen && isStarting(id, 'scanner') ? 'starting' : seenScan;
         const link = reader?.state || (status.readers ? 'none' : 'unknown');
-        const read = reported?.reader?.state === 'off' && link === 'offline' ? 'switched_off' : link;
+        let read = link;
+        if (link === 'offline' && reported?.reader?.state === 'off') read = 'switched_off';
+        else if (link === 'offline' && isStarting(id, 'reader')) read = 'connecting';
         const isReading = read === 'ready' || read === 'reading';
         const isActive = isReading || control?.connected || runner?.scanning || readAge(runner?.seen_at, now) <= CONTACT_LIMIT_MS;
         const isKept = Boolean(officeNumber) && (isReading || readAge(lastContact, now) <= OFFICE_PC_KEPT_MS);
@@ -180,8 +186,12 @@ function describeEngineProblem(pc) {
 }
 
 /** What to do about a problem: press the button when the PC can be reached from here, otherwise go to it. */
-function readAdvice(pc, firstCheck) {
-    if (pc.control?.connected) return 'Ayrıntılar bölümünde Başlat\'a basın.';
+function readAdvice(pc, firstCheck, services) {
+    if (pc.control?.connected) {
+        // A program that runs without its link offers no Başlat, and Başlat would leave it as it is.
+        const isRunning = services.some((name) => pc.control.report?.services[name]?.state === 'running');
+        return `Ayrıntılar bölümünde ${isRunning ? 'Kapat\'a, sonra Başlat\'a' : 'Başlat\'a'} basın.`;
+    }
     return pc.control ? 'Bilgisayarın açık ve internete bağlı olduğunu kontrol edin.' : `${firstCheck} ofis panelini kontrol edin.`;
 }
 
@@ -194,22 +204,22 @@ function readPcProblem(pc, pcs) {
     const sentences = [];
     if (isStopped && pc.isReaderLost) {
         labels.push('bağlantı yok');
-        sentences.push(`Belge tarama ve okuma durdu. ${readAdvice(pc, 'Bilgisayarı açın; açıksa')}`);
+        sentences.push(`Belge tarama ve okuma durdu. ${readAdvice(pc, 'Bilgisayarı açın; açıksa', ['scanner', 'reader'])}`);
     } else {
         if (isStopped) {
             labels.push('belge taraması durdu');
-            sentences.push(`Belge taraması durdu. ${readAdvice(pc, pc.isReading ? 'Bilgisayar açık;' : 'Bilgisayarı açın; açıksa')}`);
+            sentences.push(`Belge taraması durdu. ${readAdvice(pc, pc.isReading ? 'Bilgisayar açık;' : 'Bilgisayarı açın; açıksa', ['scanner'])}`);
         } else if (pc.scan === 'not_ready') {
             const problem = describeEngineProblem(pc);
             labels.push(problem);
-            sentences.push(`${problem[0].toLocaleUpperCase('tr')}${problem.slice(1)}; bu bilgisayar tarama yapmıyor. ${readAdvice(pc, 'İnterneti ve')}`);
+            sentences.push(`${problem[0].toLocaleUpperCase('tr')}${problem.slice(1)}; bu bilgisayar tarama yapmıyor. ${readAdvice(pc, 'İnterneti ve', ['scanner'])}`);
         } else if (pc.canScan && pc.signatureAge > SIGNATURE_WARNING_AGE_MS) {
             labels.push('Virüs veritabanı 2 günden eski');
-            sentences.push(`Virüs veritabanı 2 günden eski; güncelleme gecikiyor, tarama sürüyor. ${readAdvice(pc, 'İnterneti ve')}`);
+            sentences.push(`Virüs veritabanı 2 günden eski; güncelleme gecikiyor, tarama sürüyor. ${readAdvice(pc, 'İnterneti ve', ['scanner'])}`);
         }
         if (pc.isReaderLost) {
             labels.push('belge okuma bağlantısı kesildi');
-            sentences.push(`Belge okuma bağlantısı kesildi${pc.canScan ? '; bu bilgisayarda tarama sürüyor' : ''}. ${readAdvice(pc, 'Bilgisayarı ve')}`);
+            sentences.push(`Belge okuma bağlantısı kesildi${pc.canScan ? '; bu bilgisayarda tarama sürüyor' : ''}. ${readAdvice(pc, 'Bilgisayarı ve', ['reader'])}`);
         }
     }
     if (labels.length === 0) return null;
@@ -383,8 +393,8 @@ export function initializeScannerManager(root, api = createScannerApi()) {
         if (hasControls) {
             const others = pcs.filter((other) => other !== pc);
             card.append(heading, officeControls.draw(pc, pc.control, { canControl,
-                knownLabels: { scanner: { text: SCAN_LABELS[pc.scan], isGood: GOOD_STATES.has(pc.scan) },
-                    reader: { text: READ_LABELS[pc.read], isGood: GOOD_STATES.has(pc.read) } },
+                knownLabels: { scanner: { text: SCAN_LABELS[pc.scan], isGood: GOOD_STATES.has(pc.scan), isStarting: pc.scan === 'starting' },
+                    reader: { text: READ_LABELS[pc.read], isGood: GOOD_STATES.has(pc.read), isStarting: pc.read === 'connecting' } },
                 isLast: (service) => service === 'scanner' ? !others.some((other) => other.canScan)
                     : service === 'reader' && !others.some((other) => other.isReading) }));
             for (const [label, value] of listVersionFacts(pc.control, formatScanDate)) addFact(label, value);
@@ -408,7 +418,7 @@ export function initializeScannerManager(root, api = createScannerApi()) {
         const backlog = (status.jobs || [])
             .filter((item) => ['queued', 'leased'].includes(item.status))
             .reduce((total, item) => total + item.count, 0);
-        const pcs = readOfficePcs(status, now);
+        const pcs = readOfficePcs(status, now, officeControls.isStarting);
         const problems = pcs.map((pc) => readPcProblem(pc, pcs));
         const warningItems = problems.filter(Boolean);
         const hostSummary = readHostSummary(status, pcs);
@@ -420,7 +430,12 @@ export function initializeScannerManager(root, api = createScannerApi()) {
             : ((status.jobs || []).find((item) => item.status === 'failed')?.count ?? failedJobs.length);
         const sampleNotice = failedTotal > failedJobs.length ? ` (ilk ${failedJobs.length} kayıt gösteriliyor)` : '';
 
-        if (isOffline) {
+        const isScanStarting = pcs.some((pc) => pc.scan === 'starting');
+
+        if (isOffline && isScanStarting) {
+            badge.className = 'staff-scanner-badge badge-warning';
+            badge.textContent = '⏳ Belge taraması başlıyor';
+        } else if (isOffline) {
             badge.className = 'staff-scanner-badge badge-danger';
             badge.textContent = '⚠️ Tarama Servisi Çevrimdışı';
         } else if (warningItems.length > 0) {
@@ -548,7 +563,8 @@ export function initializeScannerManager(root, api = createScannerApi()) {
             detailsBody.append(cleanText);
         }
 
-        schedulePoll(backlog > 0 ? QUEUED_POLL_INTERVAL_MS : IDLE_POLL_INTERVAL_MS);
+        const isWaiting = isScanStarting || pcs.some((pc) => pc.read === 'connecting');
+        schedulePoll(isWaiting ? STARTING_POLL_INTERVAL_MS : backlog > 0 ? QUEUED_POLL_INTERVAL_MS : IDLE_POLL_INTERVAL_MS);
     }
 
     let pollTimer = null;
