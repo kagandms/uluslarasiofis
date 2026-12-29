@@ -6,8 +6,8 @@ export const CONTROL_STATES = Object.freeze(['running', 'starting', 'problem', '
 export const CONTROL_REASONS = Object.freeze(['auth_rejected', 'dns_failed', 'connection_failed', 'timeout', 'tls_failed', 'rate_limited',
     'lease_expired', 'local_file_error', 'signature_update_failed', 'signature_stale', 'engine_unavailable', 'no_contact',
     'printer_not_ready', 'restarting', 'program_failed', 'not_installed', 'secret_missing', 'antivirus_missing', 'other']);
-/** What a PC answers after it looked at its own processes. */
-export const CONTROL_OUTCOMES = Object.freeze(['done', 'failed', 'absent']);
+/** What a PC answers after it looked at its own processes. `pending`: its start loop runs but the program was not seen yet. */
+export const CONTROL_OUTCOMES = Object.freeze(['done', 'pending', 'failed', 'absent']);
 /** What the portal hears. `unknown`: the PC got the command but its answer never came. */
 export const CONTROL_RESULTS = Object.freeze([...CONTROL_OUTCOMES, 'offline', 'busy', 'unknown']);
 const UPDATES = ['none', 'available', 'unknown'];

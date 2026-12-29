@@ -5,10 +5,11 @@ import ctypes
 import json
 import os
 import re
+import shutil
 import subprocess
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -26,6 +27,7 @@ NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 # A restarted program needs this long before its log can show that it works again.
 SETTLING_TIME = timedelta(seconds=90)
+START_ATTEMPTS = 15
 
 RUNNING, WARNING, STOPPED, OFF, STARTING = 'running', 'warning', 'stopped', 'off', 'starting'
 
@@ -46,19 +48,27 @@ class Service:
     worker: str
     log: Path
     start: tuple[str, ...]
+    # While this file exists the service is off on purpose: its loop ends and --ensure leaves it alone.
+    off_marker: str = ''
 
 
 SERVICES = (
     Service('scanner', 'Belge tarama', 'topkapiscanner.vbs', r'scanner\runner.py', STATE_DIR / 'scanner.log',
-        ('schtasks', '/Run', '/TN', 'TopkapiScanner')),
+        ('schtasks', '/Run', '/TN', 'TopkapiScanner'), 'scanner-off'),
     Service('printer', 'Yazdırma', 'topkapiprintagent.vbs', 'run_production_agent.py',
-        PRINT_AGENT_DIR / 'scripts/print_agent/agent_production.log', ('wscript.exe', str(PRINT_AGENT_STARTUP))),
+        PRINT_AGENT_DIR / 'scripts/print_agent/agent_production.log', ('wscript.exe', str(PRINT_AGENT_STARTUP)), 'printer-off'),
 )
 
 # The instant reading link. It counts as switched on once its secret file exists; the file itself is never opened here.
 READER_SCRIPT = Path(__file__).resolve().parents[1] / 'scanner/TopkapiOkuma.vbs'
 READER = Service('ocr', 'Belge okuma', 'topkapiokuma.vbs', 'ocr_link.py', STATE_DIR / 'ocr-link.log',
-    ('wscript.exe', str(READER_SCRIPT)))
+    ('wscript.exe', str(READER_SCRIPT)), 'reader-off')
+
+# The listener for the staff screen (office_agent.py). setup-office-control.ps1 makes the marker that switches it on.
+CONTROL_SCRIPT = Path(__file__).resolve().parent / 'TopkapiYonetim.vbs'
+CONTROL = Service('control', 'Yönetim', 'topkapiyonetim.vbs', 'office_agent.py', STATE_DIR / 'office-agent.log',
+    ('wscript.exe', str(CONTROL_SCRIPT)))
+CONTROL_MARKER = 'office-control'
 
 
 def has_print_agent() -> bool:
@@ -72,8 +82,19 @@ def list_services(state_dir: Path = STATE_DIR) -> tuple[Service, ...]:
 
 
 def is_switched_off(service: Service, state_dir: Path = STATE_DIR) -> bool:
-    """setup-office-pc.ps1 -Scanner Off leaves this marker; only -Scanner On may start the scanner again."""
-    return service.key == 'scanner' and (state_dir / 'scanner-off').exists()
+    """The staff screen and `setup-office-pc.ps1 -Scanner Off` leave the same marker; only their "on" removes it."""
+    return bool(service.off_marker) and (state_dir / service.off_marker).exists()
+
+
+def find_missing_part(service: Service, state_dir: Path = STATE_DIR) -> str:
+    """Name what keeps the scanner from ever starting here, or return an empty text."""
+    if service.key != 'scanner':
+        return ''
+    if not (state_dir / 'scanner.secret').exists():
+        return 'secret_missing'
+    folder = Path(os.environ.get('ProgramFiles') or 'C:/Program Files') / 'ClamAV'
+    has_programs = all(shutil.which(name) or (folder / f'{name}.exe').exists() for name in ('clamscan', 'freshclam'))
+    return '' if has_programs else 'antivirus_missing'
 
 
 # Names people see, by technical id; keep in step with OFFICE_PC_NAMES in src/staff/scanner-manager.js.
@@ -115,6 +136,10 @@ class Status:
     state: str
     text: str
     detail: str = ''
+    # For the staff screen: a fixed code instead of a sentence, the last finished work and today's count.
+    reason: str = field(default='', compare=False)
+    last: datetime | None = field(default=None, compare=False)
+    today: int | None = field(default=None, compare=False)
 
 
 def run_hidden(command: tuple[str, ...], timeout: int = 30) -> subprocess.CompletedProcess[str]:
@@ -181,30 +206,32 @@ def join_facts(*facts: str) -> str:
 
 def describe_scanner(lines: list[str], now: datetime) -> Status:
     """Turn the newest scanner log lines into one sentence; a warning counts only until something succeeds after it."""
-    last_scan, problem = '', ''
+    last_scan, problem, code, last = '', '', '', None
     for line in lines:
         moment = parse_time(line)
         if moment is None:
             continue
         result = re.search(r'scan_result_recorded outcome=(\w+)', line)
         if result:
+            last = moment
             last_scan = f'Son tarama {format_when(moment, now)}: {SCAN_RESULTS.get(result[1], result[1])}'
         if result or 'signature_update_complete' in line:
             problem = ''
         elif re.search(r'runner_iteration_failed|signature_update_failed|engine_health_degraded|runner_stopped', line):
             reason = re.search(r'reason=(\w+)', line)
             text = REASONS.get(reason[1], reason[1]) if reason else 'sebep yazılmamış'
+            code = reason[1] if reason and reason[1] in REASONS else 'other'
             if 'signature_update_failed' in line:
-                text = 'virüs imzası güncellenemedi'
+                text, code = 'virüs imzası güncellenemedi', 'signature_update_failed'
             elif 'signature_stale' in line:
-                text = 'virüs imzaları eski'
+                text, code = 'virüs imzaları eski', 'signature_stale'
             elif 'engine_unavailable' in line:
-                text = 'virüs tarama programı açılamadı'
+                text, code = 'virüs tarama programı açılamadı', 'engine_unavailable'
             problem = text if now - moment <= SCANNER_WARNING_WINDOW else ''
-    if problem:
-        return Status(WARNING, f'Sorun var: {problem}', last_scan)
     today = count_today(lines, r'scan_result_recorded outcome=(clean|unsafe)', now)
-    return Status(RUNNING, 'Çalışıyor', join_facts(last_scan, f'Bugün {today} belge' if today else ''))
+    if problem:
+        return Status(WARNING, f'Sorun var: {problem}', last_scan, code, last, today)
+    return Status(RUNNING, 'Çalışıyor', join_facts(last_scan, f'Bugün {today} belge' if today else ''), '', last, today)
 
 
 def describe_printer(lines: list[str], now: datetime) -> Status:
@@ -215,22 +242,23 @@ def describe_printer(lines: list[str], now: datetime) -> Status:
             continue
         detail = f'Son bağlantı {format_when(moment, now)}'
         if now - moment > PRINT_HEARTBEAT_LIMIT:
-            return Status(WARNING, 'Sorun var: portala bağlanamıyor', detail)
+            return Status(WARNING, 'Sorun var: portala bağlanamıyor', detail, 'no_contact')
         if 'health=ready' not in line:
-            return Status(WARNING, 'Sorun var: yazıcı hazır değil (kapalı, kâğıt veya ağ)', detail)
+            return Status(WARNING, 'Sorun var: yazıcı hazır değil (kapalı, kâğıt veya ağ)', detail, 'printer_not_ready')
         return Status(RUNNING, 'Çalışıyor', detail)
-    return Status(WARNING, 'Sorun var: portala henüz bağlanmadı')
+    return Status(WARNING, 'Sorun var: portala henüz bağlanmadı', reason='no_contact')
 
 
 def describe_reader(lines: list[str], now: datetime) -> Status:
     """The link writes a line whenever it connects or fails, so the newest of those is its present state."""
-    status, last_read = Status(STARTING, 'Hazırlanıyor'), ''
+    status, last_read, last = Status(STARTING, 'Hazırlanıyor'), '', None
     for line in lines:
         moment = parse_time(line)
         if moment is None:
             continue
         reason = re.search(r'reason=(\w+)', line)
         if 'read_ok' in line:
+            last = moment
             seconds = re.search(r'seconds=(\d+\.\d)', line)
             last_read = f'Son okuma {format_when(moment, now)}' + (f' ({seconds[1].replace(".", ",")} sn)' if seconds else '')
             # A page can only arrive over a working connection; the connection line itself may be out of the log's tail.
@@ -241,11 +269,11 @@ def describe_reader(lines: list[str], now: datetime) -> Status:
             status = Status(RUNNING, 'Çalışıyor')
         elif reason and 'link_failed' in line:
             text = 'portal okuma şifresini reddetti' if reason[1] == 'auth_rejected' else REASONS.get(reason[1], reason[1])
-            status = Status(WARNING, f'Sorun var: {text}')
+            status = Status(WARNING, f'Sorun var: {text}', reason=reason[1] if reason[1] in REASONS else 'other')
         elif reason and 'link_stopped' in line:
-            status = Status(WARNING, f'Sorun var: program açılamadı ({reason[1]})')
+            status = Status(WARNING, f'Sorun var: program açılamadı ({reason[1]})', reason='program_failed')
     today = count_today(lines, r'read_ok', now) if status.state == RUNNING else None
-    return Status(status.state, status.text, join_facts(last_read, f'Bugün {today} sayfa' if today else ''))
+    return replace(status, detail=join_facts(last_read, f'Bugün {today} sayfa' if today else ''), last=last, today=today)
 
 
 DESCRIBERS = {'scanner': describe_scanner, 'printer': describe_printer, 'ocr': describe_reader}
@@ -255,9 +283,11 @@ def read_service(service: Service, processes: list[Process], now: datetime, stat
     if find_workers(service, processes):
         return DESCRIBERS[service.key](read_log_tail(service.log), now)
     if is_switched_off(service, state_dir):
-        return Status(OFF, 'Bilerek kapalı', 'Açmak için: setup-office-pc.ps1 -Scanner On')
+        has_control = (state_dir / CONTROL_MARKER).exists()
+        return Status(OFF, 'Bilerek kapalı', 'Yetkili ekranındaki Başlat ile açılır' if has_control
+            else 'Açmak için: setup-office-pc.ps1 -Scanner On')
     if find_supervisors(service, processes):
-        return Status(WARNING, 'Kapandı, kendiliğinden yeniden açılıyor')
+        return Status(WARNING, 'Kapandı, kendiliğinden yeniden açılıyor', reason='restarting')
     return Status(STOPPED, 'Durdu', 'Program çalışmıyor. Yeniden başlatın.')
 
 
@@ -359,16 +389,8 @@ def wait_until(check: Callable[[], bool], sleep: Callable[[float], None], attemp
     return False
 
 
-def restart(
-    service: Service,
-    processes: Callable[[], list[Process]] = list_processes,
-    sleep: Callable[[float], None] = time.sleep,
-    state_dir: Path = STATE_DIR,
-) -> None:
-    """Stop exactly this service (supervisor first, so it cannot respawn), check that it is gone, then start it once."""
-    if is_switched_off(service, state_dir):
-        raise RuntimeError('switched_off')
-
+def stop(service: Service, processes: Callable[[], list[Process]] = list_processes, sleep: Callable[[float], None] = time.sleep) -> None:
+    """End exactly this service, its supervisor first so it cannot respawn; raises RuntimeError unless it is seen gone."""
     def is_gone() -> bool:
         now = processes()
         return not find_supervisors(service, now) and not find_workers(service, now)
@@ -378,9 +400,58 @@ def restart(
         run_hidden(('taskkill', '/PID', str(item.pid), '/T', '/F'))
     if not wait_until(is_gone, sleep):
         raise RuntimeError('stop_failed')
+
+
+def restart(
+    service: Service,
+    processes: Callable[[], list[Process]] = list_processes,
+    sleep: Callable[[float], None] = time.sleep,
+    state_dir: Path = STATE_DIR,
+) -> None:
+    """Stop exactly this service (supervisor first, so it cannot respawn), check that it is gone, then start it once."""
+    if is_switched_off(service, state_dir):
+        raise RuntimeError('switched_off')
+    stop(service, processes, sleep)
     start(service)
     if not wait_until(lambda: bool(find_supervisors(service, processes())), sleep):
         raise RuntimeError('start_failed')
+
+
+def turn_off(service: Service, processes: Callable[[], list[Process]] = list_processes,
+        sleep: Callable[[float], None] = time.sleep, state_dir: Path = STATE_DIR) -> None:
+    """Switch a service off until someone switches it on. Returns only after its processes are gone."""
+    # The marker comes first, so neither --ensure nor a restart can bring the service back in between.
+    (state_dir / service.off_marker).touch()
+    stop(service, processes, sleep)
+
+
+def turn_on(service: Service, processes: Callable[[], list[Process]] = list_processes, sleep: Callable[[float], None] = time.sleep,
+        state_dir: Path = STATE_DIR, now: Callable[[], datetime] = datetime.now) -> bool:
+    """Switch a service on; a healthy one is left alone and a faulty one is restarted.
+
+    Returns True once its program was seen running twice, False while only its loop runs (the first signature download takes
+    minutes). Raises RuntimeError when nothing started.
+    """
+    (state_dir / service.off_marker).unlink(missing_ok=True)
+    current = processes()
+    if find_workers(service, current):
+        if read_service(service, current, now(), state_dir).state != WARNING:
+            return True
+        restart(service, processes, sleep, state_dir)
+    elif not find_supervisors(service, current):
+        start(service)
+
+    def is_running() -> bool:
+        return bool(find_workers(service, processes()))
+
+    # A program that ends at once is started again by its loop, so one look is not enough.
+    if wait_until(is_running, sleep, START_ATTEMPTS):
+        sleep(3)
+        if is_running():
+            return True
+    if not find_supervisors(service, processes()):
+        raise RuntimeError('start_failed')
+    return False
 
 
 def start_missing(processes: list[Process], state_dir: Path = STATE_DIR) -> list[str]:
@@ -389,7 +460,8 @@ def start_missing(processes: list[Process], state_dir: Path = STATE_DIR) -> list
     One failed start does not keep the others down; it raises RuntimeError after all were tried.
     """
     started, failed = [], []
-    for service in list_services(state_dir):
+    listener = (CONTROL,) if (state_dir / CONTROL_MARKER).exists() else ()
+    for service in (*list_services(state_dir), *listener):
         if is_switched_off(service, state_dir):
             continue
         if not find_supervisors(service, processes) and not find_workers(service, processes):
