@@ -79,7 +79,7 @@ test('both pages are read one after the other and their fields are put together'
         status: 'filled', source: 'photo',
         fields: { first_name: 'AYLİN', last_name: 'ÖRNEK', passport_number: 'N12345678', student_email: 'ornek@example.com', student_number: '27012345678' }
     });
-    assert.deepEqual(stages, [['received'], ['granted', { waitSeconds: 3, estimateSeconds: 30 }], ['page', { page: 1 }], ['page', { page: 2 }], ['writing']]);
+    assert.deepEqual(stages, [['received'], ['granted', { waitSeconds: 3, pageSeconds: 9, estimateSeconds: 30, pageCount: 2 }], ['page', { page: 1 }], ['page', { page: 2 }], ['writing']]);
     for (const { options } of browser.requests) assert.equal(options.credentials, 'same-origin');
     assert.equal(browser.requests[1].options.headers['Content-Type'], 'image/jpeg');
     assert.deepEqual(browser.decodeOptions[0], { imageOrientation: 'from-image' });

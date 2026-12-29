@@ -65,7 +65,8 @@ function readImageDimensions(bytes) {
     return null;
 }
 
-async function readFileDimensions(file) {
+/** Pixel size from the file header, before any EXIF rotation; null when it is unknown. */
+export async function readFileDimensions(file) {
     try {
         if (typeof file.slice !== 'function') return null;
         const head = file.slice(0, 65536);
@@ -141,7 +142,8 @@ async function openWithImageElement(file, document, signal) {
     }
 }
 
-async function decodePhoto(file, longEdge, document, signal) {
+/** Decodes a photo upright, no larger than about `longEdge` where the browser can do that. */
+export async function decodePhoto(file, longEdge, document, signal) {
     return (await openWithBitmap(file, longEdge)) || openWithImageElement(file, document, signal);
 }
 

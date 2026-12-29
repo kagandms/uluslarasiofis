@@ -694,7 +694,9 @@ test('photos are read on the office PC and fill step 1 like a PDF, with a reques
     };
     await page.uploadPhotos(4);
 
-    assert.deepEqual(bubbles, [1, 2].map((number) => [TR.bubbleReadingPage.replace('{page}', number), TR.estimateSeconds.replace('{seconds}', 20)]));
+    // Page 1 was answered at once, so the rest is expected to be quick too.
+    assert.deepEqual(bubbles, [[1, 20], [2, 3]].map(([number, seconds]) => [
+        TR.bubbleReadingPage.replace('{page}', number), TR.estimateSeconds.replace('{seconds}', seconds)]));
     assert.deepEqual(server.reads, ['POST ', 'POST /r1/pages/1', 'POST /r1/pages/2']);
     assert.equal(page.find('.residence-prefill-summary').textContent,
         TR.summarySome.replace('{total}', 9).replace('{filled}', 8).replace('{missing}', 1));

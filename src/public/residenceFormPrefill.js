@@ -24,6 +24,8 @@ const WIDE_STAGE_PX = 600;
 
 // A shorter wait is not worth a message about the queue.
 const QUEUE_NOTICE_MS = 5000;
+// "Almost done" is only true for a moment; then the student hears that it takes longer.
+const ALMOST_DONE_MS = 8000;
 
 const READ_STAGES = ['opening', 'reading', 'writing'];
 const STAGE_BUBBLES = ['bubbleOpening', 'bubbleReading', 'bubbleWriting'];
@@ -111,6 +113,11 @@ function detectTouchDevice(view) {
     return Boolean(view?.matchMedia?.('(pointer: coarse)')?.matches);
 }
 
+async function openPhotoCropOnDevice(document, options) {
+    const { openPhotoCrop } = await import('./photoCropDialog.js');
+    return openPhotoCrop(document, options);
+}
+
 async function checkPhotoOnDevice(file, options) {
     const { checkPhotoQuality } = await import('./photoQualityCheck.js');
     return checkPhotoQuality(file, options);
@@ -160,17 +167,41 @@ function queuePhotoChecks(session, photos, checkPhoto, document, ready) {
     }
 }
 
+/** Seconds still shown at this moment; 0 when the expected time is over. */
+function readCountdown({ from, startedAt, endsAt }, now) {
+    return Math.max(0, Math.ceil(from * (endsAt - now) / (endsAt - startedAt)));
+}
+
+/**
+ * The pages done so far tell how long the rest takes. The number never goes up: when the rest needs longer, it counts down
+ * more slowly. Once the time was over it is not promised again.
+ */
+function adjustCountdown(scan, now) {
+    const { countdown, grantedAt, page, pageCount, pageMs, waitMs } = scan;
+    const shown = readCountdown(countdown, now);
+    if (shown === 0) {
+        scan.isLate = true;
+        return;
+    }
+    // The wait in the queue may have been shorter than expected, so a page never counts as almost nothing.
+    const measuredMs = Math.max(pageMs / 4, (now - grantedAt - waitMs) / (page - 1));
+    const leftMs = measuredMs * (pageCount - page + 1);
+    scan.countdown = { from: Math.min(shown, Math.ceil(leftMs / 1000)), startedAt: now, endsAt: now + leftMs };
+}
+
 /** Keeps where the read is. `scan` exists while the office PC reads pictures; its times are moments of the session's clock. */
-function noteProgress(read, stage, { page, waitSeconds, estimateSeconds } = {}, now) {
-    if (stage === 'received') read.scan = { startedAt: now, page: 0, waitUntil: null, slowAt: null, estimateSeconds: null };
+function noteProgress(read, stage, { page, waitSeconds, pageSeconds, estimateSeconds, pageCount } = {}, now) {
+    if (stage === 'received') read.scan = { startedAt: now, page: 0, waitUntil: null, countdown: null, isLate: false };
     else if (stage === 'granted') {
         Object.assign(read.scan, {
             waitUntil: waitSeconds * 1000 >= QUEUE_NOTICE_MS ? now + waitSeconds * 1000 : null,
-            slowAt: now + estimateSeconds * 1000,
-            estimateSeconds
+            grantedAt: now, waitMs: waitSeconds * 1000, pageMs: pageSeconds * 1000, pageCount,
+            countdown: { from: estimateSeconds, startedAt: now, endsAt: now + estimateSeconds * 1000 }
         });
-    } else if (stage === 'page') read.scan.page = page;
-    else read.stage = Math.max(read.stage, READ_STAGES.indexOf(stage));
+    } else if (stage === 'page') {
+        read.scan.page = page;
+        if (page > 1) adjustCountdown(read.scan, now);
+    } else read.stage = Math.max(read.stage, READ_STAGES.indexOf(stage));
 }
 
 /** The read belongs to the session, not to the view, so it goes on while another language is mounted. */
@@ -212,6 +243,17 @@ function cancelRead(session) {
     read?.controller.abort();
 }
 
+/** The line below the bar while pictures are read: a number that goes down every second, never below 1. */
+function describeEstimate({ countdown, isLate, page, pageCount }, now) {
+    if (!countdown) return { key: '', seconds: 0, nextAt: null };
+    const { from, startedAt, endsAt } = countdown;
+    const seconds = readCountdown(countdown, now);
+    if (isLate) return { key: 'estimateSlow', seconds, nextAt: null };
+    if (seconds > 0) return { key: 'estimateSeconds', seconds, nextAt: endsAt - (seconds - 1) * (endsAt - startedAt) / from };
+    const isAlmostDone = page === pageCount && now < endsAt + ALMOST_DONE_MS;
+    return { key: isAlmostDone ? 'estimateAlmost' : 'estimateSlow', seconds, nextAt: isAlmostDone ? endsAt + ALMOST_DONE_MS : null };
+}
+
 /** The same as `describeRead`, while pictures are read: phase 'received', 'queue', 'page' or 'writing'. */
 function describeScan({ read, minimumWaitMs }, now) {
     const { scan, settledAt } = read;
@@ -221,14 +263,15 @@ function describeScan({ read, minimumWaitMs }, now) {
         // The last step takes no time of its own; it stays long enough to be read.
         const shownFrom = Math.max(isFilled ? settledAt + stepMs : settledAt, scan.startedAt + stepMs * 2);
         if (now >= shownFrom) return { phase: 'settled', nextAt: shownFrom + stepMs * 2 };
-        return { phase: isFilled ? 'writing' : 'received', isSlow: false, nextAt: shownFrom };
+        return { phase: isFilled ? 'writing' : 'received', estimate: null, nextAt: shownFrom };
     }
     const receivedUntil = scan.startedAt + stepMs;
     const isWaiting = scan.page < 2 && scan.waitUntil !== null && now < scan.waitUntil;
-    const moments = [receivedUntil, scan.waitUntil, scan.slowAt].filter((moment) => moment !== null && moment > now);
+    const estimate = describeEstimate(scan, now);
+    const moments = [receivedUntil, scan.waitUntil, estimate.nextAt].filter((moment) => moment !== null && moment > now);
     return {
         phase: now < receivedUntil || (scan.page === 0 && !isWaiting) ? 'received' : isWaiting ? 'queue' : 'page',
-        isSlow: scan.slowAt !== null && now >= scan.slowAt,
+        estimate,
         nextAt: moments.length ? Math.min(...moments) : null
     };
 }
@@ -273,11 +316,12 @@ function describeRead(session, now) {
  * @param {() => void} [options.onBack] Offers a way back to the details; given only when step 1 was open before.
  * @param {(file: File, options: { document: Document, signal: AbortSignal }) => Promise<{ isBlurred?: boolean }|'blurred'|null>} [options.checkPhoto]
  *   Looks at a new photo; by default `checkPhotoQuality`, on the device.
+ * @param {typeof openPhotoCropOnDevice} [options.openCrop] Opens the crop screen, see `openPhotoCrop`.
  * @param {boolean} [options.isTouchDevice] Offers the camera; detected when omitted.
  * @param {() => number} [options.now] Running clock in milliseconds.
  * @returns {{ destroy: () => void }}
  */
-export function mountResidenceFormIntake(root, { locale, session, readForm, readPhotos, checkPhoto = checkPhotoOnDevice, onComplete, listDifferences = () => [], onBack = null, isTouchDevice, now = Date.now }) {
+export function mountResidenceFormIntake(root, { locale, session, readForm, readPhotos, checkPhoto = checkPhotoOnDevice, openCrop = openPhotoCropOnDevice, onComplete, listDifferences = () => [], onBack = null, isTouchDevice, now = Date.now }) {
     const document = root.ownerDocument;
     const view = document.defaultView;
     const messages = getResidenceFormPrefillMessages(locale);
@@ -291,6 +335,8 @@ export function mountResidenceFormIntake(root, { locale, session, readForm, read
     let isOver = false;
     let shownScreen = null;
     let backButton = null;
+    let cropScreen = null;
+    let isCropping = false;
 
     const container = createElement(document, 'section', 'residence-intake');
     applyLanguage(container, locale);
@@ -426,13 +472,14 @@ export function mountResidenceFormIntake(root, { locale, session, readForm, read
         const image = createElement(document, 'img', 'residence-intake-page-photo');
         image.alt = format(messages.photoAlt, { page });
         image.src = readPhotoUrl(photo);
+        const crop = createActionButton(document, 'crop-photo', messages.cropAction);
         const replace = createActionButton(document, 'replace-photo', photo.isFromCamera ? messages.retakePhoto : messages.replacePhoto);
         const remove = createActionButton(document, 'remove-photo', messages.removePhoto);
-        for (const button of [replace, remove]) {
+        for (const button of [crop, replace, remove]) {
             button.dataset.index = String(index);
             button.setAttribute('aria-label', `${button.textContent}: ${label.textContent}`);
         }
-        slot.append(label, image, replace, remove);
+        slot.append(label, image, crop, replace, remove);
         if (photo.warning && !photo.isWarningDismissed) addPhotoWarning(slot, index);
         return slot;
     }
@@ -537,7 +584,7 @@ export function mountResidenceFormIntake(root, { locale, session, readForm, read
     }
 
     /** The office PC reads the pictures; every line says what is going on at this moment. */
-    function showScan({ phase, isSlow }) {
+    function showScan({ phase, estimate }) {
         const { source, scan } = session.read;
         const isPhoto = source === 'photo';
         const views = {
@@ -550,8 +597,8 @@ export function mountResidenceFormIntake(root, { locale, session, readForm, read
         showWaiting({
             title: phase === 'received' && isPhoto ? 'photosReceivedTitle' : 'readingTitle',
             ...views[phase],
-            values: { page: scan.page, seconds: scan.estimateSeconds },
-            estimate: phase === 'writing' || scan.estimateSeconds === null ? '' : isSlow ? 'estimateSlow' : 'estimateSeconds'
+            values: { page: scan.page, seconds: estimate?.seconds },
+            estimate: estimate?.key ?? ''
         });
     }
 
@@ -667,7 +714,7 @@ export function mountResidenceFormIntake(root, { locale, session, readForm, read
     function addPhotos(files, kind) {
         const isTooLarge = files.some((file) => file.size > MAX_PHOTO_MB * BYTES_PER_MB);
         const added = files.filter((file) => file.size <= MAX_PHOTO_MB * BYTES_PER_MB)
-            .map((file) => ({ file, isFromCamera: kind === 'camera', warning: null, isWarningDismissed: false }));
+            .map((file) => ({ file, original: file, crop: null, isFromCamera: kind === 'camera', warning: null, isWarningDismissed: false }));
         const candidates = [...added];
         const replacedIndex = session.photos.indexOf(replacedPhoto);
         if (replacedIndex >= 0) session.photos.splice(replacedIndex, added.length ? 1 : 0, ...added.splice(0, 1));
@@ -698,6 +745,43 @@ export function mountResidenceFormIntake(root, { locale, session, readForm, read
         replacedPhoto = null;
     }
 
+    /** From here on the cropped photo is the photo: it is checked, read and stored. The original stays for another crop. */
+    async function cropPhoto(photo) {
+        if (isCropping) return;
+        isCropping = true;
+        let answer = null;
+        try {
+            const opened = await openCrop(document, { locale, page: session.photos.indexOf(photo) + 1, file: photo.original, crop: photo.crop });
+            if (isOver || session.read || !session.photos.includes(photo)) {
+                opened.close();
+                return;
+            }
+            cropScreen = opened;
+            answer = await opened.result;
+        } catch {
+            if (!isOver && session.photos.includes(photo) && !session.read) showError('cropFailed');
+            return;
+        } finally {
+            isCropping = false;
+            cropScreen = null;
+        }
+        const index = session.photos.indexOf(photo);
+        if (isOver || session.read || index < 0) return;
+        const findButton = () => screen.querySelectorAll('[data-action="crop-photo"]')[index];
+        if (!answer) {
+            findButton()?.focus({ preventScroll: true });
+            return;
+        }
+        const cropped = { ...photo, ...answer, warning: null, isWarningDismissed: false };
+        session.photos[index] = cropped;
+        stopUnwantedPhotoCheck(session);
+        screen.querySelectorAll('.residence-intake-page')[index].replaceWith(createPhotoSlot(index));
+        releasePhotoUrls((shown) => session.photos.includes(shown));
+        findButton().focus({ preventScroll: true });
+        photoNotice.textContent = messages.cropDone;
+        queuePhotoChecks(session, [cropped], checkPhoto, document, Promise.resolve());
+    }
+
     function pick(kind, photo = null) {
         replacedPhoto = photo;
         inputs[kind].click();
@@ -718,6 +802,7 @@ export function mountResidenceFormIntake(root, { locale, session, readForm, read
         'choose-pdf': () => pick('pdf'),
         'choose-camera': () => pick('camera'),
         'choose-gallery': () => pick('gallery'),
+        'crop-photo': (button) => void cropPhoto(session.photos[Number(button.dataset.index)]),
         'replace-photo'(button) {
             const photo = session.photos[Number(button.dataset.index)];
             pick(photo.isFromCamera ? 'camera' : 'gallery', photo);
@@ -776,6 +861,12 @@ export function mountResidenceFormIntake(root, { locale, session, readForm, read
         handleFiles(files, input.dataset.intakeInput);
     }
 
+    // Timers sleep in a hidden tab; the clock went on.
+    function handleReturn() {
+        if (!document.hidden) updateWaiting();
+    }
+
+    document.addEventListener('visibilitychange', handleReturn);
     container.addEventListener('click', handleClick);
     container.addEventListener('change', handleChange);
 
@@ -794,6 +885,8 @@ export function mountResidenceFormIntake(root, { locale, session, readForm, read
         destroy() {
             isOver = true;
             view.clearTimeout(timer);
+            cropScreen?.close();
+            document.removeEventListener('visibilitychange', handleReturn);
             container.removeEventListener('click', handleClick);
             container.removeEventListener('change', handleChange);
             releasePhotoUrls();

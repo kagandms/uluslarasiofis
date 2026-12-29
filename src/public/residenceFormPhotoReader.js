@@ -238,7 +238,7 @@ function mergePages(entries) {
  * @param {Document} options.document
  * @param {AbortSignal} [options.signal] Cancels the read, here and on the office PC.
  * @param {(stage: 'received'|'granted'|'page'|'writing', details?: object) => void} [options.onProgress]
- *   'granted' comes with `{ waitSeconds, estimateSeconds }`, 'page' with `{ page }`.
+ *   'granted' comes with `{ waitSeconds, pageSeconds, estimateSeconds, pageCount }`, 'page' with `{ page }`.
  * @param {() => Promise<object>} [options.loadPdfJs]
  * @param {(source: object, cells: object, options: { signal: AbortSignal, document: Document }) => Promise<object>} [options.checkCells]
  * @param {number} [options.limitMs] Time that is left of the 45 seconds.
@@ -327,7 +327,7 @@ export async function readResidenceFormPhotos(files, {
         const pageNumbers = files.length === 1 && files[0].type.startsWith('image/') ? [1] : PAGE_NUMBERS;
         const { waitSeconds, pageSeconds, estimateSeconds } = describeTime(grant, pageNumbers.length);
         if (Date.now() + (waitSeconds + pageSeconds) * 1000 >= deadline) return { status: 'unavailable' };
-        onProgress('granted', { waitSeconds, estimateSeconds });
+        onProgress('granted', { waitSeconds, pageSeconds, estimateSeconds, pageCount: pageNumbers.length });
 
         let isComplete = true;
         for (const page of pageNumbers) {

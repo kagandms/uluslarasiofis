@@ -37,6 +37,8 @@ function createIntake(context, {
     photoCheckLimitMs,
     isMotionReduced = false,
     checkPhoto = () => ({ isBlurred: false }),
+    openCrop,
+    readPhotos,
     now
 } = {}) {
     const dom = new JSDOM('<!doctype html><html><body><div id="mount"></div></body></html>', { url: 'https://portal.test/' });
@@ -57,7 +59,7 @@ function createIntake(context, {
     const completions = [];
     const readForm = (file, options) => new Promise((resolve, reject) => reads.push({ file, ...options, resolve, reject }));
     const mount = (nextLocale = locale) => mountResidenceFormIntake(root, {
-        locale: nextLocale, session, readForm, checkPhoto, onComplete: (result) => completions.push(result), isTouchDevice, now
+        locale: nextLocale, session, readForm, readPhotos, checkPhoto, openCrop, onComplete: (result) => completions.push(result), isTouchDevice, now
     });
     const intake = { window, document: window.document, root, session, reads, completions, urls, mount };
     intake.controller = mount();
@@ -95,7 +97,8 @@ test('every language has the same messages with the same placeholders', () => {
 });
 
 test('every message is used and every used message exists', async () => {
-    const source = await readFile(new URL('../src/public/residenceFormPrefill.js', import.meta.url), 'utf8');
+    const source = (await Promise.all(['residenceFormPrefill', 'photoCropDialog']
+        .map((name) => readFile(new URL(`../src/public/${name}.js`, import.meta.url), 'utf8')))).join('\n');
     const built = /^addPages(One|Two|Many)$/u;
     for (const key of Object.keys(TR)) {
         assert.ok(built.test(key) || new RegExp(`\\b${key}\\b`, 'u').test(source), `unused message: ${key}`);
@@ -247,6 +250,134 @@ test('a read that takes longer than estimated says so', (context) => {
     intake.session.onReadChange();
     assert.equal(intake.find('.residence-intake-estimate').textContent, TR.estimateSlow);
     assert.equal(intake.find('[data-action="cancel"]').textContent, TR.cancelAction);
+});
+
+test('the time counts down every second, follows the real speed and never goes up', (context) => {
+    let clock = 0;
+    let report;
+    const intake = createIntake(context, { now: () => clock, readPhotos: (files, { onProgress }) => new Promise(() => { report = onProgress; }) });
+    const start = (page1, details = {}) => {
+        intake.choose('gallery', intake.photo('1.jpg'), intake.photo('2.jpg'));
+        intake.click('finish-photos');
+        clock = 0;
+        report('received');
+        report('granted', { waitSeconds: 0, pageSeconds: 9, estimateSeconds: 20, pageCount: 2, ...details });
+        report('page', { page: 1 });
+        clock = page1;
+    };
+    const read = (at) => {
+        clock = at;
+        intake.session.onReadChange();
+        const text = intake.find('.residence-intake-estimate').textContent;
+        return text === TR.estimateAlmost ? 'almost' : text === TR.estimateSlow ? 'slow' : Number(text.match(/\d+/u)[0]);
+    };
+    const stop = () => intake.click('cancel');
+
+    start(0);
+    assert.deepEqual([0, 1000, 2500, 5000].map(read), [20, 19, 18, 15]);
+    // Faster than expected: page 2 needs 5 seconds like page 1.
+    report('page', { page: 2 });
+    assert.deepEqual([5000, 6000, 9500, 10_000, 17_900, 18_000, 60_000].map(read), [5, 4, 1, 'almost', 'almost', 'slow', 'slow']);
+    stop();
+
+    // Slower than expected: the number does not rise, it goes down more slowly.
+    start(16_000);
+    assert.equal(read(16_000), 4);
+    report('page', { page: 2 });
+    assert.deepEqual([16_000, 20_100, 24_100, 28_100, 31_900, 32_000].map(read), [4, 3, 2, 1, 1, 'almost']);
+    stop();
+
+    // Page 1 alone took longer than everything was meant to: nothing is almost done, also not on page 2.
+    start(0);
+    assert.equal(read(20_000), 'slow');
+    clock = 25_000;
+    report('page', { page: 2 });
+    assert.deepEqual([25_000, 30_000].map(read), ['slow', 'slow']);
+    stop();
+
+    // A wait that was shorter than expected gives no absurd time.
+    start(0, { waitSeconds: 12, estimateSeconds: 30 });
+    assert.equal(read(4000), 26);
+    report('page', { page: 2 });
+    assert.equal(read(4000), 3);
+    assert.equal(intake.find('.residence-intake-estimate').closest('[aria-live], [role="status"]'), null, 'a screen reader is not told every second');
+});
+
+test('a tab that comes back shows the right time at once', (context) => {
+    let clock = 0;
+    let report;
+    const intake = createIntake(context, { now: () => clock, readPhotos: (files, { onProgress }) => new Promise(() => { report = onProgress; }) });
+    intake.choose('gallery', intake.photo('1.jpg'), intake.photo('2.jpg'));
+    intake.click('finish-photos');
+    report('received');
+    report('granted', { waitSeconds: 0, pageSeconds: 9, estimateSeconds: 20, pageCount: 2 });
+    clock = 12_000;
+    Object.defineProperty(intake.document, 'hidden', { value: false });
+    intake.document.dispatchEvent(new intake.window.Event('visibilitychange'));
+    assert.equal(intake.find('.residence-intake-estimate').textContent, TR.estimateSeconds.replace('{seconds}', 8));
+});
+
+test('a cropped photo is checked again and is the one that is read; the original stays for the next crop', async (context) => {
+    const crops = [];
+    const checked = [];
+    const openCrop = async (document, options) => {
+        let settleCrop;
+        const crop = { options, isClosed: false, result: new Promise((resolve) => { settleCrop = resolve; }) };
+        crop.answer = (answer) => { settleCrop(answer); return settle(); };
+        crop.close = () => { crop.isClosed = true; settleCrop(null); };
+        crops.push(crop);
+        return crop;
+    };
+    const intake = createIntake(context, { openCrop, checkPhoto: (file) => { checked.push(file.name); return { isBlurred: file.name === '1.jpg' }; } });
+    const [first, second] = [intake.photo('1.jpg'), intake.photo('2.jpg')];
+    intake.choose('gallery', first, second);
+    await settle();
+    assert.equal(intake.root.querySelectorAll('.has-warning').length, 1);
+    assert.equal(intake.root.querySelectorAll('[data-action="crop-photo"]').length, 2);
+    assert.match(intake.find('[data-action="crop-photo"]').getAttribute('aria-label'), /Kırp.*1\. sayfa/u);
+
+    intake.click('crop-photo');
+    intake.click('crop-photo', 1);
+    await settle();
+    assert.equal(crops.length, 1, 'one crop screen at a time');
+    assert.deepEqual([crops[0].options.page, crops[0].options.file, crops[0].options.crop], [1, first, null]);
+    const area = { turns: 0, x: 0.1, y: 0.1, width: 0.8, height: 0.8 };
+    const cropped = intake.photo('1-kirpik.jpg');
+    await crops[0].answer({ file: cropped, crop: area });
+    assert.deepEqual(checked, ['1.jpg', '2.jpg', '1-kirpik.jpg']);
+    assert.equal(intake.root.querySelectorAll('.has-warning').length, 0, 'the warning was about the old picture');
+    assert.equal(intake.document.activeElement, intake.find('[data-action="crop-photo"]'));
+    assert.equal(intake.urls.size, 2);
+
+    intake.click('crop-photo');
+    await settle();
+    assert.deepEqual([crops[1].options.file, crops[1].options.crop], [first, area]);
+    await crops[1].answer(null);
+    assert.equal(intake.session.photos[0].file, cropped, 'cancel changes nothing');
+
+    intake.click('finish-photos');
+    await waitFor('the end', () => intake.completions.length === 1);
+    assert.deepEqual(intake.completions[0].files, [cropped, second]);
+});
+
+test('a crop screen closes with the view and a failed one says so', async (context) => {
+    let shouldFail = true;
+    let isClosed = false;
+    const openCrop = async () => {
+        if (shouldFail) throw new Error('offline');
+        return { result: new Promise(() => {}), close: () => { isClosed = true; } };
+    };
+    const intake = createIntake(context, { openCrop });
+    intake.choose('camera', intake.photo());
+    intake.click('crop-photo');
+    await settle();
+    assert.equal(intake.alertText(), TR.cropFailed);
+    assert.equal(intake.pagesFilled(), 1);
+    shouldFail = false;
+    intake.click('crop-photo');
+    await settle();
+    intake.controller.destroy();
+    assert.equal(isClosed, true);
 });
 
 test('cancel stops the read, ignores its late answer and allows another file', async (context) => {
