@@ -1,7 +1,7 @@
 # Switches on the listener that lets the staff screen start and stop this PC's services. ASCII only. Safe to run again.
 #   .\scripts\office_panel\setup-office-control.ps1            checks everything, then switches it on
 #   .\scripts\office_panel\setup-office-control.ps1 -GeriAl    switches it off again; services go back to how they ran before
-# It knows only PCs prepared by setup-office-pc.ps1. On any other layout it stops before changing anything.
+# It knows only PCs prepared by setup-office-pc.ps1 (the first PC has setup-office-control-first-pc.ps1). On any other layout it stops before changing anything.
 # It installs nothing, changes no task and never opens a secret file.
 param([switch]$GeriAl)
 

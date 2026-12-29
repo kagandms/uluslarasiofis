@@ -32,11 +32,38 @@ Son açık tarama veya okuma ikinci bir onay ister. Bir belge yazdırılırken y
 
    Beklenen: `SONUC: BAGLANDI`. Betik tanımadığı bir düzen görürse hiçbir şeyi değiştirmeden durur.
 3. Portal. Eski aktarıcıyla da açılır; o zaman düğme görünmez.
-4. Gri Dell PC. Düzeni farklı olduğu için betik orada bilerek durur; önce salt okunur döküm, sonra ayrı bir adım gerekir.
+4. Gri Dell PC, kendi betiğiyle (aşağıda). `setup-office-control.ps1` orada bilerek durur.
 
 Yeni veritabanı değişikliği, şifre veya Worker ayarı yoktur. ThinkPad'de tarama, tarama şifresi gelene kadar "Kurulu değil" görünür.
 
-Geri alma (bilgisayarda): aynı betik `-GeriAl` ile. Yalnız dinleyici kapanır; portaldan başlatılmış hizmetler çalışmayı sürdürür. Portaldan kapatılmış okuma varsa yeniden açılır; tarayıcının seçimi değişmez.
+Geri alma (ThinkPad): aynı betik `-GeriAl` ile. Yalnız dinleyici kapanır; portaldan başlatılmış hizmetler çalışmayı sürdürür. Portaldan kapatılmış okuma varsa yeniden açılır; tarayıcının seçimi değişmez.
+
+## Gri Dell PC
+
+Tarama ve yazdırma orada elle kurulmuştur; tarama ayrı, okuma ile panel ayrı klasörden çalışır. `scripts/office_panel/setup-office-control-first-pc.ps1` yalnız bu düzeni tanır. Hiçbir hizmeti durdurmaz veya yeniden başlatmaz.
+
+| Parça | Geçişten sonra |
+| --- | --- |
+| Panel, 5 dakikalık kontrol, okuma, dinleyici | Aynı klasör, `production` sürümü. Eski dal eski sürümde bekler. |
+| Tarama | Aynı klasör, aynı sürüm. Yalnız başlatıcısının döngü satırı `scanner-off` dosyasına uyar. |
+| Yazdırma | Aynı program. Yalnız başlatıcısının döngü satırı `printer-off` dosyasına uyar. |
+| Görevler, kısayol, şifre dosyaları | Değişmez. |
+
+Taramanın sürümü bilerek yükseltilmez: yönetim için gerekmez ve çalışan tarayıcının kodunu altından değiştirirdi.
+
+Önce masaüstündeki ofis paneli penceresi kapatılır. Sonra normal PowerShell'de (`<PANEL_KLASORU>`: `TopkapiOfisBekcisi` görevinin kullandığı klasör):
+
+```powershell
+$r = '<PANEL_KLASORU>'
+$b = "$env:USERPROFILE\.uluslarasiofis-scanner\yonetim-gecisi.ps1"
+git -C $r fetch origin production
+cmd /c "git -C $r show origin/production:scripts/office_panel/setup-office-control-first-pc.ps1 > `"$b`""
+powershell -ExecutionPolicy Bypass -File $b -Denetle
+```
+
+`SONUC: GECISE HAZIR` çıkarsa aynı betik `-Denetle` olmadan çalıştırılır; beklenen `SONUC: BAGLANDI`. Yarıda kalırsa hizmetler çalışmaya devam eder ve aynı komut yeniden çalıştırılabilir. Sonraki güncellemeler de bu satırlarla yapılır.
+
+Geri alma: `powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.uluslarasiofis-scanner\yonetim-gecisi.ps1" -GeriAl`. Başlatıcılar ve klasör sürümü eski hâline döner, portaldan kapatılmış hizmetler 5 dakika içinde açılır. Yedekler `yonetim-yedek-<tarih>` klasöründe kalır.
 
 ## Kullanım tahmini (iki bilgisayar, günlük)
 
@@ -57,4 +84,4 @@ Ayrıca: dinleyiciyi sonlandır (10 saniyede dönmeli), ağı kes ("Ulaşılamı
 
 ## Testler
 
-`node --test test/officeControl.test.js test/staffOfficePcControl.test.js test/officePcControls.test.js test/officeControlSetup.test.js` ve `python -B -m unittest discover -s test/office_panel`. Gerçek dinleyiciyi yerel aktarıcıyla denemek için: `node test/simulations/office-control-client.mjs <python>`.
+`node --test test/officeControl.test.js test/staffOfficePcControl.test.js test/officePcControls.test.js test/officeControlSetup.test.js test/officeControlFirstPc.test.js` ve `python -B -m unittest discover -s test/office_panel`. Gerçek dinleyiciyi yerel aktarıcıyla denemek için: `node test/simulations/office-control-client.mjs <python>`.
