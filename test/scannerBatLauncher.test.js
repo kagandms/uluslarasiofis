@@ -108,6 +108,18 @@ test('run-scanner.bat lowers the priority only with the marker and skips the fir
   assert.match(batContent, /if not "%~1"=="--announce-off" if not exist "%SCANNER_DATABASE_DIR%\\daily\.cvd"/);
 });
 
+test('run-scanner.bat passes on how the program ended, so a failed --announce-off or --update is seen', () => {
+  // cmd /c returns the result of the last command; without the explicit exit that was the IF, which always succeeds.
+  assert.match(batContent, /runner\.py %\*\n(::[^\n]*\n)?set "SCANNER_EXIT=%ERRORLEVEL%"\nif "%~1"=="" pause\nexit \/b %SCANNER_EXIT%\s*$/);
+  const setup = readScript('setup-office-pc.ps1');
+  assert.match(setup, /--announce-off < NUL'\n\s+\$AnnounceExit = \$LASTEXITCODE/);
+});
+
+test('run-scanner.bat uses clamd only with its marker file', () => {
+  assert.equal(batContent.match(/SCANNER_CLAMD/g).length, 1);
+  assert.ok(batLines.includes('if exist "%SCANNER_STATE_DIR%\\scanner-clamd" set "SCANNER_CLAMD=clamd"'));
+});
+
 test('TopkapiScanner.vbs obeys the off marker, runs hidden and keeps the log bounded', () => {
   const vbs = readScript('TopkapiScanner.vbs');
   assert.match(vbs, /^[\x00-\x7f]*$/);

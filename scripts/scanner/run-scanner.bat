@@ -73,6 +73,9 @@ if exist "%SCANNER_STATE_DIR%\ocr-enabled" (
     set "SCANNER_OCR_PYTHON=%SCANNER_STATE_DIR%\ocr-venv\Scripts\python.exe"
 )
 
+:: Optional fast scanning: clamd keeps the signatures in memory, about 1 GB. Used only where the marker file exists
+if exist "%SCANNER_STATE_DIR%\scanner-clamd" set "SCANNER_CLAMD=clamd"
+
 :: Generate freshclam.conf if not present
 if not exist "%SCANNER_STATE_DIR%\freshclam.conf" (
     (
@@ -100,4 +103,7 @@ set "SCANNER_START="
 if exist "%SCANNER_STATE_DIR%\scanner-low-priority" set "SCANNER_START=start "" /b /wait /belownormal"
 
 %SCANNER_START% python scripts\scanner\runner.py %*
+:: Without an explicit exit cmd returns the result of the IF below, so a failed action would look successful
+set "SCANNER_EXIT=%ERRORLEVEL%"
 if "%~1"=="" pause
+exit /b %SCANNER_EXIT%

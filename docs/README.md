@@ -31,6 +31,7 @@
 - [Missing-document WhatsApp message and application speed-up plan (2026-12-08)](plans/2026-12-08-eksik-evrak-whatsapp-ve-basvuru-hizlandirma-plani.md) — approved, unimplemented plan against `ce10e24`: staff WhatsApp missing-document message with Göç-send block and reminders, 4-step application wizard, bulk drag-and-drop with document type recognition. Every part is demonstrated locally before release.
 - [Local OCR on the office PC (2026-12-24)](office-local-ocr.md) — optional, off by default; setup, release order and how to turn it off.
 - [Instant reading on the office PC](office-ocr-link.md) — `/api/ocr` answered by the office PC, the portal's only reader; live since 2026-12-25.
+- [Fast scanning with clamd](hizli-tarama.md) — optional, one PC only, off by default; not released yet (2026-12-29).
 - [Office PC panel](office-panel.md) — one window for scanning, printing and local OCR status and restart; not installed yet.
 - [Managing the office PCs from the staff screen](bilgisayar-yonetimi.md) — start and stop scanning, reading and printing with the management PIN; not released yet (2026-12-29).
 - [Cloudflare Containers scanner plan (2026-12-07)](cloudflare-container-scanner-plan-2026-12-07.md) — deferred, unimplemented plan to remove the office PC dependency.

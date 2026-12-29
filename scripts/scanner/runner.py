@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from clamd_engine import ClamdEngine
 from ocr_client import OcrClient
 from ocr_engine import ENGINE_ID as OCR_ENGINE_ID
 from scanner_config import ScannerConfig, load_config
@@ -32,8 +33,12 @@ SIGNATURE_UPDATE_INTERVAL_SECONDS = 7200
 MAX_PENDING_OCR = 20
 MAX_OCR_TEXT_CHARS = 40_000
 
+# Local office hours, Monday to Friday, in which a PC with clamd asks as often when idle as right after a job.
+OFFICE_HOURS = range(8, 18)
+
 # Budget note for the owner: the Cloudflare free plan allows ~100k Worker requests/day;
 # idle polling every 10 s = 8,640 claim requests + ~1,440 heartbeats per day.
+# With clamd: at most 12,000 (10 h at 3 s) + 5,040 (14 h at 10 s) claims + 1,440 heartbeats on a working day.
 
 @dataclass(frozen=True)
 class JobEvidence:
@@ -95,7 +100,7 @@ def clean_crash_residue(temporary_root: Path) -> None:
             shutil.rmtree(job_directory)
 
 
-def execute_job(config: ScannerConfig, transport: ScannerTransport, job: ScanJob) -> JobEvidence:
+def execute_job(config: ScannerConfig, transport: ScannerTransport, job: ScanJob, clamd: ClamdEngine | None = None) -> JobEvidence:
     """Download, scan and validate one job; always remove private temporary files."""
     health = read_engine_health(config)
     if health.health != 'ready':
@@ -110,7 +115,7 @@ def execute_job(config: ScannerConfig, transport: ScannerTransport, job: ScanJob
         descriptor = os.open(document_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         with os.fdopen(descriptor, 'wb') as document_file:
             document_file.write(download.content)
-        verdict = scan_document(config, document_path)
+        verdict = clamd.scan(config, document_path, health) if clamd else scan_document(config, document_path)
         invalid_code = validate_document(document_path, job.media_type) if verdict.outcome == 'clean' else None
         if invalid_code:
             LOGGER.warning('validation_failed code=%s', invalid_code)
@@ -144,6 +149,7 @@ def run_once(
     send_heartbeat: bool = True,
     on_heartbeat: Callable[[], None] | None = None,
     on_clean: Callable[[ScanJob, Download], None] | None = None,
+    clamd: ClamdEngine | None = None,
 ) -> bool:
     """Heartbeat (when due) then claim at most one job; degraded engines never claim fresh work."""
     health = read_engine_health(config)
@@ -153,13 +159,16 @@ def run_once(
             on_heartbeat()
     if health.health != 'ready':
         return False
+    if clamd is not None:
+        # Loading takes seconds, so it happens here and never while a job's lease is running.
+        clamd.prepare(config, health)
     claim: dict[str, object] = {'runner_id': config.runner_id}
     if config.application_ids:
         claim['application_ids'] = list(config.application_ids)
     job = parse_job(transport.request('claim', claim))
     if job is None:
         return False
-    evidence = execute_job(config, transport, job)
+    evidence = execute_job(config, transport, job, **({'clamd': clamd} if clamd is not None else {}))
     transport.request(f'jobs/{job.id}/result', make_result(job, evidence), job.lease_token)
     LOGGER.info('scan_result_recorded outcome=%s code=%s', evidence.verdict.outcome, evidence.verdict.code)
     if on_clean is not None and evidence.verdict.outcome == 'clean' and evidence.download is not None:
@@ -182,8 +191,14 @@ def run_ocr(config: ScannerConfig, transport: ScannerTransport, ocr: OcrClient, 
         LOGGER.warning('ocr_failed code=not_recorded reason=%s', describe_failure(error))
 
 
-def _select_poll_seconds(config: ScannerConfig, last_job_at: float | None, now: float) -> int:
+def is_office_time(moment: datetime) -> bool:
+    return moment.weekday() < 5 and moment.hour in OFFICE_HOURS
+
+
+def _select_poll_seconds(config: ScannerConfig, last_job_at: float | None, now: float, is_fast: bool = False) -> int:
     """Return active polling cadence while within active_window_seconds of the last job, else idle."""
+    if is_fast:
+        return min(config.active_poll_seconds, config.idle_poll_seconds)
     if last_job_at is not None and (now - last_job_at) < config.active_window_seconds:
         return config.active_poll_seconds
     return config.idle_poll_seconds
@@ -196,6 +211,8 @@ def run_loop(
     clock: Callable[[], float] | None = None,
     stop_event: threading.Event | None = None,
     ocr: OcrClient | None = None,
+    clamd: ClamdEngine | None = None,
+    local_time: Callable[[], datetime] = datetime.now,
 ) -> None:
     """Poll durable jobs at concurrency one; network loss leaves authority in D1 until retry."""
     now_fn = time.monotonic if clock is None else clock
@@ -221,6 +238,8 @@ def run_loop(
                         mark_heartbeat()
                     event.wait(60)
                     continue
+                if clamd is not None:
+                    clamd.allow_new_attempts()
             clean_crash_residue(config.state_directory / 'tmp')
             heartbeat_due = last_heartbeat is None or (now_fn() - last_heartbeat) >= HEARTBEAT_INTERVAL_SECONDS
             has_job = run_once(
@@ -228,6 +247,7 @@ def run_loop(
                 transport,
                 send_heartbeat=heartbeat_due,
                 on_heartbeat=mark_heartbeat,
+                **({'clamd': clamd} if clamd is not None else {}),
                 **({'on_clean': lambda job, download: pending_ocr.append((job, download))} if ocr is not None else {}),
             )
             if has_job:
@@ -236,7 +256,8 @@ def run_loop(
             if ocr is not None and pending_ocr:
                 run_ocr(config, transport, ocr, *pending_ocr.popleft())
                 continue
-            event.wait(_select_poll_seconds(config, last_job_at, now_fn()))
+            is_fast = clamd is not None and clamd.is_ready() and is_office_time(local_time())
+            event.wait(_select_poll_seconds(config, last_job_at, now_fn(), is_fast))
         except Exception as error:
             LOGGER.warning('runner_iteration_failed; lease_retry_remains_in_D1 reason=%s', describe_failure(error))
             event.wait(_select_poll_seconds(config, last_job_at, now_fn()))
@@ -270,9 +291,15 @@ def run_selected_action(config: ScannerConfig, options: argparse.Namespace) -> i
         run_once(config, transport)
         return 0
     ocr = OcrClient(config.ocr_python, config.state_directory / 'ocr-models') if config.ocr_python else None
+    clamd = ClamdEngine(config.clamd, config.state_directory / 'clamd') if config.clamd else None
+    if clamd is None:
+        # What a killed runner left behind before clamd was switched off.
+        shutil.rmtree(config.state_directory / 'clamd', ignore_errors=True)
     try:
-        run_loop(config, transport, ocr=ocr)
+        run_loop(config, transport, ocr=ocr, clamd=clamd)
     finally:
+        if clamd is not None:
+            clamd.stop()
         if ocr is not None:
             ocr.close()
     return 0

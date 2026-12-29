@@ -12,6 +12,18 @@ from scanner_config import ScannerConfig
 LOGGER = logging.getLogger(__name__)
 POLICY_VERSION = 'clamav-full-v1'
 MAX_BYTES = 10 * 1024 * 1024
+# The whole scan policy: each clamscan flag beside the clamd setting that means the same. Both engines are configured only from here.
+POLICY = (
+    ('--official-db-only=yes', 'OfficialDatabaseOnly yes'), ('--disable-cache', 'DisableCache yes'),
+    ('--scan-pdf=yes', 'ScanPDF yes'), ('--scan-image=yes', 'ScanImage yes'),
+    ('--alert-exceeds-max=yes', 'AlertExceedsMax yes'), ('--alert-encrypted=yes', 'AlertEncrypted yes'),
+    ('--alert-broken=yes', 'AlertBrokenExecutables yes'), ('--alert-broken-media=yes', 'AlertBrokenMedia yes'),
+    ('--max-filesize=11M', 'MaxFileSize 11M'), ('--max-scansize=100M', 'MaxScanSize 100M'),
+    ('--max-files=1000', 'MaxFiles 1000'), ('--max-recursion=16', 'MaxRecursion 16'), ('--max-scantime=0', 'MaxScanTime 0'),
+    ('--max-embeddedpe=100M', 'MaxEmbeddedPE 100M'), ('--max-htmlnormalize=100M', 'MaxHTMLNormalize 100M'),
+    ('--max-htmlnotags=100M', 'MaxHTMLNoTags 100M'), ('--max-scriptnormalize=100M', 'MaxScriptNormalize 100M'),
+    ('--pcre-max-filesize=100M', 'PCREMaxFileSize 100M'), ('--bytecode-timeout=60000', 'BytecodeTimeout 60000'),
+)
 
 @dataclass(frozen=True)
 class Signature:
@@ -92,11 +104,7 @@ def build_scan_command(config: ScannerConfig, document_path: Path) -> list[str]:
     """Build an explicit fail-closed policy with soft timeouts disabled and a parent wall timeout."""
     return [config.clamscan, f'--database={config.database_directory}',
         f'--cvdcertsdir={config.certificates_directory}', f'--tempdir={document_path.parent}',
-        '--official-db-only=yes', '--disable-cache', '--scan-pdf=yes', '--scan-image=yes',
-        '--alert-exceeds-max=yes', '--alert-encrypted=yes', '--alert-broken=yes', '--alert-broken-media=yes',
-        '--max-filesize=11M', '--max-scansize=100M', '--max-files=1000', '--max-recursion=16',
-        '--max-scantime=0', '--max-embeddedpe=100M', '--max-htmlnormalize=100M', '--max-htmlnotags=100M',
-        '--max-scriptnormalize=100M', '--pcre-max-filesize=100M', '--bytecode-timeout=60000', str(document_path)]
+        *(flag for flag, _ in POLICY), str(document_path)]
 
 
 def scan_document(config: ScannerConfig, document_path: Path) -> ScanVerdict:

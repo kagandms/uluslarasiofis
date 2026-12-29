@@ -212,6 +212,56 @@ class RunnerPollingLoopTests(unittest.TestCase):
             # Immediately polls again at 14.0 after finishing the job at 14.0.
             self.assertEqual(claim_times, [0.0, 10.0, 14.0, 17.0, 20.0, 23.0, 26.0])
 
+    def test_a_ready_clamd_shortens_the_idle_wait_in_office_hours_only(self) -> None:
+        class FakeClamd:
+            def __init__(self, is_ready: bool) -> None:
+                self.ready, self.calls = is_ready, []
+
+            def is_ready(self) -> bool:
+                return self.ready
+
+            def prepare(self, *_: object) -> None:
+                self.calls.append('prepare')
+
+            def allow_new_attempts(self) -> None:
+                self.calls.append('new_signatures')
+
+        # 2026-12-28 is a Monday.
+        for moment, is_ready, seconds in ((datetime(2026, 12, 28, 8, 0), True, 3), (datetime(2027, 1, 1, 17, 59), True, 3), (datetime(2026, 12, 28, 18, 0), True, 10),
+                (datetime(2026, 12, 28, 7, 59), True, 10), (datetime(2027, 1, 2, 12, 0), True, 10), (datetime(2026, 12, 28, 12, 0), False, 10)):
+            with self.subTest(moment=moment, is_ready=is_ready), tempfile.TemporaryDirectory() as directory:
+                clock, clamd = FakeClock(0.0), FakeClamd(is_ready)
+                stop_event, transport = FakeStopEvent(clock, max_waits=2), FakeTransport(clock)
+                with (patch('runner.update_signatures', return_value=True), patch('runner.read_engine_health', return_value=make_ready_health())):
+                    run_loop(make_test_config(Path(directory)), transport, clock=clock, stop_event=stop_event, clamd=clamd, local_time=lambda: moment)
+                self.assertEqual(stop_event.waits, [seconds, seconds])
+                self.assertEqual(clamd.calls, ['new_signatures', 'prepare', 'prepare'])
+
+    def test_a_job_is_scanned_by_clamd_and_reports_the_checked_signature(self) -> None:
+        from runner import execute_job, make_result
+        from scanner_job import parse_job
+        ready, seen = make_ready_health(), []
+
+        class FakeClamd:
+            def scan(self, _config: object, path: Path, health: EngineHealth) -> ScanVerdict:
+                seen.append((path.read_bytes(), health))
+                return ScanVerdict('clean', 'scanned', True)
+
+        class FakeDownload:
+            def download(self, _job: object) -> Download:
+                return Download(b'pdf', 'b' * 64, 'etag-1')
+        with tempfile.TemporaryDirectory() as directory:
+            config = make_test_config(Path(directory))
+            (Path(directory) / 'tmp').mkdir()
+            job = parse_job({'job': make_fake_job()})
+            for after, outcome in ((ready, 'clean'), (EngineHealth('ready', '1.5.4', Signature('28142', ready.signature.updated_at)), 'failed')):
+                with (patch('runner.read_engine_health', side_effect=[ready, after]), patch('runner.validate_document', return_value=None),
+                        patch('runner.scan_document', side_effect=AssertionError('clamscan is not needed'))):
+                    evidence = execute_job(config, FakeDownload(), job, FakeClamd())
+                self.assertEqual(evidence.verdict.outcome, outcome)
+                self.assertEqual(make_result(job, evidence)['signature_version'], '28141')
+        self.assertEqual(seen, [(b'pdf', ready)] * 2)
+
     def test_zero_active_window_uses_idle_interval(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             config = make_test_config(

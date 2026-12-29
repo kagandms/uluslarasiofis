@@ -26,6 +26,7 @@ class ScannerConfig:
     active_window_seconds: int = 180
     max_signature_age_seconds: int = 604800
     ocr_python: Path | None = None
+    clamd: str | None = None
 
 
 def _read_bounded_int(
@@ -95,4 +96,5 @@ def load_config(settings: Mapping[str, str]) -> ScannerConfig:
         settings.get('SCANNER_CLAMSCAN', 'clamscan'),
         settings.get('SCANNER_FRESHCLAM', 'freshclam'), state / 'freshclam.conf', settings.get('SCANNER_CA_FILE'), timeout,
         application_ids, idle_poll, active_poll, active_window, max_signature_age,
-        Path(settings['SCANNER_OCR_PYTHON']) if settings.get('SCANNER_OCR_PYTHON') else None)
+        Path(settings['SCANNER_OCR_PYTHON']) if settings.get('SCANNER_OCR_PYTHON') else None,
+        settings.get('SCANNER_CLAMD') or None)
