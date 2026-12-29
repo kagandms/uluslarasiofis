@@ -2189,13 +2189,15 @@ body.dark-mode .staff-login-card img {
     display: none;
 }
 
-.office-pc-dialog label {
+.office-pc-dialog form label {
     display: grid;
     gap: 0.35rem;
+    color: inherit;
+    font-size: 1rem;
     font-weight: 600;
 }
 
-.office-pc-dialog input {
+.office-pc-dialog form input {
     box-sizing: border-box;
     width: 100%;
     min-height: 2.75rem;

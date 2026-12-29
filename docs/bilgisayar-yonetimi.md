@@ -17,7 +17,7 @@ Yetkili ekranı → portal → aktarıcı `goc-okuma` (`/control`) → bilgisaya
 
 ## Kim kullanır
 
-`admin` başlatır ve kapatır, `reviewer` yalnız görür. Yetkili şifresi her seferinde yeniden sorulur; yanlış denemeler girişteki sınırlara sayılır. Kayıt (`audit_events`, `office_pc.*`) kişiyi değil, ortak hesabı ve saati gösterir. Ayrı bir şifre istenirse değişecek tek yer `confirmStaffPassword` işlevidir.
+`admin` başlatır ve kapatır, `reviewer` yalnız görür. Her basışta yönetim şifresi sorulur; bu, Çalışma Saatleri'ndeki şifredir ve giriş şifresi değildir. İkisi aynı deneme sınırını paylaşır: 15 dakikada 5 yanlış. Şifre yanlışsa komut gönderilmez; şifre kayda, günlüğe ve tarayıcıya yazılmaz. Kayıt (`audit_events`, `office_pc.*`) kişiyi değil, ortak hesabı ve saati gösterir.
 
 Son açık tarama veya okuma ikinci bir onay ister. Bir belge yazdırılırken yazdırma kapatılmaz.
 

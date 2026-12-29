@@ -1,3 +1,5 @@
+import { renderPinField, takePin } from './timesheet/dialogShell.js';
+
 const TITLES = { scanner: 'Belge tarama', reader: 'Belge okuma', printer: 'Yazdırma' };
 const STATE_LABELS = { running: 'Çalışıyor', starting: 'Başlıyor', problem: 'Sorun var', stopped: 'Durdu', off: 'Bilerek kapalı', absent: 'Kurulu değil' };
 /** One plain sentence for every code in src/shared/officeControl.js. */
@@ -67,7 +69,7 @@ export function listVersionFacts({ report }, formatDate) {
 }
 
 /**
- * Draws the service rows of one PC and runs the password dialog. State that must survive a redraw (messages, a running
+ * Draws the service rows of one PC and runs the PIN dialog. State that must survive a redraw (messages, a running
  * command) is kept here, because the staff page rebuilds its cards on every refresh.
  * @param {{document: Document, send?: Function, reload: () => Promise<void>}} options
  */
@@ -157,18 +159,17 @@ export function createOfficePcControls({ document, send = sendOfficePcCommand, r
         const dialog = make('dialog', 'office-pc-dialog');
         const form = make('form');
         form.noValidate = true;
+        form.autocomplete = 'off';
         const title = make('h3', '', `${pc.name}: ${TITLES[service].toLocaleLowerCase('tr')} ${isStop ? 'kapatılsın mı?' : 'başlatılsın mı?'}`);
         title.id = 'office-pc-dialog-title';
         dialog.setAttribute('aria-labelledby', title.id);
         const text = make('p', '', isStop ? `${STOP_TEXTS[service]} Siz Başlat'a basana kadar kapalı kalır.` : 'Bilgisayar programı açıp sonucu bildirecek.');
         const warning = make('p', 'office-pc-dialog-warning');
-        const field = make('label', '', 'Yetkili şifresi');
-        const password = make('input');
-        password.type = 'password';
-        password.autocomplete = 'current-password';
-        password.maxLength = 1024;
-        password.required = true;
-        field.append(password);
+        // The timesheet's own field: masked, and never offered to or filled by a password manager.
+        const field = make('div', 'office-pc-dialog-pin');
+        field.innerHTML = renderPinField(document, 'office-pc-pin');
+        field.querySelector('span').textContent = 'Yönetim şifresi';
+        const pinInput = field.querySelector('[data-pin]');
         const error = make('p', 'office-pc-dialog-error');
         error.setAttribute('role', 'alert');
         const actions = make('div', 'office-pc-dialog-actions');
@@ -191,7 +192,7 @@ export function createOfficePcControls({ document, send = sendOfficePcCommand, r
         warning.hidden = !confirmLast;
 
         let isSending = false;
-        const close = () => { password.value = ''; dialog.close?.(); dialog.remove(); };
+        const close = () => { pinInput.value = ''; dialog.close?.(); dialog.remove(); };
         const finish = async (status) => {
             messages.set(pc.id, { at: Date.now(), status, text: describeResult(service, action, status) });
             focusAfterDraw = { id: pc.id, service };
@@ -205,18 +206,19 @@ export function createOfficePcControls({ document, send = sendOfficePcCommand, r
             event.preventDefault();
             if (isSending) return;
             error.textContent = '';
-            if (!password.value) {
+            if (!pinInput.value) {
                 error.textContent = 'Şifreyi yazın.';
-                password.focus();
+                pinInput.focus();
                 return;
             }
+            const pin = takePin(pinInput);
             isSending = true;
             running.add(pc.id);
             const label = submit.textContent;
             submit.textContent = 'Bilgisayar yanıtlıyor…';
-            for (const element of [submit, cancel, password]) element.disabled = true;
+            for (const element of [submit, cancel, pinInput]) element.disabled = true;
             try {
-                const status = await send({ pc: pc.id, service, action, password: password.value, ...(confirmLast ? { confirm_last: true } : {}) });
+                const status = await send({ pc: pc.id, service, action, pin, ...(confirmLast ? { confirm_last: true } : {}) });
                 running.delete(pc.id);
                 await finish(status);
             } catch (failure) {
@@ -227,22 +229,26 @@ export function createOfficePcControls({ document, send = sendOfficePcCommand, r
                     return;
                 }
                 isSending = false;
-                for (const element of [submit, cancel, password]) element.disabled = false;
+                for (const element of [submit, cancel, pinInput]) element.disabled = false;
                 submit.textContent = label;
                 if (failure.code === 'LAST_SERVICE') {
                     warnLast(failure.message);
                     warning.hidden = false;
-                    submit.focus();
+                    pinInput.focus();
                     return;
                 }
                 error.textContent = failure.status === 401 ? 'Oturum sona erdi. Sayfayı yenileyip yeniden giriş yapın.' : failure.message;
-                if (failure.code === 'PASSWORD_INCORRECT') password.select();
+                pinInput.focus();
             }
         });
+        // A masked text field would otherwise allow what a real password field does not.
+        for (const type of ['copy', 'cut', 'dragstart']) {
+            dialog.addEventListener(type, (event) => { if (event.target === pinInput) event.preventDefault(); });
+        }
         document.body.append(dialog);
         if (typeof dialog.showModal === 'function') dialog.showModal();
         else dialog.setAttribute('open', '');
-        password.focus();
+        pinInput.focus();
     }
 
     return { draw, restoreFocus };

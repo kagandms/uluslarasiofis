@@ -1,24 +1,24 @@
 import { requireStaff } from '../auth/staffAuth.js';
 import { ApiError } from '../domain/errors.js';
 import { readJsonBody } from '../http/requestBody.js';
+import { requireRosterPin } from '../security/rosterPin.js';
 import { readOfficeControls, sendOfficeCommand } from '../services/officeControl.js';
 import { readOfficeReaders } from '../services/officeOcrReader.js';
 import { isControlCommand } from '../../shared/officeControl.js';
 import { createAuditEvent, createRepositories, requireMethod, requireSameOrigin } from './shared.js';
-import { confirmStaffPassword } from './staffRoutes.js';
 
 /** Who may start and stop services on the office PCs. Everyone else only sees their state. */
 export const OFFICE_CONTROL_ROLES = Object.freeze(['admin']);
 const CONTACT_LIMIT_MS = 120_000;
-const BODY_KEYS = new Set(['pc', 'service', 'action', 'password', 'confirm_last']);
+const BODY_KEYS = new Set(['pc', 'service', 'action', 'pin', 'confirm_last']);
 
 function readCommand(body) {
-    const { pc, service, action, password, confirm_last: confirmLast = false } = body;
+    const { pc, service, action, pin, confirm_last: confirmLast = false } = body;
     if (Object.keys(body).some((key) => !BODY_KEYS.has(key)) || typeof pc !== 'string' || !/^okul-pc-runner-\d{1,3}$/.test(pc)
         || !isControlCommand(service, action) || typeof confirmLast !== 'boolean') {
         throw new ApiError(400, 'INVALID_OFFICE_COMMAND', 'İstek doğrulanamadı. Sayfayı yenileyip tekrar deneyin.');
     }
-    return { pc, service, action, password, confirmLast };
+    return { pc, service, action, pin, confirmLast };
 }
 
 /** Whether another PC is known to do the same work right now. "Unknown" counts as no, so the warning is shown. */
@@ -50,7 +50,7 @@ async function refuseUnsafeStop(environment, command, controls) {
 }
 
 /**
- * Starts or stops one service on one office PC after asking for the staff password again.
+ * Starts or stops one service on one office PC after asking for the management PIN, the one the timesheet uses.
  * The answer's status is what the PC saw; `unknown` when its answer never came.
  */
 export async function handleStaffOfficePcCommand(request, environment, requestId) {
@@ -58,7 +58,7 @@ export async function handleStaffOfficePcCommand(request, environment, requestId
     requireSameOrigin(request);
     const staff = await requireStaff(request, environment, OFFICE_CONTROL_ROLES);
     const command = readCommand(await readJsonBody(request, 4096));
-    await confirmStaffPassword(request, environment, staff, command.password);
+    await requireRosterPin(environment, staff, command.pin);
     const controls = await readOfficeControls(environment);
     await refuseUnsafeStop(environment, command, controls);
 

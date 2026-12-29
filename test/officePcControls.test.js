@@ -79,27 +79,33 @@ test('an unreachable PC has no buttons and claims nothing it cannot know', async
     assert.equal(page.root.querySelectorAll(`[data-pc="${PC_2}"] button`).length, 0);
 });
 
-test('a command asks for the password, then shows what the PC answered', async (context) => {
+test('a command asks for the management PIN every time, then shows what the PC answered', async (context) => {
     const page = await show(context, {}, async (command, current) => {
-        if (command.password === 'wrong') throw Object.assign(new Error('Şifre hatalı. Tekrar deneyin.'), { status: 403, code: 'PASSWORD_INCORRECT' });
+        if (command.pin === 'wrong') throw Object.assign(new Error('Şifre yanlış.'), { status: 403, code: 'PIN_INVALID' });
         current.controls[1].report.services.scanner.state = 'off';
         return 'done';
     });
     page.press(PC_2, 'scanner', 'stop');
     assert.match(page.dialog.textContent, /Lenovo ThinkPad: belge tarama kapatılsın mı\?/);
     assert.equal(page.dialog.querySelector('.office-pc-dialog-warning').hidden, true);
-    assert.equal(page.dialog.querySelector('input').type, 'password');
+    const field = page.dialog.querySelector('[data-pin]');
+    assert.match(page.dialog.textContent, /Yönetim şifresi/);
+    assert.equal(field.getAttribute('autocomplete'), 'off');
+    assert.ok(field.type === 'password' || /security/.test(field.getAttribute('style')));
     await page.submit('');
     assert.equal(page.sent.length, 0);
     await page.submit('wrong');
-    assert.match(page.dialog.textContent, /Şifre hatalı/);
+    assert.match(page.dialog.textContent, /Şifre yanlış\./);
     assert.equal(page.dialog.querySelector('[type="submit"]').disabled, false);
+    assert.equal(field.value, '', 'the PIN does not stay in the page');
     await page.submit('right');
     assert.equal(page.dialog, null);
-    assert.deepEqual(page.sent.at(-1), { pc: PC_2, service: 'scanner', action: 'stop', password: 'right' });
+    assert.deepEqual(page.sent.at(-1), { pc: PC_2, service: 'scanner', action: 'stop', pin: 'right' });
     assert.equal(page.text(PC_2, 'scanner'), 'Belge taramaBilerek kapalı');
     assert.equal(page.root.querySelector('.office-pc-message').textContent, 'Belge tarama kapatıldı.');
     assert.equal(page.window.document.activeElement.textContent, 'Başlat');
+    page.press(PC_2, 'scanner', 'start');
+    assert.equal(page.dialog.querySelector('[data-pin]').value, '');
 });
 
 test('closing the last one warns first, also when only the portal knows it is the last', async (context) => {
