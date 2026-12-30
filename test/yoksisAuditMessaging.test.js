@@ -34,11 +34,12 @@ test('audit recovery can reinject classic scripts without redeclaration or dupli
 test('audit readiness answers the extension service worker without sender.frameId', async () => {
     const harness = createHarness();
     try {
-        let response;
+        let answer;
+        const answered = new Promise((resolve) => { answer = resolve; });
         const asynchronous = harness.listeners[0]({ action: 'YOKSIS_DOCUMENT_AUDIT_CHECK', scanId: 'scan-test' },
-            { id: 'test-extension', url: 'chrome-extension://test-extension/background.js' }, (value) => { response = value; });
+            { id: 'test-extension', url: 'chrome-extension://test-extension/background.js' }, answer);
         assert.equal(asynchronous, true);
-        await new Promise((resolve) => setImmediate(resolve));
+        const response = await answered;
         assert.equal(response.ready, true);
         assert.equal(response.queueCount, 2);
     } finally { harness.dom.window.close(); }
