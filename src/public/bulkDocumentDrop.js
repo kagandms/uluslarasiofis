@@ -115,11 +115,12 @@ const MAX_PHOTO_SLOT_IMAGES = 2;
  * @param {(file: File, pageNumbers: number[], callOptions?: object) => Promise<Map<number, string>>} [options.renderThumbnails] Lazily renders small page thumbnails (page 1 for single files).
  * @param {(file: File, options: { document: Document, signal: AbortSignal }) => Promise<object|null>} [options.openPreview] Opens a file for the large on-device view.
  * @param {(code: string, files: File[]) => void|object|Promise<void|object>} [options.onAssign] Callback invoked per assigned code on confirmation; may return `{ uploadedFiles?, skippedFiles?, failedFiles?, errorMessage? }`.
+ * @param {string[]} [options.closedCodes] Slots that already hold a document or receive one now; see `setClosedCodes`.
  * @param {string} [options.locale] UI locale (`tr`, `en`, `ru`, `tk`, `ar`).
- * @returns {{ destroy: () => void, addFiles: (files: FileList|File[]) => Promise<void>, getItems: () => Array<object> }}
+ * @returns {{ destroy: () => void, addFiles: (files: FileList|File[]) => Promise<void>, setClosedCodes: (codes: string[]) => void, getItems: () => Array<object> }}
  */
 export function mountBulkDocumentDrop(element, {
-    requirements = [], readFileText, renderThumbnails, openPreview = createBulkDocumentPreviewOpener(), onAssign, locale
+    requirements = [], readFileText, renderThumbnails, openPreview = createBulkDocumentPreviewOpener(), onAssign, closedCodes = [], locale
 } = {}) {
     if (!element || typeof element.append !== 'function') {
         throw new TypeError('element must be a DOM element');
@@ -142,6 +143,7 @@ export function mountBulkDocumentDrop(element, {
         }));
     const requirementCodes = new Set(normalizedRequirements.map((req) => req.code));
     const requirementByCode = new Map(normalizedRequirements.map((req) => [req.code, req]));
+    let closed = new Set(closedCodes);
     const slotLabelsByCode = new Map(normalizedRequirements.map((req) => [req.code, req.label]));
 
     const instanceId = `bulk-drop-${Math.random().toString(36).slice(2, 8)}`;
@@ -316,7 +318,8 @@ export function mountBulkDocumentDrop(element, {
     function readSlotsTakenByOthers(ownerId) {
         const owner = state.items.find((entry) => entry.id === ownerId) || null;
         const ownerIsSingleImage = Boolean(owner && owner.kind === 'file' && isImageFile(owner.file));
-        const taken = new Set();
+        // An uploaded document is only replaced in its own box (owner report 2026-12-28).
+        const taken = new Set(closed);
         for (const other of state.items) {
             if (other.id === ownerId) continue;
             if (other.kind === 'combined-pdf') {
@@ -365,6 +368,48 @@ export function mountBulkDocumentDrop(element, {
             }
             own.forEach((code) => claimed.add(code));
         }
+    }
+
+    // Takes closed slots off the files and remembers them, so they come back when the slot opens again: after a delete
+    // or a failed upload. A file that is being sent right now keeps its slot until its result is known.
+    function applyClosedCodes() {
+        if (state.isConfirming) return;
+        for (const item of state.items) {
+            for (const target of item.kind === 'combined-pdf' ? item.pages : [item]) {
+                if (closed.has(target.assignedCode)) {
+                    target.closedCode = target.assignedCode;
+                    target.assignedCode = '';
+                } else if (target.closedCode && !closed.has(target.closedCode)) {
+                    if (!target.assignedCode && !readSlotsTakenByOthers(item.id).has(target.closedCode)) target.assignedCode = target.closedCode;
+                    target.closedCode = '';
+                }
+            }
+        }
+    }
+
+    function createAlreadyUploadedNote(target) {
+        const note = doc.createElement('span');
+        note.className = 'bulk-drop-already-uploaded';
+        note.dataset.alreadyUploaded = target.closedCode;
+        note.textContent = formatTemplate(messages.alreadyUploadedNote, { label: slotLabelsByCode.get(target.closedCode) || target.closedCode });
+        return note;
+    }
+
+    function readFocusSelector() {
+        const active = doc.activeElement;
+        if (!active || !groupsContainer.contains(active)) return null;
+        const attributes = ['data-bulk-select', 'data-page-select', 'data-assign-all-select', 'data-action', 'data-file-id', 'data-page-number'];
+        return attributes.filter((name) => active.hasAttribute(name)).map((name) => `[${name}="${active.getAttribute(name)}"]`).join('') || null;
+    }
+
+    function setClosedCodes(codes) {
+        const next = new Set(codes);
+        if (state.destroyed || (next.size === closed.size && [...next].every((code) => closed.has(code)))) return;
+        closed = next;
+        if (state.isConfirming || state.items.length === 0) return;
+        applyClosedCodes();
+        if (!state.isProcessing && !state.statusSuccess) updateSummaryStatus();
+        render({ preserveFocusSelector: readFocusSelector() });
     }
 
     function createRemoveButton(item) {
@@ -467,10 +512,12 @@ export function mountBulkDocumentDrop(element, {
         const selectWrap = doc.createElement('div');
         selectWrap.className = 'bulk-drop-select-wrap';
         const selectId = `${instanceId}-select-${item.id}`;
-        const requiredNote = doc.createElement('span');
-        requiredNote.className = 'bulk-drop-required-note';
+        const requiredNote = item.closedCode ? createAlreadyUploadedNote(item) : doc.createElement('span');
         requiredNote.id = `${selectId}-required`;
-        requiredNote.textContent = messages.selectRequiredLabel;
+        if (!item.closedCode) {
+            requiredNote.className = 'bulk-drop-required-note';
+            requiredNote.textContent = messages.selectRequiredLabel;
+        }
         const label = doc.createElement('label');
         label.className = 'bulk-drop-select-label';
         label.htmlFor = selectId;
@@ -657,6 +704,12 @@ export function mountBulkDocumentDrop(element, {
             pageSelect.disabled = state.isConfirming;
             appendRequirementOptions(pageSelect, messages.skipPageOption, page.assignedCode, item.id);
             selectWrap.append(pageLabel, pageSelect);
+            if (page.closedCode && !page.assignedCode) {
+                const note = createAlreadyUploadedNote(page);
+                note.id = `${pageSelectId}-closed`;
+                pageSelect.setAttribute('aria-describedby', note.id);
+                selectWrap.prepend(note);
+            }
 
             pageBody.append(pageHeader, selectWrap);
             pageLi.append(thumbWrap, pageBody);
@@ -943,6 +996,7 @@ export function mountBulkDocumentDrop(element, {
         }
 
         state.items.push(...analyzed);
+        applyClosedCodes();
         releaseDuplicateSuggestions();
         state.isProcessing = false;
         state.errorText = errorMessages.join(' ');
@@ -1110,6 +1164,7 @@ export function mountBulkDocumentDrop(element, {
         } finally {
             if (!state.destroyed) {
                 state.isConfirming = false;
+                applyClosedCodes();
                 render();
             }
         }
@@ -1141,6 +1196,7 @@ export function mountBulkDocumentDrop(element, {
     // `target` is the file itself, or one page of a combined PDF. The list and the large view both assign through here.
     function assignType(item, target, nextCode, preserveFocusSelector = null) {
         const takenByOthers = readSlotsTakenByOthers(item.id);
+        target.closedCode = '';
         target.assignedCode = nextCode && requirementCodes.has(nextCode) && !takenByOthers.has(nextCode) ? nextCode : '';
         state.errorText = '';
         updateSummaryStatus();
@@ -1202,6 +1258,7 @@ export function mountBulkDocumentDrop(element, {
             const takenByOthers = readSlotsTakenByOthers(item.id);
             for (const page of item.pages) {
                 page.assignedCode = takenByOthers.has(resolved) ? '' : resolved;
+                page.closedCode = '';
                 page.isForwardFilled = false;
             }
             state.errorText = '';
@@ -1253,6 +1310,7 @@ export function mountBulkDocumentDrop(element, {
                 thumbnailAbortController: null,
                 splitSource: null
             });
+            applyClosedCodes();
             updateSummaryStatus();
             render();
             scheduleThumbnails(item);
@@ -1299,6 +1357,7 @@ export function mountBulkDocumentDrop(element, {
 
     return {
         addFiles,
+        setClosedCodes,
         getItems() {
             return state.items.map((item) => (
                 item.kind === 'combined-pdf'

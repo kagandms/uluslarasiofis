@@ -75,11 +75,11 @@ const SLIDES = [
     { image: 'devam-et', title: {
         tr: 'Başvurunuza başka cihazdan devam edin', en: 'Continue on another device', ru: 'Продолжить на другом устройстве', tk: 'Başga enjamdan dowam ediň', ar: 'المتابعة من جهاز آخر' },
       text: {
-        tr: 'Taslağınıza "Başvuruma Devam Et" ile ITU kodunuz ve öğrenci numaranızla devam edebilirsiniz. Başvuru numaranızı bilmiyorsanız veya kaybettiyseniz Uluslararası Öğrenci Ofisi ile iletişime geçin.',
-        en: 'Use "Resume My Application" with your ITU code and student number to continue your draft. If you do not know or have lost your application number, contact the International Student Office.',
-        ru: 'Продолжите черновик через «Продолжить заявку» по коду ITU и номеру студента. Если вы не знаете или потеряли номер заявки, свяжитесь с Международным студенческим офисом.',
-        tk: 'Garalamaňyzy "Arzama dowam et" bilen ITU kodyňyz we talyp belgiňiz arkaly dowam edip bilersiňiz. Arza belgiňizi bilmeseňiz ýa-da ýitiren bolsaňyz, Halkara talyplar ofisi bilen habarlaşyň.',
-        ar: 'تابع مسودتك عبر «متابعة طلبي» برمز ITU ورقم الطالب. إذا كنت لا تعرف رقم طلبك أو فقدته فتواصل مع مكتب الطلبة الدوليين.' } }
+        tr: 'Taslağınıza "Başvuruma Devam Et" ile ITU kodunuz ve öğrenci numaranızla devam edebilirsiniz. Başvuru numaranızı bilmiyorsanız veya kaybettiyseniz ana sayfadaki “Başvuru Numaramı Unuttum” bölümünden öğrenebilirsiniz.',
+        en: 'Use "Resume My Application" with your ITU code and student number to continue your draft. If you do not know or have lost your application number, you can get it from the “I Forgot My Application Number” section on the home page.',
+        ru: 'Продолжите черновик через «Продолжить заявку» по коду ITU и номеру студента. Если вы не знаете или потеряли номер заявки, его можно узнать на главной странице в разделе «Я забыл(а) номер заявки».',
+        tk: 'Garalamaňyzy "Arzama dowam et" bilen ITU kodyňyz we talyp belgiňiz arkaly dowam edip bilersiňiz. Arza belgiňizi bilmeseňiz ýa-da ýitiren bolsaňyz, ony baş sahypadaky “Arza belgimi unutdym” bölüminden bilip bilersiňiz.',
+        ar: 'تابع مسودتك عبر «متابعة طلبي» برمز ITU ورقم الطالب. إذا كنت لا تعرف رقم طلبك أو فقدته، يمكنك معرفته من قسم «نسيت رقم الطلب» في الصفحة الرئيسية.' } }
 ];
 
 let closeActiveGuide = null;

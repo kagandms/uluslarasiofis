@@ -13,6 +13,7 @@ import { createNotificationRepository } from './notificationRepository.js';
 import { createInquiryPersonLookupRepository } from './inquiryPersonLookupRepository.js';
 import { createOfficeInquiryRepository } from './officeInquiryRepository.js';
 import { createRateLimitRepository } from './rateLimitRepository.js';
+import { createResidenceFormPrefillLogRepository } from './residenceFormPrefillLogRepository.js';
 import { createSessionRepository } from './sessionRepository.js';
 import { createStaffRecordNoteRepository } from './staffRecordNoteRepository.js';
 import { createStaffRepository } from './staffRepository.js';
@@ -41,6 +42,7 @@ export function createD1Repositories(database) {
         notifications: createNotificationRepository(database),
         officeInquiries: createOfficeInquiryRepository(database),
         inquiryPersonLookup: createInquiryPersonLookupRepository(database),
+        prefillLogs: createResidenceFormPrefillLogRepository(database),
         rateLimits: createRateLimitRepository(database),
         sessions: createSessionRepository(database),
         staff: createStaffRepository(database),

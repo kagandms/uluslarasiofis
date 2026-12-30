@@ -279,6 +279,15 @@
     line-height: 1.35;
 }
 
+.bulk-drop-already-uploaded {
+    display: block;
+    color: #27632a;
+    font-size: 0.85rem;
+    font-weight: 650;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
 .bulk-drop-group-unmatched .bulk-drop-select {
     border-color: #c77700;
 }

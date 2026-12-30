@@ -51,7 +51,8 @@ Set **at most one state modifier class** on the root `<svg class="mascot-svg mas
 
 ## Size, Performance & Technical Notes
 
-- **Measured file size (`topi-cat.svg`):** **12,141 bytes (11.86 KB)** on disk (12,140 bytes of single-line SVG markup + 1 trailing newline) — strictly within the **12,288-byte (12 KB)** cap (**147 bytes headroom**). Measured via `read_file` byte-offset verification in this headless run; orchestrator can confirm with `wc -c design/mascot/topi/topi-cat.svg`.
+- **Measured file size (`topi-cat.svg`):** **12,137 bytes (11.85 KB)** on disk (12,136 bytes of single-line SVG markup + 1 trailing newline) — strictly within the **12,288-byte (12 KB)** cap (**151 bytes headroom**). Measured with `wc -c design/mascot/topi/topi-cat.svg` on 2026-12-27.
+- **`<use>` colours (2026-12-27):** Shapes in `<defs>` must not carry a colour class. Chrome does not match `.mascot-cat .s` inside a `<use>` copy, so such a shape falls back to black. Put the class on every `<use>`; the copy inherits it.
 - **Multi-instance mounting:** When rendering multiple inline `<svg>` copies in one document (launcher + header + message avatars), keep the `<style>` tag on the first mounted instance (or hoist it once) and suffix `<defs>` IDs (`emblem`, `c`, `p`, `s`, `e`, `t`, `q`) per clone — as demonstrated in `preview.html` — so stylesheets parse once and `<defs>` IDs never collide.
 - **Browser support:** Uses standard CSS Nesting (`&` inside `.mascot-cat`), `transform-box: fill-box`, and CSS Transforms Level 2 individual transform properties (`translate`, `rotate`, `scale`) — supported across Chrome 112+, Safari 16.5+, Firefox 117+, Edge 112+, and current iOS/Android WebViews.
 - **Color tokens & dark mode:** Preserves all Round 3/4 `--public-burgundy*` and `--mascot-*` custom properties. Keep `--mascot-card` pure `#ffffff` in dark mode so the fixed `#8b1328` / `#444444` Topkapı emblem stays crisp.

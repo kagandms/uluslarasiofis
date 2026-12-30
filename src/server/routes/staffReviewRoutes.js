@@ -5,6 +5,7 @@ import { ApiError } from '../domain/errors.js';
 import { createD1Repositories } from '../repositories/d1/index.js';
 import { readJsonBody } from '../http/requestBody.js';
 import { resolveMailPortalUrl } from '../services/referenceMailService.js';
+import { notifyMigrationStatuses } from '../services/migrationMailService.js';
 import { sendResubmissionRequestMail } from '../services/resubmissionMailService.js';
 import { requireMethod, requireSameOrigin } from './shared.js';
 
@@ -202,10 +203,10 @@ export async function requestStaffDocumentResubmission({ request, environment, a
 
 /**
  * Applies one guarded staff status transition to a non-draft application.
- * @param {{request: Request, environment: object, applicationId: string, requestId: string}} input Staff route context.
+ * @param {{request: Request, environment: object, applicationId: string, requestId: string, executionContext?: object|null}} input Staff route context.
  * @returns {Promise<object>} Safe status result.
  */
-export async function transitionStaffApplicationStatus({ request, environment, applicationId, requestId }) {
+export async function transitionStaffApplicationStatus({ request, environment, applicationId, requestId, executionContext = null }) {
     requireMethod(request, 'POST');
     requireSameOrigin(request);
     const staff = await requireStaff(request, environment, STAFF_ROLES);
@@ -288,5 +289,7 @@ export async function transitionStaffApplicationStatus({ request, environment, a
         }
         throw new ApiError(409, 'APPLICATION_STATE_CONFLICT', 'Başvuru başka bir işlem nedeniyle değişti. Güncel durumu yeniden yükleyin.');
     }
+    await notifyMigrationStatuses(environment, [{ applicationId, previousStatus: application.status, status: body.target_status }],
+        { requestId, executionContext });
     return { application_status: body.target_status, updated_at: now };
 }

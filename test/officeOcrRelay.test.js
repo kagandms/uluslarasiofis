@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { readOfficeReaders, readOnOfficePc } from '../src/server/services/officeOcrReader.js';
 import { connectPc, PC_1, PC_2, SECRET, SECRET_2, startRelay, until } from './simulations/office-ocr-helpers.mjs';
 
@@ -99,4 +101,53 @@ test('the link keeps working after the real runtime hibernates it, also with a p
     const [entry] = await relay.status();
     assert.deepEqual([entry.name, entry.state], [PC_1, 'offline']);
     assert.deepEqual(await relay.read(bytes('c')), { status: 'offline' });
+});
+
+/** The relay behind a caller that passes any method and arguments on, as the portal does through its binding. */
+async function startRelayWithCaller(context) {
+    const requireFromWrangler = createRequire(createRequire(import.meta.url).resolve('wrangler/package.json'));
+    const { Miniflare, convertV4MiniflareOptions } = requireFromWrangler('miniflare');
+    const bundle = await requireFromWrangler('esbuild').build({ entryPoints: [fileURLToPath(new URL('../workers/office-ocr/index.js', import.meta.url))],
+        bundle: true, write: false, format: 'esm', external: ['cloudflare:workers'] });
+    const common = { modules: true, compatibilityDate: '2026-09-28' };
+    const relay = new Miniflare(convertV4MiniflareOptions({ workers: [
+        { ...common, name: 'portal', serviceBindings: { OFFICE_OCR: { name: 'goc-okuma', entrypoint: 'PortalEntrypoint' } },
+            script: `export default { async fetch(request, { OFFICE_OCR }) {
+                const { method, page, values } = await request.json();
+                const result = await (method === 'read' ? OFFICE_OCR.read(new TextEncoder().encode(page), ...values) : OFFICE_OCR[method](...values));
+                return Response.json(result ?? null);
+            } };` },
+        { ...common, name: 'goc-okuma', script: bundle.outputFiles[0].text, bindings: { OFFICE_OCR_SECRET: SECRET },
+            routes: ['*/link'], durableObjects: { HUB: { className: 'OfficeOcrHub', useSQLite: true } } }
+    ] }));
+    context.after(() => relay.dispose());
+    const call = async (body) => (await relay.dispatchFetch('http://portal.test/', { method: 'POST', body: JSON.stringify(body) })).json();
+    return { read: (page, options) => call({ method: 'read', page, values: [options] }),
+        estimate: (options) => call({ method: 'estimate', values: [options] }), cancel: (id) => call({ method: 'cancel', values: [id] }),
+        open: (secret) => relay.dispatchFetch('http://relay.test/link', { headers: { Upgrade: 'websocket', Authorization: `Bearer ${secret}` } }) };
+}
+
+test('estimate and cancel work through the portal binding of the real runtime', { timeout: 60_000 }, async (context) => {
+    const relay = await startRelayWithCaller(context);
+    assert.deepEqual(await relay.estimate({ priority: 'other' }), { status: 'offline' });
+    const pc = await connectPc(relay, SECRET, { name: 'one', hold: true });
+    const [reading, queued, last] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+    const options = { priority: 'other', source: 'a'.repeat(64) };
+    const reads = [relay.read('a', { ...options, id: reading })];
+    await until(() => pc.pages.length === 1);
+    // One PC has five places, three of them for one address.
+    for (const id of [queued, last]) reads.push(relay.read('b', { ...options, id }));
+    await until(async () => (await relay.estimate(options)).status === 'busy');
+    const { status, pageMs, waitMs } = await relay.estimate({ priority: 'other' });
+    assert.deepEqual([status, pageMs], ['ok', 9_000]);
+    assert.ok(waitMs > 18_000 && waitMs <= 27_000);
+
+    for (const id of [queued, last, reading, crypto.randomUUID()]) assert.equal(await relay.cancel(id), null);
+    assert.deepEqual(await Promise.all(reads), Array(3).fill({ status: 'cancelled' }));
+    const next = relay.read('c', {});
+    pc.release();
+    await until(() => pc.pages.length === 2);
+    assert.deepEqual(pc.pages, ['a', 'c']);
+    pc.release();
+    assert.equal((await next).lines[0][0], 'one:c');
 });

@@ -3,6 +3,11 @@ export const APPLICATION_CREATE_RATE_LIMIT = Object.freeze({
     endpoint: 'application-create', maxRequests: 120, windowSeconds: 900
 });
 
+/** Every new application passes this once, so it needs the same campus allowance: 120 students behind one NAT. */
+export const CONTACT_ACKNOWLEDGEMENT_RATE_LIMIT = Object.freeze({
+    endpoint: 'contact-acknowledgement', maxRequests: 120, windowSeconds: 900
+});
+
 /** Public status remains manual: 120 students can perform two lookups each, with 60 slots of margin. */
 export const APPLICATION_TRACKING_RATE_LIMIT = Object.freeze({
     endpoint: 'application-tracking-lookup', maxRequests: 300, windowSeconds: 900
@@ -56,4 +61,27 @@ export const ROSTER_PIN_RATE_LIMIT = Object.freeze({
 /** Campus NAT shares one IP; allow up to 60 public chat feedback votes per IP in 15 minutes. */
 export const CHAT_FEEDBACK_RATE_LIMIT = Object.freeze({
     endpoint: 'chat-feedback', maxRequests: 60, windowSeconds: 900
+});
+
+/** Campus allowance like a new application: 120 students behind one NAT may start form reading in 15 minutes. */
+export const RESIDENCE_FORM_READ_ADDRESS_LIMIT = Object.freeze({
+    endpoint: 'residence-form-read-address', maxRequests: 120, windowSeconds: 900
+});
+
+/** One student needs one or two forms; 10 leaves room for a family or a small agency on one computer. */
+export const RESIDENCE_FORM_READ_BROWSER_LIMIT = Object.freeze({
+    endpoint: 'residence-form-read-browser', maxRequests: 10, windowSeconds: 3600
+});
+
+/** Two pages for each of the 120 forms above; also bounds one address that uses permissions obtained from others. */
+export const RESIDENCE_FORM_READ_PAGE_LIMIT = Object.freeze({
+    endpoint: 'residence-form-read-page', maxRequests: 240, windowSeconds: 900
+});
+
+/**
+ * All pages of all students. Two PCs at 9 seconds a page read about 800 an hour, so real students meet the queue limit
+ * first. An hour, not a day: misuse can then close the feature for an hour at most, and typing always works.
+ */
+export const RESIDENCE_FORM_READ_GLOBAL_LIMIT = Object.freeze({
+    endpoint: 'residence-form-read-global', identity: 'global', maxRequests: 800, windowSeconds: 3600
 });

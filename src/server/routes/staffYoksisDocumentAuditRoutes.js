@@ -26,6 +26,7 @@ import {
 import { jsonResponse } from '../http/apiResponse.js';
 import { readJsonBody } from '../http/requestBody.js';
 import { requireStaff } from '../auth/staffAuth.js';
+import { notifyMigrationStatuses } from '../services/migrationMailService.js';
 import { hashSessionToken, readCookie } from '../auth/sessionToken.js';
 import { hasPhysicalTransferSchema, isPhysicalSessionAllowed } from '../config/physical-intake-gate.js';
 import { requireMethod, requireSameOrigin } from './shared.js';
@@ -599,7 +600,7 @@ async function previewMigrationSync(request, environment, requestId) {
     }, 200, requestId);
 }
 
-async function applyMigrationSync(request, environment, requestId, staff) {
+async function applyMigrationSync(request, environment, requestId, staff, executionContext) {
     requireMethod(request, 'POST');
     requireSameOrigin(request);
     const { import_id: importId, items } = validateSyncApplyBody(await readJsonBody(request, MAX_BATCH_BYTES));
@@ -645,6 +646,7 @@ async function applyMigrationSync(request, environment, requestId, staff) {
 
     const applied = [];
     const conflicts = [];
+    const transitions = [];
 
     for (const item of items) {
         const key = `${item.record_kind}:${item.record_id}`;
@@ -737,6 +739,12 @@ async function applyMigrationSync(request, environment, requestId, staff) {
                     closeMissingDocumentsCase
                 });
             if (ok) {
+                if (planned.record_kind === 'online') {
+                    transitions.push({
+                        applicationId: planned.record_id, previousStatus: planned.current_status,
+                        status: planned.target_state === 'approved' ? 'migration_approved' : 'sent_to_migration'
+                    });
+                }
                 applied.push({
                     record_kind: planned.record_kind,
                     record_id: planned.record_id,
@@ -768,6 +776,7 @@ async function applyMigrationSync(request, environment, requestId, staff) {
         }
     }
 
+    await notifyMigrationStatuses(environment, transitions, { requestId, executionContext });
     return jsonResponse({ applied, conflicts }, 200, requestId);
 }
 
@@ -776,9 +785,10 @@ async function applyMigrationSync(request, environment, requestId, staff) {
  * @param {Request} request Incoming Worker request.
  * @param {object} environment Worker bindings containing D1 `DB`.
  * @param {string} requestId Correlation ID for response and diagnostics.
+ * @param {object|null} [executionContext] Keeps mails to students running after the response.
  * @returns {Promise<Response>} JSON response.
  */
-export async function handleStaffYoksisDocumentAudit(request, environment, requestId) {
+export async function handleStaffYoksisDocumentAudit(request, environment, requestId, executionContext = null) {
     const { pathname } = new URL(request.url);
     const roles = pathname === '/api/staff/yoksis-document-audit/sync/preview'
         || pathname === '/api/staff/yoksis-document-audit/sync/apply'
@@ -790,6 +800,6 @@ export async function handleStaffYoksisDocumentAudit(request, environment, reque
     if (pathname === '/api/staff/yoksis-document-audit/import') return importExcelRows(request, environment, requestId, staff);
     if (pathname === '/api/staff/yoksis-document-audit/import/latest') return readLatestImport(request, environment, requestId);
     if (pathname === '/api/staff/yoksis-document-audit/sync/preview') return previewMigrationSync(request, environment, requestId);
-    if (pathname === '/api/staff/yoksis-document-audit/sync/apply') return applyMigrationSync(request, environment, requestId, staff);
+    if (pathname === '/api/staff/yoksis-document-audit/sync/apply') return applyMigrationSync(request, environment, requestId, staff, executionContext);
     throw new ApiError(404, 'NOT_FOUND', 'İstenen kayıt bulunamadı.');
 }

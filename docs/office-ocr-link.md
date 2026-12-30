@@ -1,6 +1,6 @@
 # Instant reading on the office PC
 
-Status (2026-12-25): live with one PC. The shared queue for several PCs (2026-12-27) is tested locally and not released yet. The office PCs are the portal's only readers; the cloud readers (Google, Azure), their code and their secrets were removed at the owner's request.
+Status (2026-12-25): live with one PC. The shared queue for several PCs (2026-12-27) and reading for students (2026-12-28) are tested locally and not released yet. The office PCs are the portal's only readers; the cloud readers (Google, Azure), their code and their secrets were removed at the owner's request.
 
 ## How it works
 
@@ -10,12 +10,42 @@ Status (2026-12-25): live with one PC. The shared queue for several PCs (2026-12
 - Pages and text stay in memory. Logs hold only the outcome, a fixed reason code and the duration.
 - The relay is separate because the portal's release checks deliberately refuse Durable Object migrations.
 - The secret decides which PC is connected: `OFFICE_OCR_SECRET` is `okul-pc-runner-1`, `OFFICE_OCR_SECRET_2` is `okul-pc-runner-2`. A reconnect replaces only the same PC's older connection. The PC program is the same for both and did not change.
-- Each PC reads one page at a time. A page goes to a free PC (the faster one first), otherwise it waits in one shared queue; staff pages go before pages sent with `priority: 'other'` (not used yet).
+- Each PC reads one page at a time. A page goes to a free PC (the faster one first), otherwise it waits in one shared queue; staff pages go before student pages (`priority: 'other'`).
 - If a PC drops while reading, its page is given once more to a connected PC. A page unanswered for 25 seconds also goes to another PC, and the first answer counts.
 - The relay gives up after 50 seconds, because staff pages wait 60. It accepts only as many pages as the connected PCs can finish in 45 seconds at their measured speed (5 per PC at 9 seconds a page) and answers `busy` at once for the rest.
 - For the staff screen the relay stores each PC's name and last contact, nothing else.
 
-`OFFICE_OCR_READ` = `only` switches reading on; any other value, or no `OFFICE_OCR` binding, switches it off. When reading is off, or every PC is off or busy, staff are asked to try again or type the data in.
+`OFFICE_OCR_READ` = `only` or `staff` switches staff reading on (see the switches below); any other value, or no `OFFICE_OCR` binding, switches it off. When reading is off, or every PC is off or busy, staff are asked to try again or type the data in.
+
+## Reading for students (2026-12-28)
+
+A student who uploads the residence form as a photo or scan has pages 1 and 2 read before an application exists. `/api/ocr` stays staff-only; students use `/api/public/residence-form-reads` (`src/server/routes/residenceFormReadRoutes.js`):
+
+1. `POST` gives a permission for 180 seconds: a public id in the answer and a secret token in an HttpOnly cookie. Without a connected PC or a free place it answers 503, and the student types.
+2. `POST /{id}/pages/1`, then `/2`: one JPEG each (at most 3 MB, sides 600-2600 px, 6 megapixels), each number once. The answer holds only the recognised fields, plus `page.cells` (up to 24 label anchors and bounded candidate boxes for `first_name`, `last_name`, and `student_email`, or `null`) for on-device cell verification. The portal waits 45 seconds.
+3. `DELETE /{id}` ends the permission and withdraws its pages. If a browser disappears without it, a page already sent is still read, its answer is dropped, and the permission expires.
+
+No page, text or field value is stored or logged. `public_rate_limits` holds hashed counters only; permission and browser rows older than two hours are removed when the next permission is given. If the database fails, nothing is read.
+
+| Limit | Value | Reason |
+| --- | --- | --- |
+| Forms per browser | 10 an hour | A family or a small agency on one computer |
+| Forms per address (IPv6: per /64 network) | 120 in 15 minutes | A campus behind one address |
+| Pages per address | 240 in 15 minutes | Two for each of those forms |
+| Student pages in all | 800 an hour | What two PCs can read; the queue limit normally comes first |
+| Waiting and running pages per address | Half of the places, at least one | Others keep their turn during a bulk upload; one PC has 5 places, so 2 |
+
+The last limit also applies to a campus behind one address: with one PC, two of its students are read at a time and the others type.
+
+Relay methods, all through the binding:
+
+- `read(page, { priority, id, source })`: `id` is an unguessable UUID chosen by the portal, needed only to cancel; `source` is a hash of the address. Staff calls send neither.
+- `cancel(id)`: the caller gets `cancelled` at once. A PC already reading the page finishes it, its answer is ignored, and no second try starts.
+- `estimate({ priority, source })`: `{ status: 'ok', pageMs, waitMs }`, `offline` or `busy`, from the pages ahead and the measured speed.
+
+Deploy the relay before the portal. With an older relay the portal still works: the estimate is `null` and cancelling does nothing, but addresses have no share limit.
+
+Switches: `OFFICE_OCR_READ` = `only` lets staff and students read; `staff` stops student reading only; any other value stops both. While student reading is off, students still upload the form, PDFs with text are read on their device, and after photos they type. Releasing needs no manual setting: the live value is already `only`. After changing the value in the dashboard, change it in `wrangler.jsonc` too: the release checks compare both and stop while they differ. A portal version older than this switch treats `staff` as off for everyone.
 
 ## Speed (office PC, 2026-12-25)
 
@@ -56,5 +86,5 @@ No page was lost or answered twice. Ten staff pages sent during the rush waited 
 
 ## Checks
 
-`node --test test/officeOcrLink.test.js test/officeOcrQueue.test.js test/officeOcrRelay.test.js test/ocrRoute.test.js` (`officeOcrRelay` runs the relay in the local Worker runtime) and `python -B -m unittest discover -s test/scanner`.
+`node --test test/officeOcrLink.test.js test/officeOcrQueue.test.js test/officeOcrRelay.test.js test/ocrRoute.test.js test/residenceFormReadApi.test.js` (`officeOcrRelay` runs the relay in the local Worker runtime) and `python -B -m unittest discover -s test/scanner`.
 `ocr-link.log` on the PC: `link_connected`, `read_ok`, `read_failed`, and `link_failed` with the [scanner's reason codes](office-local-ocr.md#scanner-log-reasons).

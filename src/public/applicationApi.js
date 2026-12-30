@@ -140,11 +140,15 @@ export async function acceptCurrentApplicationDeclaration(version) {
 
 /**
  * Submits the current application selected by the HttpOnly owner session.
+ * @param {object} [prefillLog] Optional residence form prefill effectiveness summary.
  * @returns {Promise<object>} Student-safe submitted application.
  * @throws {Error} When readiness, origin, session, or application state is invalid.
  */
-export async function submitCurrentApplication() {
-    const payload = await requestJson('/api/public/applications/current/submit', { method: 'POST' });
+export async function submitCurrentApplication(prefillLog) {
+    const options = prefillLog
+        ? { method: 'POST', body: { prefill_log: prefillLog } }
+        : { method: 'POST' };
+    const payload = await requestJson('/api/public/applications/current/submit', options);
     return payload.application;
 }
 

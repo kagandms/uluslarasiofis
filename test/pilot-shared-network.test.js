@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { CONTACT_RESPONSIBILITY_ACKNOWLEDGEMENT_VERSION } from '../src/config/constants.js';
 import worker from '../src/server/worker.js';
 import { applyAllMigrations } from './helpers/apply-migrations.js';
 import { TestD1Database } from './helpers/d1-test-binding.js';
@@ -19,7 +20,7 @@ function request(environment, path, options) {
         ? withTestApplicationPrivacyNoticeVersion(options.body || {}) : options.body;
     return worker.fetch(new Request(`https://portal.test${path}`, {
         method: 'POST', headers: { Origin: 'https://portal.test', 'Content-Type': 'application/json',
-            'CF-Connecting-IP': options.address || CAMPUS_ADDRESS }, body: JSON.stringify(body)
+            'CF-Connecting-IP': options.address || CAMPUS_ADDRESS, ...(options.cookie ? { Cookie: options.cookie } : {}) }, body: JSON.stringify(body)
     }), environment);
 }
 
@@ -78,6 +79,29 @@ test('campus creation allows 120 attempts, rejects excess without a new draft, a
     assert.equal((await createDraft(environment, 'OTHER-NETWORK', '198.51.100.121')).status, 201);
     expireWindow(database, 'application-create');
     assert.equal((await createDraft(environment, 'AFTER-WINDOW')).status, 201);
+});
+
+test('campus contact acknowledgement accepts 120 students and rejects the 121st until the window ends', async (context) => {
+    const { environment, database } = createFixture(context);
+    const cookies = [];
+    for (let index = 0; index < 121; index += 1) {
+        // Drafts come from different addresses so that only the acknowledgement limit is measured.
+        const created = await createDraft(environment, `ACK-${index}`, `203.0.113.${index}`);
+        assert.equal(created.status, 201);
+        cookies.push(created.headers.get('Set-Cookie').split(';')[0]);
+    }
+    const acknowledge = (cookie, address) => request(environment, '/api/public/applications/current/contact-acknowledgement', {
+        cookie, address, body: { accepted: true, version: CONTACT_RESPONSIBILITY_ACKNOWLEDGEMENT_VERSION }
+    });
+    for (let index = 0; index < 120; index += 1) assert.equal((await acknowledge(cookies[index])).status, 200, `campus student ${index + 1}`);
+
+    const excess = await acknowledge(cookies[120]);
+
+    assert.equal(excess.status, 429);
+    assert.equal((await excess.json()).error.code, 'RATE_LIMITED');
+    assert.equal((await acknowledge(cookies[120], '198.51.100.121')).status, 200);
+    expireWindow(database, 'contact-acknowledgement');
+    assert.equal((await acknowledge(cookies[120])).status, 200);
 });
 
 test('twenty students can read their public status through one campus address without receiving owner credentials', async (context) => {
