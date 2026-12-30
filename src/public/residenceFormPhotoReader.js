@@ -194,16 +194,23 @@ function describeTime({ estimated_wait_seconds: wait, estimated_page_seconds: pa
 
 const DOT_CERTAIN_FIELD_NAMES = new Set(['first_name', 'last_name']);
 const CONFIRMED_FIELD_NAMES = new Set([...DOT_CERTAIN_FIELD_NAMES, 'student_email']);
+const TURKISH_SENSITIVE_NAME_PATTERN = /[IİÖÜŞÇĞ]/u;
 
 /**
- * Names and the address stay only when the picture confirmed them, with every dot and mark. The engine misreads them on
- * tilted, bent and blurred photos without any sign of it, and nobody notices "AYLIN" for "AYLİN" as quickly as an empty box.
+ * The e-mail address stays only when the picture confirmed it. Names stay when confirmed, or (without `dotCertain`) when
+ * the picture check was undecided and the text contains no Turkish dot/diacritic-sensitive characters; explicit picture
+ * rejections (`value: null`) always clear them.
  */
 function applyCellResult(pageFields, cellResult) {
     const fields = { ...(pageFields || {}) };
     const dotCertain = new Set();
     for (const field of CONFIRMED_FIELD_NAMES) {
-        if (fields[field] && cellResult?.[field]?.isDotCertain !== true) fields[field] = null;
+        if (!fields[field]) continue;
+        const outcome = cellResult?.[field];
+        if (outcome?.isDotCertain === true) continue;
+        if (field === 'student_email' || outcome?.value === null || TURKISH_SENSITIVE_NAME_PATTERN.test(fields[field])) {
+            fields[field] = null;
+        }
     }
     if (!cellResult || typeof cellResult !== 'object') return { fields, dotCertain };
     for (const [field, outcome] of Object.entries(cellResult)) {

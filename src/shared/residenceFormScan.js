@@ -97,7 +97,7 @@ const COLUMN_SPLIT_X = 500;
  * How far a value may stand from its printed place: a later start or another width means lost or added characters. An
  * earlier start happens on bent paper; an added character there still shows in the width.
  */
-const START_RANGE = [-14, 3];
+const START_RANGE = [-18, 7];
 /** Usual distance between the box of a value and its printed left edge. */
 const LABEL_GAP = 4.5;
 const WIDTH_TOLERANCE = 6.8;
@@ -105,7 +105,7 @@ const WIDTH_TOLERANCE = 6.8;
 const FREE_TEXT_WIDTH_TOLERANCE = 5.0;
 /** Print narrower than its text means an added letter. Without one of these letters in the text, only a wide one could be added. */
 const NARROW_CHARACTERS = /[Iİiıl.'’| -]/u;
-const ROW_TOLERANCE = 8;
+const ROW_TOLERANCE = 11;
 const LINE_SPACING = 17;
 const MAX_TILT = Math.tan(20 * Math.PI / 180);
 
@@ -415,6 +415,8 @@ function readNameCandidate(page, name) {
 /** The form prints birth dates as "7 / 11 / 2005"; the engine often drops the blanks. */
 function readDate(page, name, today) {
     if (!isAreaLegible(page, name)) return null;
+    const rawDate = readSingleLine(page, name);
+    if (rawDate) return parsePastDate(rawDate.replace(/ ?\/ ?/g, ' / '), today);
     return parsePastDate(readSingleLine(page, name, { normalize: (text) => text.replace(/ ?\/ ?/g, ' / ') }), today);
 }
 
@@ -470,8 +472,8 @@ function listPassportReadings(text) {
 }
 
 /**
- * Takes a passport number only when look-alike characters leave one reading: "FA7731906" has one, but "C04718256" may
- * also be "CO4718256" unless the country's own pattern decides.
+ * Takes a passport number when look-alike characters leave one reading ("FA7731906", or "C04718256" narrowed by the
+ * country's pattern), or without a country pattern when the OCR text itself already has a valid passport shape.
  */
 function readPassportNumber(page, nationalityCode) {
     if (!isAreaLegible(page, 'passportNumber')) return null;
@@ -479,7 +481,9 @@ function readPassportNumber(page, nationalityCode) {
     if (!/^[A-Z0-9]+$/.test(text)) return null;
     const pattern = PASSPORT_PATTERNS[nationalityCode];
     const readings = listPassportReadings(text).filter((reading) => !pattern || pattern.test(reading));
-    return readings.length === 1 ? readings[0] : null;
+    if (readings.length === 1) return readings[0];
+    if (!pattern && readings.includes(text)) return text;
+    return null;
 }
 
 const KNOWN_MAIL_DOMAINS = ['gmail.com', 'hotmail.com', 'outlook.com', 'yahoo.com', 'icloud.com', 'yandex.com', 'yandex.ru', 'mail.ru', 'mail.com', 'live.com', 'ymail.com'];

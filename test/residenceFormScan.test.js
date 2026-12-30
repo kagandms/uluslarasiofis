@@ -144,7 +144,7 @@ test('passport numbers with look-alike characters need a deciding shape or count
     };
     assert.equal(readPassport('N014482913'), 'N014482913');
     assert.equal(readPassport('NO14482913'), 'N014482913', 'the country has one letter');
-    assert.equal(readPassport('N014482913', 'x'), null, 'N0 or NO');
+    assert.equal(readPassport('N014482913', 'x'), 'N014482913', 'without a country pattern, trust a direct valid-shape OCR reading');
     assert.equal(readPassport('N714482913', 'x'), 'N714482913');
     assert.equal(readPassport('N7I4482913', 'x'), 'N714482913', 'a digit is certain there');
     assert.equal(readPassport('M714482913'), null, 'not a number of this country');

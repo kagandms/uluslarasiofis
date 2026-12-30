@@ -335,18 +335,51 @@ test('photo-path cell checks run on the serialized page queue without overlappin
 
 test('names and the address need the picture\'s word for every dot and mark; numbers do not', async (context) => {
     const cells = { anchors: [], items: [{ field: 'first_name', text: 'AYLIN' }] };
-    const fields = { first_name: 'AYLIN', last_name: 'ORNEK', student_email: 'ornek@example.com', passport_number: 'N12345678' };
-    const read = async (outcome) => {
+    const fields = { first_name: 'AYLIN', last_name: 'ÖRNEK', student_email: 'ornek@example.com', passport_number: 'N12345678' };
+    const read = async (outcome, pageFields = fields) => {
         const browser = createBrowser(context);
         const { promise } = browser.start({ checkCells: async () => outcome });
         browser.grant();
         await settle();
-        browser.answerPage(1, { is_form: true, fields, cells });
+        browser.answerPage(1, { is_form: true, fields: pageFields, cells });
         await settle();
         browser.answerPage(2, { is_form: true, fields: {} });
-        return Object.fromEntries(Object.entries((await promise).fields).filter(([, value]) => value));
+        const result = await promise;
+        return {
+            fields: Object.fromEntries(Object.entries(result.fields).filter(([, value]) => value)),
+            dotCertainFields: result.dotCertainFields ?? []
+        };
     };
-    assert.deepEqual(await read({}), { passport_number: 'N12345678' });
-    assert.deepEqual(await read({ first_name: { value: 'AYLIN', isDotCertain: false } }), { passport_number: 'N12345678' });
-    assert.deepEqual(await read({ first_name: { value: 'AYLİN', isDotCertain: true } }), { first_name: 'AYLİN', passport_number: 'N12345678' });
+    assert.deepEqual(await read({}), { fields: { passport_number: 'N12345678' }, dotCertainFields: [] });
+    assert.deepEqual(await read({ first_name: { value: 'AYLIN', isDotCertain: false } }), { fields: { passport_number: 'N12345678' }, dotCertainFields: [] });
+    assert.deepEqual(await read({ first_name: { value: 'AYLİN', isDotCertain: true } }), { fields: { first_name: 'AYLİN', passport_number: 'N12345678' }, dotCertainFields: ['first_name'] });
+
+    // Undecided names without Turkish dot/diacritic-sensitive characters are kept without dotCertain.
+    const plainNames = { first_name: 'AHMET', last_name: 'MURAT', student_email: 'ornek@example.com', passport_number: 'N12345678' };
+    assert.deepEqual(await read({}, plainNames), {
+        fields: { first_name: 'AHMET', last_name: 'MURAT', passport_number: 'N12345678' },
+        dotCertainFields: []
+    });
+    assert.deepEqual(await read({ first_name: { value: 'AHMET', isDotCertain: false } }, plainNames), {
+        fields: { first_name: 'AHMET', last_name: 'MURAT', passport_number: 'N12345678' },
+        dotCertainFields: []
+    });
+
+    // Explicit cell rejection (value: null) clears even a plain name; Turkish-sensitive names stay cleared when undecided.
+    assert.deepEqual(await read({ first_name: { value: null, isDotCertain: false } }, plainNames), {
+        fields: { last_name: 'MURAT', passport_number: 'N12345678' },
+        dotCertainFields: []
+    });
+    for (const sensitive of ['AYLİN', 'DENIZ', 'ÖZLEM', 'ŞAHİN']) {
+        assert.deepEqual(await read({}, { first_name: sensitive, student_email: 'ornek@example.com', passport_number: 'N12345678' }), {
+            fields: { passport_number: 'N12345678' },
+            dotCertainFields: []
+        }, sensitive);
+    }
+
+    // E-mail still strictly requires isDotCertain === true.
+    assert.deepEqual(await read({ student_email: { value: 'ornek@example.com', isDotCertain: false } }, plainNames), {
+        fields: { first_name: 'AHMET', last_name: 'MURAT', passport_number: 'N12345678' },
+        dotCertainFields: []
+    });
 });
