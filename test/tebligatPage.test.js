@@ -536,3 +536,56 @@ test('TEBLIGAT_PAGE_STYLES enforces the serif font across the page and all desce
         /\.tebligat-page\s*,\s*\.tebligat-page\s*\*\s*\{font-family:'Times New Roman',Times,'Liberation Serif',serif !important\}/u
     );
 });
+
+test('online screen skips PDF archive manifest OCR when student_number is valid', async (context) => {
+    const dom = new JSDOM(STAFF_HTML, { url: 'https://portal.test/yetkili/' });
+    installDocument(context, dom.window.document);
+    const document = dom.window.document;
+    const root = document.getElementById('staff-applications-manager');
+    let manifestCalled = false;
+    const api = {
+        async queryApplications() {
+            return {
+                items: [{
+                    id: 'app-2', student_number: '20260001', passport_number: 'P2',
+                    first_name: 'Test', last_name: 'Student', application_type: 'initial',
+                    status: 'sent_to_migration', submitted_at: '2026-11-01T10:00:00Z', updated_at: '2026-11-24T21:30:00Z'
+                }],
+                pagination: { page: 1, page_size: 25, total_items: 1, total_pages: 1 }
+            };
+        },
+        async readApplicationDetail() {
+            return {
+                application: {
+                    id: 'app-2', student_number: '20260001', passport_number: 'P2',
+                    first_name: 'Test', last_name: 'Student', date_of_birth: '2003-07-11',
+                    application_type: 'initial', status: 'sent_to_migration',
+                    submitted_at: '2026-11-01T10:00:00Z', updated_at: '2026-11-24T21:30:00Z'
+                },
+                documents: [],
+                allowed_status_transitions: []
+            };
+        },
+        async createArchiveManifest() {
+            manifestCalled = true;
+            return { files: [] };
+        },
+        async readArchiveFile() {
+            throw new Error('should not download PDF when student_number is valid');
+        }
+    };
+
+    initializeStaffApplicationsManager(root, api);
+    document.dispatchEvent(new dom.window.CustomEvent('workspace:view-changed', { detail: { viewName: 'applications' } }));
+    await new Promise((resolve) => setImmediate(resolve));
+    root.querySelector('[data-action="open-detail"]').click();
+    await new Promise((resolve) => setImmediate(resolve));
+    root.querySelector('[data-action="print-tebligat"]').click();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    const onlineDialog = document.querySelector('dialog.tebligat-dialog');
+    assert.ok(onlineDialog);
+    assert.equal(manifestCalled, false);
+    assert.equal(onlineDialog.querySelector('.tebligat-eikamet-status'), null);
+    assert.equal(onlineDialog.querySelector('.tebligat-yoksis-status')?.hidden, false);
+});

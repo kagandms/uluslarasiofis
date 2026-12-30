@@ -125,6 +125,7 @@
         'action',
         'requestId',
         'applicationNumber',
+        'studentNumber',
         'source',
         'screenArea',
         'yknViewOpen'
@@ -181,9 +182,19 @@
                 && (request.attemptId === undefined || /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(request.attemptId));
         }
         if (request.action === 'LOOKUP_GOCNET_RECORD') {
-            return hasOnlyLookupGocnetKeys(request)
-                && typeof request.applicationNumber === 'string'
-                && /^20\d{2}-\d{2}-\d{5,8}$/.test(request.applicationNumber);
+            if (!hasOnlyLookupGocnetKeys(request)) return false;
+            const hasApplicationNumber = 'applicationNumber' in request;
+            const hasStudentNumber = 'studentNumber' in request;
+            if (!hasApplicationNumber && !hasStudentNumber) return false;
+            if (hasApplicationNumber
+                && (typeof request.applicationNumber !== 'string' || !/^20\d{2}-\d{2}-\d{5,8}$/.test(request.applicationNumber))) {
+                return false;
+            }
+            if (hasStudentNumber
+                && (typeof request.studentNumber !== 'string' || !/^[A-Za-z0-9_-]{4,32}$/.test(request.studentNumber))) {
+                return false;
+            }
+            return true;
         }
         if (request.action === 'YOKSIS_GOCNET_AUTO_SAVE_UPLOAD') {
             return Number.isInteger(request.targetTabId) && request.targetTabId >= 0

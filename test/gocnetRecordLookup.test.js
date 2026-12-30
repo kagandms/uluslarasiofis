@@ -114,6 +114,18 @@ test('portal-security accepts only exact valid LOOKUP_GOCNET_RECORD payloads and
     assert.equal(security.isValidPortalMessage({ ...valid, targetTabId: 42 }), false);
     assert.equal(security.isValidPortalMessage({ ...valid, extra: 'unexpected' }), false);
     assert.equal(security.isValidPortalMessage({ ...valid, source: 'OTHER_SOURCE' }), false);
+
+    // Student-number lookups
+    const byStudent = { action: 'LOOKUP_GOCNET_RECORD', requestId: 'lookup-stu-1', studentNumber: '99000000001' };
+    assert.equal(security.isValidPortalMessage(byStudent), true);
+    assert.equal(security.isValidPortalMessage({ ...byStudent, studentNumber: 'STU_2026-01' }), true);
+    assert.equal(security.isValidPortalMessage({ ...byStudent, applicationNumber: '2026-08-1234567' }), true);
+    assert.equal(security.isValidPortalMessage({ ...byStudent, studentNumber: '123' }), false);
+    assert.equal(security.isValidPortalMessage({ ...byStudent, studentNumber: 'a'.repeat(33) }), false);
+    assert.equal(security.isValidPortalMessage({ ...byStudent, studentNumber: 'bad student' }), false);
+    assert.equal(security.isValidPortalMessage({ ...byStudent, studentNumber: '' }), false);
+    assert.equal(security.isValidPortalMessage({ ...byStudent, studentNumber: undefined }), false);
+    assert.equal(security.isValidPortalMessage({ ...byStudent, extra: 'unexpected' }), false);
 });
 
 test('parseIslemKayitNo extracts 1-12 digit record IDs strictly and returns null for unstarted or garbage text', () => {
@@ -731,4 +743,269 @@ test('lookupGocnetRecord recognises live YÖKSİS Verileri Doldurudu header spel
     assert.equal(document.querySelector('.z-messagebox-window'), null);
     assert.deepEqual(counts(), { saveClicks: 0, uploadClicks: 0, uploadChanges: 0 });
     dom.window.close();
+});
+
+function buildStudentLookupDom(rowsHtml = '') {
+    const html = `<!doctype html><html lang="tr"><body><main>
+        <section>
+            <h2>1. E-İkamet Başvuru Sorgulama</h2>
+            <table><tbody><tr>
+                <td><span class="z-label">E-İkamet Başvuru No:</span></td>
+                <td><input type="text" data-fixture="query-input" value=""></td>
+                <td><button type="button" data-fixture="query-btn">Başvuru Sorgula</button></td>
+            </tr></tbody></table>
+        </section>
+        <section>
+            <h3>2. Öğrenci Bilgileri</h3>
+            <table><tbody>
+                <tr>
+                    <td><span class="z-label">Başvuru Kayıt No:</span></td>
+                    <td><input type="text" readonly data-fixture="basvuru-input" value=""></td>
+                </tr>
+                <tr>
+                    <td><span class="z-label">Mevcut GöçNet İşlem Kayıt No:</span></td>
+                    <td class="z-hbox-separator"><img alt=""></td>
+                    <td><span class="z-label" data-fixture="islem-kayit-no">-(İşlem Henüz Başlatılmadı)-</span></td>
+                </tr>
+            </tbody></table>
+            <button type="button" data-fixture="save-btn">İşlemi Başlat / Kaydet</button>
+            <button type="button" data-fixture="upload-btn">Yükle</button>
+            <input type="file" data-fixture="upload-input">
+        </section>
+        <section>
+            <h2>Kayıtlı İkamet İşlemleri Listesi (Veritabanı Geçmişi &amp; Takip)</h2>
+            <input type="text" placeholder="Tüm veya kısmi no..." value="">
+            <input type="text" placeholder="Öğrenci no..." value="">
+            <select><option value="" selected>-- Tümü --</option><option value="completed">Tamamlandı</option></select>
+            <button type="button" class="z-button">Kayıtları Listele</button>
+            <div class="z-listbox">
+                <div class="z-listbox-header"><table><thead><tr>
+                    <th>ID</th><th>E-İkamet Başvuru No</th><th>Öğrenci No</th><th>GöçNet Kayıt No</th><th>Kayıt Tarihi</th><th>İşlemler</th>
+                </tr></thead></table></div>
+                <div class="z-listbox-body"><table><tbody data-fixture="rows">${rowsHtml}</tbody></table></div>
+            </div>
+        </section>
+    </main></body></html>`;
+    const dom = new JSDOM(html, { url: 'https://yoksis.yok.gov.tr/menu/gocnet-iletim', runScripts: 'outside-only', pretendToBeVisual: true });
+    return dom;
+}
+
+test('student-number lookup handles no_match, single match, multiple matches sorting, and filter mismatch safely', async () => {
+    const previousChrome = globalThis.chrome;
+    const commands = [];
+    let currentRowsHtml = '';
+    let onSelectRow = () => {};
+    let dom = buildStudentLookupDom('');
+
+    globalThis.chrome = {
+        runtime: {
+            sendMessage: async (message) => {
+                commands.push(message.command);
+                if (message.command?.action === 'queryGocnetRecordsByStudent') {
+                    dom.window.document.querySelector('[data-fixture="rows"]').innerHTML = currentRowsHtml;
+                    return { success: true, freshResponse: true };
+                }
+                if (message.command?.action === 'selectGocnetRecordRow') {
+                    onSelectRow(message.command);
+                    return { success: true, freshResponse: true };
+                }
+                return { success: false };
+            }
+        }
+    };
+
+    try {
+        // 0 matches
+        currentRowsHtml = '';
+        const noMatch = await lookupGocnetRecord(dom.window.document, { studentNumber: '99000000001' }, { requestId: 'stu-0', timeoutMs: 200 });
+        assert.deepEqual(noMatch, { state: 'no_match' });
+        assert.equal(commands.some((cmd) => cmd.action === 'selectGocnetRecordRow'), false);
+
+        // Single match with "Sorgulama Başarılı (DB Kaydı Yüklendi)" dialog (minimal body text)
+        commands.length = 0;
+        currentRowsHtml = `<tr class="z-listitem">
+            <td>10</td><td>2026-08-1234567</td><td>99000000001</td><td>70001</td><td>15.03.2026</td>
+            <td><button class="z-button">Seç &amp; Yükle</button></td>
+        </tr>`;
+        onSelectRow = (cmd) => {
+            dom.window.document.querySelector('[data-fixture="query-input"]').value = cmd.applicationNumber;
+            dom.window.document.querySelector('[data-fixture="basvuru-input"]').value = '16323286';
+            dom.window.document.querySelector('[data-fixture="islem-kayit-no"]').textContent = '85797 (TAMAMLANDI)';
+            appendDialogWithAutoClose(dom.window.document, `<div class="z-messagebox-window">
+                <div class="z-window-header">Sorgulama Başarılı (DB Kaydı Yüklendi)</div>
+                <div class="z-messagebox">Kayıt forma yüklendi.</div>
+                <button type="button" class="z-messagebox-button">Tamam</button>
+            </div>`);
+        };
+        const single = await lookupGocnetRecord(dom.window.document, { studentNumber: '99000000001' }, { requestId: 'stu-1', timeoutMs: 200 });
+        assert.deepEqual(single, {
+            state: 'found',
+            eIkametNo: '2026-08-1234567',
+            basvuruKayitNo: '16323286',
+            islemKayitNo: '85797'
+        });
+        assert.equal(dom.window.document.querySelector('.z-messagebox-window'), null);
+        assert.equal(commands[1].action, 'selectGocnetRecordRow');
+        assert.equal(commands[1].applicationNumber, '2026-08-1234567');
+
+        // Multiple matches: newest date wins, tie-breaks by numeric ID descending, unparseable date sorts last
+        commands.length = 0;
+        dom.window.document.querySelector('[data-fixture="query-input"]').value = '';
+        dom.window.document.querySelector('[data-fixture="basvuru-input"]').value = '';
+        currentRowsHtml = `
+            <tr class="z-listitem"><td>99</td><td>2026-08-0000001</td><td>99000000001</td><td>1</td><td>bad-date</td><td><button class="z-button">Seç &amp; Yükle</button></td></tr>
+            <tr class="z-listitem"><td>12</td><td>2026-08-0000002</td><td>99000000001</td><td>2</td><td>01.05.2026</td><td><button class="z-button">Seç &amp; Yükle</button></td></tr>
+            <tr class="z-listitem"><td>25</td><td>2026-08-0000003</td><td>99000000001</td><td>3</td><td>01.05.2026</td><td><button class="z-button">Seç &amp; Yükle</button></td></tr>
+            <tr class="z-listitem"><td>50</td><td>2026-08-0000004</td><td>99000000001</td><td>4</td><td>20.04.2026</td><td><button class="z-button">Seç &amp; Yükle</button></td></tr>
+        `;
+        const multi = await lookupGocnetRecord(dom.window.document, { studentNumber: '99000000001' }, { requestId: 'stu-multi', timeoutMs: 200 });
+        assert.deepEqual(multi, {
+            state: 'found',
+            eIkametNo: '2026-08-0000003',
+            basvuruKayitNo: '16323286',
+            islemKayitNo: '85797',
+            multipleMatches: true
+        });
+        assert.equal(commands[1].applicationNumber, '2026-08-0000003');
+
+        // Filter mismatch: row for another student fails closed
+        commands.length = 0;
+        currentRowsHtml = `<tr class="z-listitem">
+            <td>10</td><td>2026-08-9999999</td><td>99000000099</td><td>70002</td><td>15.03.2026</td>
+            <td><button class="z-button">Seç &amp; Yükle</button></td>
+        </tr>`;
+        const mismatch = await lookupGocnetRecord(dom.window.document, { studentNumber: '99000000001' }, { requestId: 'stu-mismatch', timeoutMs: 200 });
+        assert.deepEqual(mismatch, { state: 'unknown', reason: 'row_mismatch' });
+        assert.equal(commands.some((cmd) => cmd.action === 'selectGocnetRecordRow'), false);
+    } finally {
+        if (previousChrome === undefined) delete globalThis.chrome;
+        else globalThis.chrome = previousChrome;
+        dom.window.close();
+    }
+});
+
+test('background forwards studentNumber lookup, returns eIkametNo and multipleMatches, and allowlists new ZK commands', async () => {
+    const messageListeners = [];
+    const sentTabMessages = [];
+    const executedCommands = [];
+    const controllerReply = {
+        requestId: 'req-stu',
+        state: 'found',
+        eIkametNo: '2026-08-1234567',
+        basvuruKayitNo: '16323286',
+        islemKayitNo: '85797',
+        multipleMatches: true
+    };
+
+    const context = vm.createContext({
+        URL, Date, Set, Map, Object, Number, String, Array, Promise,
+        setTimeout, clearTimeout, setInterval, clearInterval,
+        console: { info() {}, warn() {}, error() {} },
+        chrome: {
+            runtime: {
+                lastError: null,
+                onStartup: { addListener() {} },
+                onInstalled: { addListener() {} },
+                onMessage: { addListener(listener) { messageListeners.push(listener); } },
+                getManifest: () => ({
+                    content_scripts: [{
+                        matches: ['https://portal.example.edu/*'],
+                        js: ['portal-security.js', 'bridge.js']
+                    }]
+                }),
+                getPlatformInfo: (cb) => cb?.({})
+            },
+            storage: {
+                local: { get: (_k, cb) => cb?.({}), set: (_v, cb) => cb?.(), remove: (_k, cb) => cb?.() },
+                session: { get: (_k, cb) => cb?.({}), set: (_v, cb) => cb?.(), remove: (_k, cb) => cb?.() }
+            },
+            tabs: {
+                onUpdated: { addListener() {} },
+                query: (_q, cb) => cb([{ id: 77, url: 'https://yoksis.yok.gov.tr/menu/gocnet.zul' }]),
+                get: (tabId, cb) => cb({ id: tabId, url: 'https://yoksis.yok.gov.tr/menu/gocnet.zul' }),
+                sendMessage: (tabId, msg, optionsOrCb, maybeCb) => {
+                    const cb = typeof optionsOrCb === 'function' ? optionsOrCb : maybeCb;
+                    sentTabMessages.push({ tabId, msg });
+                    cb(controllerReply);
+                }
+            },
+            scripting: {
+                executeScript: async (details) => {
+                    if (typeof details.func === 'function') {
+                        executedCommands.push(details.args?.[0]);
+                        return [{ result: { success: true, freshResponse: true } }];
+                    }
+                    return [];
+                }
+            }
+        }
+    });
+    context.globalThis = context;
+    vm.runInContext(portalSecuritySource, context);
+    vm.runInContext(storageLifecycleSource, context);
+    vm.runInContext(backgroundSource, context);
+
+    const listener = messageListeners[0];
+    const dispatch = (msg, sender) => new Promise((resolveResponse) => {
+        let settled = false;
+        let response;
+        let returned = false;
+        const asyncKeepOpen = listener(msg, sender, (value) => {
+            settled = true;
+            response = normalizeCrossRealm(value);
+            if (returned) resolveResponse(response);
+        });
+        returned = true;
+        if (settled || !asyncKeepOpen) resolveResponse(response);
+    });
+
+    const lookupRes = await dispatch({
+        source: 'IKAMET_PORTAL',
+        action: 'LOOKUP_GOCNET_RECORD',
+        requestId: 'req-stu',
+        studentNumber: '99000000001'
+    }, { tab: { id: 12, url: 'https://portal.example.edu/yetkili/' }, frameId: 0 });
+    assert.deepEqual(lookupRes, {
+        success: true,
+        requestId: 'req-stu',
+        state: 'found',
+        basvuruKayitNo: '16323286',
+        islemKayitNo: '85797',
+        eIkametNo: '2026-08-1234567',
+        multipleMatches: true
+    });
+    assert.deepStrictEqual(normalizeCrossRealm(sentTabMessages[0]), {
+        tabId: 77,
+        msg: {
+            action: 'YOKSIS_GOCNET_LOOKUP',
+            requestId: 'req-stu',
+            portalTabId: 12,
+            studentNumber: '99000000001'
+        }
+    });
+
+    const yoksisSender = { tab: { id: 77, url: 'https://yoksis.yok.gov.tr/menu/gocnet.zul' }, frameId: 0 };
+    const allowByStudent = await dispatch({
+        action: 'YOKSIS_ZK_COMMAND',
+        command: { action: 'queryGocnetRecordsByStudent', studentNumber: '99000000001', requestId: 'cmd-1' }
+    }, yoksisSender);
+    assert.equal(allowByStudent.success, true);
+
+    const allowSelect = await dispatch({
+        action: 'YOKSIS_ZK_COMMAND',
+        command: { action: 'selectGocnetRecordRow', studentNumber: '99000000001', applicationNumber: '2026-08-1234567', requestId: 'cmd-2' }
+    }, yoksisSender);
+    assert.equal(allowSelect.success, true);
+
+    const rejectBadStudent = await dispatch({
+        action: 'YOKSIS_ZK_COMMAND',
+        command: { action: 'queryGocnetRecordsByStudent', studentNumber: 'bad', requestId: 'cmd-3' }
+    }, yoksisSender);
+    assert.equal(rejectBadStudent.success, false);
+
+    const rejectBadSelect = await dispatch({
+        action: 'YOKSIS_ZK_COMMAND',
+        command: { action: 'selectGocnetRecordRow', studentNumber: '99000000001', applicationNumber: 'invalid', requestId: 'cmd-4' }
+    }, yoksisSender);
+    assert.equal(rejectBadSelect.success, false);
 });

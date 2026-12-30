@@ -543,3 +543,176 @@ test('setGocnetPhone accepts 7 to 10 digits including non-5 numbers and rejects 
         dom.window.close();
     }
 });
+
+test('queryGocnetRecordsByStudent clears other filters, resets checkbox and select, sets student number, and clicks Kayıtları Listele', async () => {
+    const dom = new JSDOM(`<section>
+        <h2>Kayıtlı İkamet İşlemleri Listesi (Veritabanı Geçmişi &amp; Takip)</h2>
+        <input data-widget="number" placeholder="Tüm veya kısmi no..." value="2099-01-0000001">
+        <input data-widget="name" placeholder="Ad, soyad veya ikisi..." value="TEST USER">
+        <input type="checkbox" data-widget="missing" checked>
+        <input data-widget="student" placeholder="Öğrenci no..." value="">
+        <select data-widget="process">
+            <option value="">-- Tümü --</option>
+            <option value="completed" selected>Tamamlandı</option>
+        </select>
+        <button class="z-button" data-widget="list">🔎 Kayıtları Listele</button>
+        <div class="z-listbox">
+            <div class="z-listbox-header"><table><thead><tr><th>E-İkamet Başvuru No</th><th>Öğrenci No</th><th>GöçNet Kayıt No</th></tr></thead></table></div>
+            <div class="z-listbox-body"><table><tbody><tr class="z-listitem"><td>${applicationNumber}</td><td>99000000001</td><td>1</td></tr></tbody></table></div>
+        </div>
+    </section>`, { runScripts: 'outside-only' });
+    const { window } = dom;
+    const observers = new Set();
+    const calls = [];
+    const notify = () => {
+        for (const watcher of [...observers]) watcher.onResponse();
+    };
+    const widgetFor = (element) => {
+        const kind = element?.getAttribute?.('data-widget');
+        if (kind === 'number' || kind === 'name' || kind === 'student') {
+            return {
+                value: element.value || '',
+                setValue(value) {
+                    calls.push([`${kind}.setValue`, value]);
+                    element.value = value;
+                    this.value = value;
+                },
+                getValue() { return this.value; },
+                fire(name, data) {
+                    calls.push([`${kind}.fire`, name, data?.value]);
+                    if (name === 'onChange') notify();
+                }
+            };
+        }
+        if (kind === 'missing') {
+            return {
+                setChecked(checked) {
+                    calls.push(['missing.setChecked', checked]);
+                    element.checked = checked;
+                },
+                fire(name, data) {
+                    calls.push(['missing.fire', name, data?.checked]);
+                    if (name === 'onCheck') notify();
+                }
+            };
+        }
+        if (kind === 'process') {
+            return {
+                _doChange() {
+                    calls.push(['process._doChange', element.value]);
+                    notify();
+                },
+                getSelectedIndex() { return element.selectedIndex; }
+            };
+        }
+        if (kind === 'list') {
+            return {
+                fire(name) {
+                    calls.push(['list.fire', name]);
+                    if (name === 'onClick') notify();
+                }
+            };
+        }
+        return null;
+    };
+    window.zk = { Widget: { $: widgetFor }, Desktop: { all: {} } };
+    window.zAu = { processing: () => false, getAuRequests: () => [] };
+    window.zWatch = {
+        listen({ onResponse }) { observers.add(onResponse); },
+        unlisten({ onResponse }) { observers.delete(onResponse); }
+    };
+    vm.runInContext(source, dom.getInternalVMContext());
+
+    try {
+        const bad = await window.YknZkForm.execute({ action: 'queryGocnetRecordsByStudent', studentNumber: '12', requestId: 'stu-bad' });
+        assert.equal(bad.success, false);
+        assert.equal(bad.error, 'bad_input');
+
+        const result = await window.YknZkForm.execute({
+            action: 'queryGocnetRecordsByStudent', studentNumber: '99000000001', requestId: 'stu-1'
+        });
+        assert.deepEqual(JSON.parse(JSON.stringify(result)), { success: true, freshResponse: true });
+        assert.equal(window.document.querySelector('[data-widget="number"]').value, '');
+        assert.equal(window.document.querySelector('[data-widget="name"]').value, '');
+        assert.equal(window.document.querySelector('[data-widget="missing"]').checked, false);
+        assert.equal(window.document.querySelector('[data-widget="process"]').selectedIndex, 0);
+        assert.equal(window.document.querySelector('[data-widget="student"]').value, '99000000001');
+        assert.equal(calls.at(-1)[0], 'list.fire');
+        assert.equal(observers.size, 0);
+    } finally {
+        dom.window.close();
+    }
+});
+
+test('selectGocnetRecordRow clicks the matching row button via ZK widget or DOM fallback and rejects missing/ambiguous rows', async () => {
+    const dom = new JSDOM(`<section>
+        <h2>Kayıtlı İkamet İşlemleri Listesi</h2>
+        <div class="z-listbox">
+            <div class="z-listbox-header"><table><thead><tr>
+                <th>ID</th><th>E-İkamet Başvuru No</th><th>Öğrenci No</th><th>GöçNet Kayıt No</th><th>İşlemler</th>
+            </tr></thead></table></div>
+            <div class="z-listbox-body"><table><tbody>
+                <tr class="z-listitem"><td>1</td><td>2099-01-0000001</td><td>99000000001</td><td>10</td><td><button class="z-button" data-widget="row-zk">📂 Seç &amp; Yükle</button></td></tr>
+                <tr class="z-listitem"><td>2</td><td>2099-01-0000002</td><td>99000000001</td><td>11</td><td><button class="z-button" data-fixture="row-dom">Seç / Yükle</button></td></tr>
+            </tbody></table></div>
+        </div>
+    </section>`, { runScripts: 'outside-only' });
+    const { window } = dom;
+    const observers = new Set();
+    let zkClicks = 0;
+    let domClicks = 0;
+    const notify = () => {
+        for (const watcher of [...observers]) watcher.onResponse();
+    };
+    window.document.querySelector('[data-fixture="row-dom"]').addEventListener('click', () => {
+        domClicks += 1;
+        notify();
+    });
+    window.zk = {
+        Widget: {
+            $: (element) => {
+                if (element?.getAttribute?.('data-widget') !== 'row-zk') return null;
+                return {
+                    fire(name) {
+                        if (name === 'onClick') {
+                            zkClicks += 1;
+                            notify();
+                        }
+                    }
+                };
+            }
+        },
+        Desktop: { all: {} }
+    };
+    window.zAu = { processing: () => false, getAuRequests: () => [] };
+    window.zWatch = {
+        listen({ onResponse }) { observers.add(onResponse); },
+        unlisten({ onResponse }) { observers.delete(onResponse); }
+    };
+    vm.runInContext(source, dom.getInternalVMContext());
+
+    try {
+        const resZk = await window.YknZkForm.execute({
+            action: 'selectGocnetRecordRow', studentNumber: '99000000001', applicationNumber: '2099-01-0000001', requestId: 'sel-1'
+        });
+        assert.deepEqual(JSON.parse(JSON.stringify(resZk)), { success: true, freshResponse: true });
+        assert.equal(zkClicks, 1);
+        assert.equal(domClicks, 0);
+
+        const resDom = await window.YknZkForm.execute({
+            action: 'selectGocnetRecordRow', studentNumber: '99000000001', applicationNumber: '2099-01-0000002', requestId: 'sel-2'
+        });
+        assert.deepEqual(JSON.parse(JSON.stringify(resDom)), { success: true, freshResponse: true });
+        assert.equal(zkClicks, 1);
+        assert.equal(domClicks, 1);
+
+        const missing = await window.YknZkForm.execute({
+            action: 'selectGocnetRecordRow', studentNumber: '99000000001', applicationNumber: '2099-01-9999999', requestId: 'sel-3'
+        });
+        assert.equal(missing.success, false);
+        assert.equal(missing.error, 'row_not_found');
+        assert.equal(observers.size, 0);
+    } finally {
+        dom.window.close();
+    }
+});

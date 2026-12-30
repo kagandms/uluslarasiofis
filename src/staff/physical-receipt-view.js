@@ -106,6 +106,7 @@ export function renderPhysicalReceiptControls(panel,state,handlers) {
                 firstName:intake.first_name,
                 lastName:intake.last_name,
                 passportNumber:intake.passport_number,
+                studentNumber:intake.student_number || '',
                 birthDate:intake.date_of_birth || '',
                 migrationGoDate:intake.updated_at || ''
             },tebligat,tebligatEvents.dialogOptions);

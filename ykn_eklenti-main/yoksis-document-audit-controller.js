@@ -5,6 +5,10 @@
     const reader = globalThis.YoksisDocumentAudit;
     const activeScans = new Map();
     const SELECTION_TIMEOUT_MS = 12_000;
+    // YÖKSİS fills list rows from the server only after they are scrolled into view.
+    const ROWS_TIMEOUT_MS = 5_000;
+    const REPEATED_ROWS_TIMEOUT_MS = 1_500;
+    const BOTTOM_QUIET_MS = 2_000;
 
     function isValidScanId(value) {
         return typeof value === 'string' && value.trim().length > 0 && value.length <= 128;
@@ -65,72 +69,130 @@
         }
     }
 
-    async function collectYoksisAuditQueueAcrossInnerScroll(rootDocument, targetEntries) {
+    async function scrollListTo(rootDocument, container, top) {
+        container.scrollTop = top;
+        container.dispatchEvent(new rootDocument.defaultView.Event('scroll', { bubbles: true }));
+        await waitForNextPaint(rootDocument);
+    }
+
+    function getMaxScrollTop(container) {
+        return Math.max(0, container.scrollHeight - container.clientHeight);
+    }
+
+    /** True when every list row in view has its text; a list without layout data counts as filled. */
+    function areVisibleRowsFilled(container) {
+        const viewTop = container.getBoundingClientRect().top;
+        const viewBottom = viewTop + container.clientHeight;
+        let filledHeight = 0;
+        let rowHeight = 0;
+        for (const row of container.querySelectorAll('tbody tr')) {
+            const rect = row.getBoundingClientRect();
+            if (!rect.height) continue;
+            rowHeight ||= rect.height;
+            const visibleHeight = Math.min(rect.bottom, viewBottom) - Math.max(rect.top, viewTop);
+            if (visibleHeight <= 1) continue;
+            if (!row.textContent.trim()) return false;
+            filledHeight += visibleHeight;
+        }
+        if (!rowHeight || getMaxScrollTop(container) === 0) return true;
+        return filledHeight >= container.clientHeight - rowHeight;
+    }
+
+    /** Resolves true as soon as check() passes after a DOM change, or false after timeoutMs. */
+    function waitForList(rootDocument, check, timeoutMs) {
+        return new Promise((resolve) => {
+            const Observer = rootDocument.defaultView?.MutationObserver || globalThis.MutationObserver;
+            let timer;
+            const observer = new Observer(() => { if (check()) finish(true); });
+            function finish(matches) {
+                clearTimeout(timer);
+                observer.disconnect();
+                resolve(matches);
+            }
+            timer = setTimeout(() => finish(check()), timeoutMs);
+            observeAccessibleRoots(observer, rootDocument);
+            if (check()) finish(true);
+        });
+    }
+
+    function hasMorePages(container) {
+        return Boolean(container.closest('.z-listbox')?.querySelector('.z-paging-next:not([disabled])'));
+    }
+
+    async function collectYoksisAuditQueueAcrossInnerScroll(rootDocument, targetEntries, {
+        rowsTimeoutMs = ROWS_TIMEOUT_MS, bottomQuietMs = BOTTOM_QUIET_MS, shouldStop = () => false
+    } = {}) {
         const container = findScrollableListContainer(rootDocument);
         if (!container) return { status: 'incomplete', entries: [], reason: 'record-list-scroll-container-not-found' };
 
         const originalScrollTop = container.scrollTop;
         const entries = [];
+        const unfilledPositions = [];
         let incompleteReason = '';
         let reachedBottom = false;
-        let bottomStableFrames = 0;
-        let previousSignature = '';
         const maxSteps = 1000;
 
+        const hasEveryTarget = () => Boolean(targetEntries?.every((target) => entries.some((entry) => (
+            entry.applicationNumber === target.applicationNumber
+            && entry.studentNumber === target.studentNumber
+        ))));
+        async function readVisibleRows() {
+            const timeoutMs = unfilledPositions.length >= 3
+                ? Math.min(rowsTimeoutMs, REPEATED_ROWS_TIMEOUT_MS) : rowsTimeoutMs;
+            const filled = await waitForList(rootDocument, () => areVisibleRowsFilled(container), timeoutMs);
+            const snapshot = reader.collectYoksisAuditQueue(rootDocument);
+            mergeQueueEntries(entries, snapshot);
+            if (snapshot.reason && snapshot.reason !== 'no-verifiable-records') incompleteReason ||= snapshot.reason;
+            return filled;
+        }
+
         try {
-            if (targetEntries) {
-                container.scrollTop = 0;
-                container.dispatchEvent(new rootDocument.defaultView.Event('scroll', { bubbles: true }));
-                await waitForNextPaint(rootDocument);
-            }
-            for (let step = 0; step < maxSteps; step += 1) {
-                const snapshot = reader.collectYoksisAuditQueue(rootDocument);
-                mergeQueueEntries(entries, snapshot);
-                if (snapshot.reason && snapshot.reason !== 'no-verifiable-records') incompleteReason ||= snapshot.reason;
-                if (targetEntries?.every((target) => entries.some((entry) => (
-                    entry.applicationNumber === target.applicationNumber
-                    && entry.studentNumber === target.studentNumber
-                )))) break;
-                const maxScrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
-                if (maxScrollTop === 0) {
-                    reachedBottom = true;
-                    break;
-                }
+            await scrollListTo(rootDocument, container, 0);
+            for (let step = 0; step < maxSteps && !shouldStop(); step += 1) {
+                if (!await readVisibleRows()) unfilledPositions.push(container.scrollTop);
+                if (hasEveryTarget()) break;
 
                 const currentScrollTop = container.scrollTop;
-                const nextScrollTop = Math.min(maxScrollTop, currentScrollTop + Math.max(1, Math.floor(container.clientHeight * 0.75)));
-                if (nextScrollTop > currentScrollTop) {
-                    container.scrollTop = nextScrollTop;
-                    container.dispatchEvent(new rootDocument.defaultView.Event('scroll', { bubbles: true }));
-                    await waitForNextPaint(rootDocument);
-                    bottomStableFrames = 0;
-                    continue;
-                }
-
-                const signature = `${container.scrollTop}:${entries.map((entry) => entry.applicationNumber).join(',')}`;
-                if (signature === previousSignature) bottomStableFrames += 1;
-                else bottomStableFrames = 0;
-                previousSignature = signature;
-                await waitForNextPaint(rootDocument);
-                if (bottomStableFrames >= 1) {
+                if (currentScrollTop >= getMaxScrollTop(container)) {
+                    // More rows may still arrive once the bottom is reached.
+                    const knownHeight = container.scrollHeight;
+                    const grew = await waitForList(rootDocument, () => container.scrollHeight > knownHeight, bottomQuietMs);
+                    if (grew) continue;
                     mergeQueueEntries(entries, reader.collectYoksisAuditQueue(rootDocument));
                     reachedBottom = true;
                     break;
                 }
+                await scrollListTo(rootDocument, container, Math.min(getMaxScrollTop(container),
+                    currentScrollTop + Math.max(1, Math.floor(container.clientHeight * 0.75))));
             }
+
+            // Go back up over the rows that were still empty on the way down.
+            let stillUnfilled = false;
+            if (reachedBottom) {
+                for (const position of [...unfilledPositions].reverse()) {
+                    if (shouldStop()) {
+                        stillUnfilled = true;
+                        break;
+                    }
+                    await scrollListTo(rootDocument, container, position);
+                    if (!await readVisibleRows()) stillUnfilled = true;
+                }
+            }
+            if (stillUnfilled) incompleteReason ||= 'record-rows-not-rendered';
         } finally {
             container.scrollTop = originalScrollTop;
             container.dispatchEvent(new rootDocument.defaultView.Event('scroll', { bubbles: true }));
         }
 
-        if (targetEntries?.every((target) => entries.some((entry) => (
-            entry.applicationNumber === target.applicationNumber
-            && entry.studentNumber === target.studentNumber
-        )))) {
-            if (incompleteReason) return { status: 'incomplete', entries, reason: incompleteReason };
+        if (hasEveryTarget()) {
+            // Rows outside the requested targets do not matter once every target was found.
+            if (incompleteReason && incompleteReason !== 'record-rows-not-rendered') {
+                return { status: 'incomplete', entries, reason: incompleteReason };
+            }
             return { status: 'complete', entries };
         }
         if (!reachedBottom) return { status: 'incomplete', entries, reason: 'record-list-bottom-not-confirmed' };
+        if (hasMorePages(container)) incompleteReason ||= 'record-list-has-more-pages';
         if (incompleteReason) return { status: 'incomplete', entries, reason: incompleteReason };
         return entries.length ? { status: 'complete', entries } : { status: 'incomplete', entries, reason: 'no-verifiable-records' };
     }
@@ -139,20 +201,17 @@
         const container = findScrollableListContainer(rootDocument);
         if (!container) return null;
         const originalScrollTop = container.scrollTop;
-        if (startAtTop) {
-            container.scrollTop = 0;
-            container.dispatchEvent(new rootDocument.defaultView.Event('scroll', { bubbles: true }));
-            await waitForNextPaint(rootDocument);
-        }
-        const maxScrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
+        if (startAtTop) await scrollListTo(rootDocument, container, 0);
         const stepSize = Math.max(1, Math.floor(container.clientHeight * 0.75));
         for (let step = 0; step < 1000; step += 1) {
+            const loadedButton = reader.findYoksisAuditRecordButton(rootDocument, entry);
+            if (loadedButton?.isConnected) return loadedButton;
+            await waitForList(rootDocument, () => areVisibleRowsFilled(container), REPEATED_ROWS_TIMEOUT_MS);
             const button = reader.findYoksisAuditRecordButton(rootDocument, entry);
             if (button?.isConnected) return button;
+            const maxScrollTop = getMaxScrollTop(container);
             if (container.scrollTop >= maxScrollTop) break;
-            container.scrollTop = Math.min(maxScrollTop, container.scrollTop + stepSize);
-            container.dispatchEvent(new rootDocument.defaultView.Event('scroll', { bubbles: true }));
-            await waitForNextPaint(rootDocument);
+            await scrollListTo(rootDocument, container, Math.min(maxScrollTop, container.scrollTop + stepSize));
         }
         container.scrollTop = originalScrollTop;
         container.dispatchEvent(new rootDocument.defaultView.Event('scroll', { bubbles: true }));
@@ -268,7 +327,9 @@
         const initialListScrollTop = initialListContainer?.scrollTop ?? null;
 
         try {
-            const queue = await collectYoksisAuditQueueAcrossInnerScroll(rootDocument, targetEntries);
+            const queue = await collectYoksisAuditQueueAcrossInnerScroll(rootDocument, targetEntries, {
+                shouldStop: () => scan.stopRequested
+            });
             let entries = queue.entries;
             if (targetEntries) {
                 entries = targetEntries.map((target) => queue.entries.find((entry) => (
@@ -305,7 +366,8 @@
                 }
 
                 const entry = entries[index];
-                const button = await findRecordButtonThroughScroll(rootDocument, entry);
+                const button = await findRecordButtonThroughScroll(rootDocument, entry)
+                    || await findRecordButtonThroughScroll(rootDocument, entry, true);
                 let result;
                 if (!button?.isConnected) {
                     result = { status: 'unreadable', reason: 'record-control-not-found' };
