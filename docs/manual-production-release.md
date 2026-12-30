@@ -416,6 +416,23 @@ Validation status: the baseline records the reviewed source boundary only; it do
 rollback safety. Real delivery of this mail has not been tested, and no preflight has run for the candidate that carries this
 baseline.
 
+## 0057 baseline evidence
+
+Dated 30 December 2026. Source: the owner explicitly approved, in the session conversation, applying
+`migrations/0057_residence_form_prefill_logs.sql` (SHA-256
+`dd4cb81468ebdd5d0420416e3326b81d6a9ea6e17f305850a277f579b60f25da`) to production D1 with
+`wrangler d1 migrations apply uluslarasiofis-production --remote --env production`; this workflow never applies migrations.
+A Time Travel bookmark was recorded before the apply (`0000093a-000015a8-00005151-7b5236e53291de03d265cfa75761a995`), and the
+pending list contained only `0057_residence_form_prefill_logs.sql`. The migration only creates the empty table
+`residence_form_prefill_logs` (with `ON DELETE CASCADE` on `application_id`) and index
+`idx_residence_form_prefill_logs_source_submitted`; no existing table or row was changed. Read-only checks afterwards:
+`wrangler d1 migrations list --remote --env production` reports no pending migrations, the table and index exist in
+`sqlite_master`, and `residence_form_prefill_logs` has 0 rows.
+
+The code-only baseline advanced to `cc90288f924c1712a9794da7df0110f4dc99706f` (the reviewed source that contains migration
+`0057`). Validation status: the baseline records the reviewed source boundary only; it does not prove live artifact equality
+or rollback safety, and no preflight has run for the candidate that carries this baseline.
+
 ## Workers AI binding (chatbot)
 
 Dated 2026-11-23. The Workers AI binding (`AI`) is **not** created or updated by the release
