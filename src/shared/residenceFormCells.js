@@ -31,7 +31,7 @@ const I_STEM_CENTER = (INK.I[0] + INK.I[1]) / 2 * UNIT;
 const DEFAULT_CAP_HEIGHT = 10.8;
 
 /** Well below the narrowest letter of a name in Helvetica, "I" or a space with 4.06 u. */
-const WIDTH_TOLERANCE_NAME = 2.2;
+const WIDTH_TOLERANCE_NAME = 2.8;
 const MIN_CONTRAST_RATIO = 0.25;
 const MIN_CONTRAST_LEVELS = 18;
 const MIN_SIGNAL_TO_NOISE = 3.5;
@@ -438,12 +438,14 @@ function matchProfile(profile, inkLeft, inkRight, letters, expectedWidth, bend) 
     const span = inkRight - inkLeft;
     const expected = new Float32Array(profile.length);
     let cursor = -letters[0].start;
-    for (const { start, end, advance } of letters) {
+    for (const { start, end, advance, blank } of letters) {
         const place = (unit) => {
             const share = unit / expectedWidth;
             return inkLeft + span * share + bend * 4 * share * (1 - share);
         };
-        for (let x = Math.max(0, Math.round(place(cursor + start))); x <= Math.min(profile.length - 1, Math.round(place(cursor + end))); x += 1) expected[x] = 1;
+        if (!blank) {
+            for (let x = Math.max(0, Math.round(place(cursor + start))); x <= Math.min(profile.length - 1, Math.round(place(cursor + end))); x += 1) expected[x] = 1;
+        }
         cursor += advance;
     }
     let [count, sumA, sumB, sumAA, sumBB, sumAB] = [0, 0, 0, 0, 0, 0];
@@ -463,8 +465,9 @@ function matchProfile(profile, inkLeft, inkRight, letters, expectedWidth, bend) 
 
 const toLetter = (character) => {
     const advance = characterAdvanceUnits(character);
+    if (character === ' ') return { start: 0, end: 0, advance: advance * UNIT, blank: true };
     const [start, end] = INK[toBase(character)] ?? [50, advance - 50];
-    return { start: start * UNIT, end: end * UNIT, advance: advance * UNIT };
+    return { start: start * UNIT, end: end * UNIT, advance: advance * UNIT, blank: false };
 };
 
 /**
@@ -474,8 +477,10 @@ const toLetter = (character) => {
  */
 export function compareLetterGaps(profile, inkLeft, inkRight, text) {
     const letters = [...text].map(toLetter);
+    if (letters.length < 2) return -1;
     const fit = (list) => {
         const width = list.reduce((sum, { advance }) => sum + advance, 0) - list[0].start - (list.at(-1).advance - list.at(-1).end);
+        if (width <= 0) return -1;
         return Math.max(...BENDS.map((bend) => matchProfile(profile, inkLeft, inkRight, list, width, bend * CELL.scale)));
     };
     const others = letters.map((_, index) => letters.toSpliced(index, 1))
@@ -597,16 +602,25 @@ export function measureCell(cell, candidate) {
     }
 
     const measuredWidth = (inkRight - inkLeft + 1) / k;
-    const hasSimilarWidth = candidate?.kind === 'name'
-        ? Math.abs(measuredWidth - expectedWidth) <= WIDTH_TOLERANCE_NAME
-        : measuredWidth >= expectedWidth * STRETCH_RANGE[0] && measuredWidth <= expectedWidth * STRETCH_RANGE[1];
-    if (!hasSimilarWidth) return { hasExpectedWidth: false, text: rawText, isDotCertain: false };
+    const isName = candidate?.kind === 'name';
+    const isInStretchRange = measuredWidth >= expectedWidth * STRETCH_RANGE[0] && measuredWidth <= expectedWidth * STRETCH_RANGE[1];
+    const hasCloseNameWidth = isName && Math.abs(measuredWidth - expectedWidth) <= WIDTH_TOLERANCE_NAME;
+    if (isName ? (!hasCloseNameWidth && !isInStretchRange) : !isInStretchRange) {
+        return { hasExpectedWidth: false, text: rawText, isDotCertain: false };
+    }
 
-    if (candidate?.kind !== 'name') {
+    if (!isName) {
         const profile = readInkProfile(gray, bg, width, bandTop, bandBottom, isRowBorder);
         const isRight = hasExpectedJoins(profile, inkLeft, inkRight, rawText)
             && compareLetterGaps(profile, inkLeft, inkRight, rawText) > MIN_GAP_ADVANTAGE;
         return { hasExpectedWidth: isRight, text: rawText, isDotCertain: isRight };
+    }
+
+    if (!hasCloseNameWidth) {
+        const profile = readInkProfile(gray, bg, width, bandTop, bandBottom, isRowBorder);
+        if (compareLetterGaps(profile, inkLeft, inkRight, rawText) <= MIN_GAP_ADVANTAGE) {
+            return { hasExpectedWidth: false, text: rawText, isDotCertain: false };
+        }
     }
 
     const areMarksRight = hasExpectedMarks(gray, bg, width, height, rawText, expectedWidth, inkLeft, inkRight, isRowBorder, peak, threshold, k);

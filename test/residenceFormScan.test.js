@@ -304,3 +304,68 @@ test('a number is not taken when the labels around it were misread', () => {
     assert.equal(fields.student_number, null);
     assert.equal(fields.student_phone, '+905000000003', 'the labels around the phone are fine');
 });
+
+test('moderately degraded scans keep legible fields while still rejecting illegible pages and regions', () => {
+    // 1. Page legibility between 0.55 and 0.65 (36/59 = 0.61) still reads unaffected rows; below 0.55 (31/59 = 0.53) drops all values.
+    const corruptibleLabels = [
+        'Kayıt Tarihi', 'Kayıt Numarası (Registration', 'Randevu Yeri (Place of', 'Başvuru Türü (Type of Application)',
+        'Başvurulan İkamet İzni Türü', 'Randevu Tarihi (Date of', 'Kalış Nedeni (Purpose of Stay)',
+        'Talep Edilen İzin Başlangıç Tarihi', 'Talep Edilen Bitiş Tarihi', 'Uyruk Kimlik No', 'Uyruğu',
+        'Diğer Uyruğu', 'Doğumdaki Uyruğu', 'Önceki Soyadı', 'Doğum Yeri', 'Baba Adı', 'Doğum Yeri Ülkesi',
+        '(Date of Registration)', 'Cinsiyeti', 'Yabancı Kimlik No', 'Biyometrik Fotoğraf Özelliklerini Sağlayamıyorum',
+        'Belge Türü', 'Belge No', 'Düzenleme Tarihi / Geçerlilik Tarihi', 'Veren Ülke / Makam',
+        'Tahakkuk No (Accrue No)', 'Adres (Address)', 'E-Posta (E-Mail)'
+    ];
+    const corruptLabels = (count) => {
+        const targets = new Set(corruptibleLabels.slice(0, count));
+        let changed = 0;
+        const lines = FIXTURES[PAGE_1].map(([text, ...box]) => {
+            if (!targets.has(text)) return [text, ...box];
+            changed += 1;
+            return [`${text.slice(0, -1)}x`, ...box];
+        });
+        assert.equal(changed, count);
+        return lines;
+    };
+    const pageAt61 = read(corruptLabels(23));
+    assert.equal(pageAt61.fields.last_name, 'DENEME');
+    assert.equal(pageAt61.fields.date_of_birth, '2003-08-21');
+    const pageAt53 = read(corruptLabels(28));
+    assert.deepEqual(pageAt53, { isForm: true, fields: EMPTY, codeIsHandwritten: false, cells: null });
+
+    // 2. Opposite-column label misreads do not block right-column passport_number or date_of_birth,
+    //    and 2 minor same-column misreads near passport_number (4/6 = 0.67) still pass while 3/6 (0.50) fails.
+    const leftNearPassport = new Set([
+        'Yabancı Kimlik No', 'Foreigner ID Number', 'Biyometrik Fotoğraf Özelliklerini Sağlayamıyorum',
+        '(I Do Not Meet Biometric Photo Specifications)', 'Belge Türü', 'Type of Document',
+        'Düzenleme Tarihi / Geçerlilik Tarihi', 'Date of Issue / Date of Validity'
+    ]);
+    const oppositeDamaged = FIXTURES[PAGE_1].map(([text, ...box]) => [leftNearPassport.has(text) ? `${text.slice(0, -1)}x` : text, ...box]);
+    assert.equal(read(oppositeDamaged).fields.passport_number, 'N014482913');
+    assert.equal(read(oppositeDamaged).fields.date_of_birth, '2003-08-21');
+
+    const twoSameCol = new Set(['UETS Address', 'Granting Country / Authority']);
+    const passportTwoMisread = FIXTURES[PAGE_1].map(([text, ...box]) => [twoSameCol.has(text) ? `${text.slice(0, -1)}x` : text, ...box]);
+    assert.equal(read(passportTwoMisread).fields.passport_number, 'N014482913');
+
+    const threeSameCol = new Set(['UETS Address', 'Granting Country / Authority', 'Number of Document']);
+    const passportThreeMisread = FIXTURES[PAGE_1].map(([text, ...box]) => [threeSameCol.has(text) ? `${text.slice(0, -1)}x` : text, ...box]);
+    assert.equal(read(passportThreeMisread).fields.passport_number, null);
+
+    // 3. A box where removeLabel matched the exact row label counts as row-legible even when the other label is missing.
+    const label = FIXTURES[PAGE_1].find(([text]) => text === 'Surname');
+    const otherLabel = FIXTURES[PAGE_1].find(([text]) => text === 'Soyadı');
+    const value = FIXTURES[PAGE_1].find(([text]) => text === 'DENEME');
+    const joined = ['Surname DENEME', label[1], value[2], value[3], value[4]];
+    const withoutBothLabels = FIXTURES[PAGE_1].filter((line) => line !== label && line !== otherLabel && line !== value);
+    const mergedOnly = read([...withoutBothLabels, joined]);
+    assert.equal(mergedOnly.fields.last_name, 'DENEME');
+    assert.equal(mergedOnly.cells.items.find(({ field }) => field === 'last_name')?.text, 'DENEME');
+    assert.equal(read([...withoutBothLabels, ['Sumame DENEME', ...joined.slice(1)]]).fields.last_name, null);
+
+    // 4. Gently widened width tolerances accept mild phone-photo stretch while still rejecting dropped/doubled chars.
+    const scale = 2300 / 1754;
+    const wider = (units) => ([text, left, top, right, bottom]) => [[text, left, top, right + Math.round(units * scale), bottom]];
+    assert.equal(readChanged(PAGE_1, 'N014482913', wider(4.5)).fields.passport_number, 'N014482913');
+    assert.equal(readChanged(PAGE_1, 'DENEME', wider(3.2)).fields.last_name, 'DENEME');
+});
