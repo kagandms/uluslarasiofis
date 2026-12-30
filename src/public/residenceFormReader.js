@@ -66,8 +66,12 @@ function readCurrent(name, values) {
     return String(value ?? '').trim();
 }
 
-function readShown(name, formValues) {
-    return name === 'date_of_birth' ? formatDate(formValues.date_of_birth) : formValues[name];
+function readShown(name, formValues, locale) {
+    if (name === 'date_of_birth') return formatDate(formValues.date_of_birth);
+    if (name === 'nationality' && formValues.nationality_code && locale) {
+        return getCountryName(formValues.nationality_code, locale) || formValues.nationality || '';
+    }
+    return formValues[name] || '';
 }
 
 function isSameValue(name, values, formValues) {
@@ -265,5 +269,52 @@ export function restorePrefill(stored, values) {
         applied: Array.isArray(stored.applied) ? VALUE_NAMES.filter((name) => stored.applied.includes(name)) : [],
         dotCertain,
         order: groupFields(values)
+    };
+}
+
+const PREFILL_LOG_FIELD_NAMES = Object.freeze([...PREFILL_FIELD_NAMES, 'fingerprint_code']);
+
+/**
+ * Summarizes which allowlisted fields came from the residence form unchanged, which the form left empty,
+ * and which prefilled fields were edited by the student.
+ * @param {object|null|undefined} prefill Prefill state from `mergeResidenceForm`, `mergeReplacementForm`, or `restorePrefill`.
+ * @param {object} [values] Current step or application field values.
+ * @param {string} [locale] Active UI locale used for formatting country names when changed.
+ * @returns {{ source: 'pdf'|'photo'|'unreadable'|'manual', filled_fields: string[], empty_fields: string[], changed_fields: Record<string, { from: string, to: string }> }}
+ */
+export function buildPrefillLogSummary(prefill, values = {}, locale) {
+    if (!prefill || typeof prefill !== 'object' || !SOURCES.includes(prefill.source)) {
+        return {
+            source: 'manual',
+            filled_fields: [],
+            empty_fields: [],
+            changed_fields: {}
+        };
+    }
+    const formValues = prefill.values || {};
+    const currentValues = values && typeof values === 'object' ? values : {};
+    const filledFields = [];
+    const emptyFields = [];
+    const changedFields = {};
+    for (const name of PREFILL_LOG_FIELD_NAMES) {
+        const fromValue = String(readShown(name, formValues, locale) ?? '').trim();
+        if (!fromValue) {
+            emptyFields.push(name);
+            continue;
+        }
+        if (isSameValue(name, currentValues, formValues)) {
+            filledFields.push(name);
+            continue;
+        }
+        changedFields[name] = {
+            from: fromValue,
+            to: readCurrent(name, currentValues)
+        };
+    }
+    return {
+        source: prefill.source,
+        filled_fields: filledFields,
+        empty_fields: emptyFields,
+        changed_fields: changedFields
     };
 }

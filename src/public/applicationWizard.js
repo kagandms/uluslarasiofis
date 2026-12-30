@@ -39,6 +39,7 @@ import {
     updatePrefillBadge
 } from './residenceFormPrefill.js';
 import {
+    buildPrefillLogSummary,
     describePrefill,
     listIdentityDifferences,
     mergeReplacementForm,
@@ -2383,9 +2384,11 @@ async function undoNumberOfRejectedSave(state, api, saveFn, patch, error) {
 
 function createAutosave(state, api, root) {
     const save = async (patch) => {
+        const prefillLog = state._pendingStepPrefillLog ?? null;
         const payload = {
             ...patch,
-            lock_version: state.application?.lock_version
+            lock_version: state.application?.lock_version,
+            ...(prefillLog ? { prefill_log: prefillLog } : {})
         };
         const saveFn = api.autosaveCurrentApplication || api.updateCurrentApplication;
         let application;
@@ -2394,6 +2397,10 @@ function createAutosave(state, api, root) {
         } catch (error) {
             await undoNumberOfRejectedSave(state, api, saveFn, patch, error);
             throw error;
+        }
+        if (prefillLog) {
+            state._lastSentPrefillLogJson = JSON.stringify(prefillLog);
+            state._onPrefillLogSent?.();
         }
         state.application = { ...state.application, lock_version: application.lock_version };
         return application;
@@ -2444,13 +2451,23 @@ function readActiveLocale(document) {
     return SUPPORTED_LOCALES.includes(lang) ? lang : 'tr';
 }
 
-function createContactDraft(fields, privacyNoticeVersion) {
+function buildWizardPrefillLog(root, state, fields) {
+    if (!state.residenceForm?.prefill) return null;
+    return buildPrefillLogSummary(
+        state.residenceForm.prefill,
+        fields,
+        readActiveLocale(root.ownerDocument)
+    );
+}
+
+function createContactDraft(fields, privacyNoticeVersion, prefillLog = null) {
     return {
         student_number: fields.student_number,
         application_type: fields.application_type,
         email: fields.student_email,
         phone: fields.student_phone,
-        privacy_notice_version: privacyNoticeVersion
+        privacy_notice_version: privacyNoticeVersion,
+        ...(prefillLog ? { prefill_log: prefillLog } : {})
     };
 }
 
@@ -2794,9 +2811,11 @@ async function saveStep(root, state, api) {
         let justCreatedDraft = false;
         if (state.step === 0 && !state.application) {
             failureStage = 'draft_creation';
+            const draftPrefillLog = buildWizardPrefillLog(root, state, fields);
             state.application = await api.createApplicationDraft(
-                createContactDraft(fields, state.privacyNotice?.version)
+                createContactDraft(fields, state.privacyNotice?.version, draftPrefillLog)
             );
+            if (draftPrefillLog) state._lastSentPrefillLogJson = JSON.stringify(draftPrefillLog);
             justCreatedDraft = true;
             clearContactDraftFields(root.ownerDocument.defaultView);
             removeNewApplicationParameter(root.ownerDocument.defaultView);
@@ -2805,9 +2824,38 @@ async function saveStep(root, state, api) {
         } else if (state.application && state.step <= 1) {
             failureStage = 'autosave';
             state.autosaveError = null;
-            state.autosave.schedule(buildAutosaveValues(fields));
-            if (!await state.autosave.flush()) {
-                throw state.autosaveError || Object.assign(new Error('Autosave failed.'), { code: 'AUTOSAVE_FAILED' });
+            const stepPrefillLog = buildWizardPrefillLog(root, state, fields);
+            let sentPrefillLogInFlush = false;
+            state._pendingStepPrefillLog = stepPrefillLog;
+            state._onPrefillLogSent = () => { sentPrefillLogInFlush = true; };
+            try {
+                state.autosave.schedule(buildAutosaveValues(fields));
+                if (!await state.autosave.flush()) {
+                    throw state.autosaveError || Object.assign(new Error('Autosave failed.'), { code: 'AUTOSAVE_FAILED' });
+                }
+            } finally {
+                state._pendingStepPrefillLog = null;
+                state._onPrefillLogSent = null;
+            }
+            if (stepPrefillLog && !sentPrefillLogInFlush) {
+                const serializedLog = JSON.stringify(stepPrefillLog);
+                if (serializedLog !== state._lastSentPrefillLogJson) {
+                    const saveFn = api.autosaveCurrentApplication || api.updateCurrentApplication;
+                    if (typeof saveFn === 'function') {
+                        try {
+                            const updated = await saveFn({
+                                lock_version: state.application.lock_version,
+                                prefill_log: stepPrefillLog
+                            });
+                            if (Number.isSafeInteger(updated?.lock_version)) {
+                                state.application = { ...state.application, lock_version: updated.lock_version };
+                            }
+                            state._lastSentPrefillLogJson = serializedLog;
+                        } catch {
+                            // Best-effort telemetry sync must not block step navigation.
+                        }
+                    }
+                }
             }
             if (isReplacementPending(state)) {
                 state.residenceForm.isSaved = true;
@@ -3017,7 +3065,11 @@ async function submitApplication(root, state, api) {
             }
             state.application = await api.acceptCurrentApplicationDeclaration(version);
         }
-        state.application = await api.submitCurrentApplication();
+        const submitValues = { ...(state.application || {}), ...(state.formValues || {}) };
+        const submitPrefillLog = buildWizardPrefillLog(root, state, submitValues);
+        state.application = submitPrefillLog
+            ? await api.submitCurrentApplication(submitPrefillLog)
+            : await api.submitCurrentApplication();
         submitted = state.application?.status !== 'draft';
         if (submitted) acknowledgePrivacyNotice(root.ownerDocument.defaultView);
         clearContactDraftFields(root.ownerDocument.defaultView);
