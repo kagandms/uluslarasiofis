@@ -253,6 +253,67 @@ test('an address on bent paper is confirmed, with one letter more or less it is 
     }
 });
 
+test('a name on slightly bent paper is confirmed via letter gaps while still checking dots, marks, and missing/added letters', () => {
+    const stretchCell = (cell, stretch) => {
+        const anchorX = 10 * CELL.scale;
+        const gray = new Uint8Array(cell.gray.length);
+        for (let y = 0; y < cell.height; y += 1) {
+            for (let x = 0; x < cell.width; x += 1) {
+                const from = Math.max(0, Math.min(cell.width - 1, Math.round(anchorX + (x - anchorX) / stretch)));
+                gray[y * cell.width + x] = cell.gray[y * cell.width + from];
+            }
+        }
+        return { ...cell, gray };
+    };
+
+    const nameCell = renderSyntheticCell('MUHAMMED ALİ', { blurPasses: 1 });
+    // Even on a flat long name where a dropped/added narrow character falls inside STRETCH_RANGE, compareLetterGaps rejects it.
+    for (const wrong of ['MUHAMMED AL', 'MUHAMMED ALİİ', 'MUHAMMEDALİ']) {
+        assert.deepEqual(measureCell(nameCell, { text: wrong, kind: 'name' }), {
+            hasExpectedWidth: false,
+            text: wrong,
+            isDotCertain: false
+        }, `flat ${wrong}`);
+    }
+
+    // 0.96 and 1.035 stretches move measured width outside WIDTH_TOLERANCE_NAME (2.8 u) yet stay within STRETCH_RANGE.
+    for (const [stretch, wrongCases] of [
+        [0.96, ['MUHAMMED Aİ', 'MUHAMMED ALİİ', 'MUHAMED ALİ']],
+        [1.035, ['MUHAMMED AL', 'MUHAMMED ALİL', 'MUHAMED ALİ', 'MUHAMMEDALİ']]
+    ]) {
+        const bent = stretchCell(nameCell, stretch);
+        assert.deepEqual(measureCell(bent, { text: 'MUHAMMED ALI', kind: 'name' }), {
+            hasExpectedWidth: true,
+            text: 'MUHAMMED ALİ',
+            isDotCertain: true
+        }, `stretch ${stretch}`);
+        for (const wrong of wrongCases) {
+            assert.deepEqual(measureCell(bent, { text: wrong, kind: 'name' }), {
+                hasExpectedWidth: false,
+                text: wrong,
+                isDotCertain: false
+            }, `${stretch} ${wrong}`);
+        }
+    }
+
+    // Wrong Turkish diacritic mark on a bent-paper name is still rejected.
+    const k = CELL.scale;
+    const markedCell = renderSyntheticCell('TAŞARMA DENEME', { blurPasses: 1 });
+    const baseline = Math.round(markedCell.height / 2 + 5.5 * k);
+    let cursor = 10 * k - (INK.T?.[0] ?? 50) * UNIT * k;
+    for (const [index, ch] of [...'TAŞARMA DENEME'].entries()) {
+        const center = cursor + measureCharacter(ch) * k / 2;
+        cursor += measureCharacter(ch) * k;
+        if (index !== 2) continue;
+        for (let y = Math.round(baseline + 1 * k); y < baseline + 3 * k; y += 1) {
+            for (let x = Math.round(center - k); x < center + k; x += 1) markedCell.gray[y * markedCell.width + x] = 85;
+        }
+    }
+    const bentMarked = stretchCell(markedCell, 0.965);
+    assert.equal(measureCell(bentMarked, { text: 'TAŞARMA DENEME', kind: 'name' }).hasExpectedWidth, true);
+    assert.equal(measureCell(bentMarked, { text: 'TASARMA DENEME', kind: 'name' }).hasExpectedWidth, false);
+});
+
 test('"rn" and "m" are told apart although they are almost equally wide', () => {
     for (const [text, wrong] of [['ornek@example.com', 'omek@example.com'], ['omek@example.com', 'ornek@example.com'], ['a.turna@example.com', 'a.tuma@example.com']]) {
         const cell = renderSyntheticCell(text, { height: 200, blurPasses: 2 });

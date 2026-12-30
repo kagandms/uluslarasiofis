@@ -87,23 +87,25 @@ const BOXES = Object.freeze({
 
 const MIN_LABELS = 12;
 /** When most of the known words were misread, an unknown word on the same photo cannot be trusted either. */
-const MIN_LEGIBLE_SHARE = 0.65;
-/** The same for a number, among the labels around it: digits are equally wide, so nothing else shows a misread one. */
-const MIN_LEGIBLE_SHARE_NEAR_NUMBER = 0.85;
+const MIN_LEGIBLE_SHARE = 0.55;
+/** The same for a number, among the same-column labels around it: digits are equally wide, so nothing else shows a misread one. */
+const MIN_LEGIBLE_SHARE_NEAR_NUMBER = 0.65;
 const NEAR_NUMBER = 90;
+/** Horizontal split between the left and right label/value columns on the flat form (1240 px wide). */
+const COLUMN_SPLIT_X = 500;
 /**
  * How far a value may stand from its printed place: a later start or another width means lost or added characters. An
  * earlier start happens on bent paper; an added character there still shows in the width.
  */
-const START_RANGE = [-14, 3];
+const START_RANGE = [-18, 7];
 /** Usual distance between the box of a value and its printed left edge. */
 const LABEL_GAP = 4.5;
-const WIDTH_TOLERANCE = 5.5;
+const WIDTH_TOLERANCE = 6.8;
 /** Names and addresses have no fixed pattern, so also a lost narrow letter ("i", "l") must show in the width. */
-const FREE_TEXT_WIDTH_TOLERANCE = 3.5;
+const FREE_TEXT_WIDTH_TOLERANCE = 5.0;
 /** Print narrower than its text means an added letter. Without one of these letters in the text, only a wide one could be added. */
 const NARROW_CHARACTERS = /[Iİiıl.'’| -]/u;
-const ROW_TOLERANCE = 8;
+const ROW_TOLERANCE = 11;
 const LINE_SPACING = 17;
 const MAX_TILT = Math.tan(20 * Math.PI / 180);
 
@@ -340,9 +342,9 @@ function readBox(page, name) {
     const texts = rows.map(({ text, x0, x1 }) => {
         const start = x0 - dx - box.left;
         if (start > START_RANGE[1]) return null;
-        if (start >= START_RANGE[0]) return { text, width: x1 - x0 };
+        if (start >= START_RANGE[0]) return { text, width: x1 - x0, hasMatchedLabel: false };
         const value = removeLabel(text, box.labels);
-        return value && { text: value, width: x1 - dx - box.left + LABEL_GAP };
+        return value && { text: value, width: x1 - dx - box.left + LABEL_GAP, hasMatchedLabel: true };
     });
     return texts.every(Boolean) ? texts : null;
 }
@@ -373,12 +375,15 @@ function readWrappedText(page, name, tolerance = WIDTH_TOLERANCE) {
 function isRowLegible(page, name) {
     const keys = BOXES[name].labels.map(toKey);
     return page.matches.some(({ label, line }) => keys.includes(label.key) && line.key === label.key
-        && Math.abs(label.y - BOXES[name].middle) < BOXES[name].height / 2);
+        && Math.abs(label.y - BOXES[name].middle) < BOXES[name].height / 2)
+        || Boolean(readBox(page, name)?.some(({ hasMatchedLabel }) => hasMatchedLabel));
 }
 
-/** Whether the labels around this box were read letter by letter; a blurred, shaded or folded spot fails here. */
+/** Whether the same-column labels around this box were read letter by letter; a blurred, shaded or folded spot fails here. */
 function isAreaLegible(page, name) {
-    const near = REFERENCE_LABELS[page.pageNumber].filter(({ y }) => Math.abs(y - BOXES[name].middle) < NEAR_NUMBER);
+    const box = BOXES[name];
+    const near = REFERENCE_LABELS[page.pageNumber].filter(({ x, y }) => (x < COLUMN_SPLIT_X) === (box.left < COLUMN_SPLIT_X)
+        && Math.abs(y - box.middle) < NEAR_NUMBER);
     const read = page.matches.filter(({ label, line }) => near.includes(label) && label.key === line.key);
     return isRowLegible(page, name) && read.length >= near.length * MIN_LEGIBLE_SHARE_NEAR_NUMBER;
 }
@@ -410,6 +415,8 @@ function readNameCandidate(page, name) {
 /** The form prints birth dates as "7 / 11 / 2005"; the engine often drops the blanks. */
 function readDate(page, name, today) {
     if (!isAreaLegible(page, name)) return null;
+    const rawDate = readSingleLine(page, name);
+    if (rawDate) return parsePastDate(rawDate.replace(/ ?\/ ?/g, ' / '), today);
     return parsePastDate(readSingleLine(page, name, { normalize: (text) => text.replace(/ ?\/ ?/g, ' / ') }), today);
 }
 
@@ -465,8 +472,8 @@ function listPassportReadings(text) {
 }
 
 /**
- * Takes a passport number only when look-alike characters leave one reading: "FA7731906" has one, but "C04718256" may
- * also be "CO4718256" unless the country's own pattern decides.
+ * Takes a passport number when look-alike characters leave one reading ("FA7731906", or "C04718256" narrowed by the
+ * country's pattern), or without a country pattern when the OCR text itself already has a valid passport shape.
  */
 function readPassportNumber(page, nationalityCode) {
     if (!isAreaLegible(page, 'passportNumber')) return null;
@@ -474,7 +481,9 @@ function readPassportNumber(page, nationalityCode) {
     if (!/^[A-Z0-9]+$/.test(text)) return null;
     const pattern = PASSPORT_PATTERNS[nationalityCode];
     const readings = listPassportReadings(text).filter((reading) => !pattern || pattern.test(reading));
-    return readings.length === 1 ? readings[0] : null;
+    if (readings.length === 1) return readings[0];
+    if (!pattern && readings.includes(text)) return text;
+    return null;
 }
 
 const KNOWN_MAIL_DOMAINS = ['gmail.com', 'hotmail.com', 'outlook.com', 'yahoo.com', 'icloud.com', 'yandex.com', 'yandex.ru', 'mail.ru', 'mail.com', 'live.com', 'ymail.com'];
