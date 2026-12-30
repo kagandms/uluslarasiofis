@@ -12,6 +12,7 @@ import {
 import { PUBLIC_MESSAGES, SESSION3_MESSAGES, SUPPORTED_LOCALES } from '../src/public/i18n/messages.js';
 import { acknowledgePrivacyNotice } from '../src/public/privacyNoticeModal.js';
 import { readIstanbulDate } from '../src/shared/age.js';
+import { waitFor } from './helpers/wait-for.js';
 
 const TEST_PRIVACY_NOTICE = Object.freeze({
     available: true,
@@ -21,7 +22,8 @@ const TEST_PRIVACY_NOTICE = Object.freeze({
 
 async function initializeApplicationWizard(root, api, options = {}) {
     if (!api.readApplicationPrivacyNotice) api.readApplicationPrivacyNotice = async () => TEST_PRIVACY_NOTICE;
-    return initializeApplicationWizardRaw(root, api, options);
+    // These tests start at step 1; the form upload before it is covered by residenceFormWizard.test.js.
+    return initializeApplicationWizardRaw(root, api, { skipResidenceFormIntake: true, ...options });
 }
 
 test('new application stays blocked before contact fields when approved notice is unavailable', async () => {
@@ -50,7 +52,7 @@ test('new application shows the privacy notice before contact fields without req
         async readApplicationPrivacyNotice() { return TEST_PRIVACY_NOTICE; }
     };
 
-    const state = await initializeApplicationWizardRaw(root, api, { startNewApplication: true });
+    const state = await initializeApplicationWizardRaw(root, api, { startNewApplication: true, skipResidenceFormIntake: true });
 
     assert.ok(root.querySelector('#application-step-form'));
     assert.ok(root.querySelector('[name="student_email"]'));
@@ -712,27 +714,35 @@ test('applicant can add ordered page photos and upload them as one PDF for a doc
 
 test('an incomplete residence form still uploads and its card tells the student', async () => {
     const { document, root, state, api } = await createFingerprintWizard('registered', 'FP-A/42');
+    const { PDFDocument } = await import('pdf-lib');
+    const onePage = await PDFDocument.create();
+    onePage.addPage([595, 842]);
     const requirement = {
         code: 'residence_application_form', required: true, label_key: 'documentResidenceApplicationForm',
         description_key: 'documentResidenceApplicationFormHelp', accepted_media_types: ['application/pdf', 'image/jpeg'],
-        max_byte_size: 1024, revision_number: null, revision_status: null, upload_status: null,
+        max_byte_size: 1024 * 1024, revision_number: null, revision_status: null, upload_status: null,
         scan_status: null, cleanup_status: null, filename: null
     };
     let uploads = 0;
     api.readCurrentStudentDocumentRequirements = async () => ({ requirements: [requirement] });
     api.createStudentDocumentUploadIntent = async () => { uploads += 1; return { upload: { intent_id: 'intent-form' } }; };
     api.putStudentDocumentDirect = async () => {};
-    api.finalizeStudentDocumentUpload = async () => ({ code: requirement.code, revision_number: 1 });
+    api.finalizeStudentDocumentUpload = async () => {
+        Object.assign(requirement, { revision_number: 1, revision_status: 'submitted', upload_status: 'finalized', scan_status: 'pending', filename: 'form.pdf' });
+        return { code: requirement.code, revision_number: 1 };
+    };
     await submitWizard(root);
     const input = root.querySelector('[data-document-code="residence_application_form"] input[type="file"]');
-    const file = new document.defaultView.File([new Uint8Array([255, 216, 255])], 'form.jpg', { type: 'image/jpeg' });
+    const file = new document.defaultView.File([await onePage.save()], 'form.pdf', { type: 'application/pdf' });
     Object.defineProperty(input, 'files', { value: [file] });
     input.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
-    for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    await waitFor('the form upload', () => state.uploads[requirement.code]?.state === 'complete');
 
     assert.equal(uploads, 1);
-    assert.equal(state.uploads[requirement.code].state, 'complete');
-    assert.match(root.querySelector('.document-upload-notice').textContent, /4 sayfanın tamamını/u);
+    assert.match(root.querySelector('.residence-pages').textContent, /1\/4 sayfa/u);
+    // The card names the missing pages once, and Continue waits for them.
+    assert.equal(root.querySelector('.document-upload-notice'), null);
+    assert.equal(root.querySelector('#application-step-form button[type="submit"]').disabled, true);
     document.defaultView.close();
 });
 
@@ -1673,13 +1683,13 @@ test('optimistic locking conflict during autosave surfaces localized conflict al
     document.defaultView.close();
 });
 
-test('submission confirmation shows the Telegram / e-mail notification callout right before the tracking link in all five languages', () => {
+test('submission confirmation promises only the e-mails that are really sent, right before the tracking link in all five languages', () => {
     const expectedCallouts = {
-        tr: 'Durum değişikliklerini anında öğrenmek için "Başvurumu Sorgula" sayfasından Telegram veya e-posta bildirimlerini açabilirsiniz.',
-        en: 'To receive instant updates when your status changes, you can enable Telegram or e-mail notifications on the "Track my application" page.',
-        ru: 'Чтобы сразу получать уведомления об изменении статуса, вы можете включить уведомления в Telegram или по e-mail на странице «Проверить статус заявки».',
-        tk: 'Arzaňyzyň ýagdaýy üýtgände dessine habar almak üçin «Arzamyň ýagdaýyny barla» sahypasyndan Telegram ýa-da e-poçta habarnamalaryny açyp bilersiňiz.',
-        ar: 'لتلقي إشعارات فورية عند تغيّر حالة طلبك، يمكنك تفعيل إشعارات تيليجرام أو البريد الإلكتروني من صفحة «تتبّع طلبي».'
+        tr: 'Başvurunuz Göç İdaresine iletilince veya bir belgeyi yeniden yüklemeniz gerekince size kendiliğinden e-posta göndeririz. Başvurunuzun durumunu “Başvurumu Sorgula” sayfasından görebilirsiniz.',
+        en: 'We automatically e-mail you when your application is forwarded to the Migration Authority or when you need to upload a document again. You can see the status of your application on the “Track my application” page.',
+        ru: 'Мы автоматически отправим вам письмо, когда заявка будет передана в Миграционное управление или когда нужно будет повторно загрузить документ. Статус заявки можно посмотреть на странице «Проверить статус заявки».',
+        tk: 'Arzaňyz Migrasiýa edarasyna iberilende ýa-da resminamany täzeden ýüklemeli bolanyňyzda size awtomatik e-poçta ibereris. Arzaňyzyň ýagdaýyny «Arzamyň ýagdaýyny barla» sahypasynda görüp bilersiňiz.',
+        ar: 'نرسل إليك بريدًا إلكترونيًا تلقائيًا عند إرسال طلبك إلى إدارة الهجرة، وعندما تحتاج إلى رفع مستند مرة أخرى. يمكنك الاطلاع على حالة طلبك في صفحة «تتبّع طلبي».'
     };
     assert.deepEqual([...SUPPORTED_LOCALES].sort(), Object.keys(expectedCallouts).sort());
     for (const locale of SUPPORTED_LOCALES) {
@@ -2701,6 +2711,7 @@ test('opening a new application scrolls to its fields only after the privacy not
         }, { startNewApplication: true });
         assert.deepEqual(targets, acknowledged ? [{ className: 'application-step-fields', block: 'start' }] : []);
         assert.ok(root.querySelector('.application-privacy-notice'), 'the notice stays on the page');
+        assert.ok(root.querySelector('.application-privacy-notice > .soft-details-box > [data-privacy-notice]'), 'and opens softly');
         assert.equal(document.activeElement, document.body, 'no field is focused, so no phone keyboard opens');
         document.dispatchEvent(new document.defaultView.Event('public:locale-changed'));
         assert.equal(targets.length, acknowledged ? 1 : 0, 'later re-renders never move the page');
@@ -2708,13 +2719,42 @@ test('opening a new application scrolls to its fields only after the privacy not
     }
 });
 
-test('the second step scrolls to its fields with focus on its heading, while an error keeps the focus on the error', async () => {
+test('every step after the first has one way back, beside its heading, and nothing below its main button', async () => {
+    const { document, root, state } = await createFingerprintWizard('registered', 'FP-A/42');
+    const targets = recordScrollTargets(document);
+    const readRow = () => {
+        const row = root.querySelector('.application-step-heading');
+        const wizard = root.querySelector('.application-wizard');
+        assert.equal(wizard.lastElementChild.className, 'application-step-fields', 'nothing follows the step');
+        assert.equal(root.querySelectorAll('[data-action="previous"]').length, state.step > 0 ? 1 : 0);
+        const next = row.nextElementSibling.className;
+        return { parts: [...row.children].map((element) => element.tagName), next };
+    };
+    assert.deepEqual(readRow(), { parts: ['BUTTON', 'H2'], next: 'application-step-fields' }, 'step 2');
+    await advanceWizardToReview(root, state);
+    assert.equal(state.step, 3);
+    assert.deepEqual(readRow(), { parts: ['BUTTON', 'H2'], next: 'application-step-bar' }, 'step 4');
+    for (const [step, target] of [[2, 'application-wizard'], [1, 'application-step-heading'], [0, 'application-step-heading']]) {
+        targets.length = 0;
+        const back = root.querySelector('[data-action="previous"]');
+        assert.equal(back.textContent, 'Geri');
+        assert.equal(back.type, 'button');
+        back.click();
+        assert.equal(state.step, step);
+        assert.equal(targets[0].className, target);
+        assert.equal(document.activeElement, root.querySelector('.application-step-heading h2'));
+    }
+    assert.deepEqual(readRow(), { parts: ['H2'], next: 'application-step-fields' }, 'step 1 has no way back');
+    document.defaultView.close();
+});
+
+test('the second step scrolls to its heading right above the fields and focuses it, while an error keeps the focus on the error', async () => {
     const { document, root, state, api } = await createFingerprintWizard('registered', 'FP-A/42');
     root.querySelector('[data-action="previous"]').click();
     const targets = recordScrollTargets(document);
     await submitWizard(root);
     assert.equal(state.step, 1);
-    assert.deepEqual(targets, [{ className: 'application-step-fields', block: 'start' }]);
+    assert.deepEqual(targets, [{ className: 'application-step-heading', block: 'start' }]);
     assert.equal(document.activeElement.tagName, 'H2');
 
     api.readCurrentStudentDocumentRequirements = async () => { throw Object.assign(new Error('Load failed.'), { code: 'SERVER_ERROR' }); };

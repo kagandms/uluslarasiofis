@@ -4,6 +4,7 @@ const MAX_LINES = 3000;
 const MAX_LINE_CHARS = 1000;
 // The staff page waits for this answer, so a slow relay counts as unknown.
 const STATUS_LIMIT_MS = 2_000;
+const MAX_ESTIMATE_MS = 600_000;
 const MAX_READERS = 20;
 const READER_STATES = new Set(['ready', 'reading', 'offline']);
 
@@ -32,20 +33,44 @@ export function toTextAnnotations(lines) {
     return { responses: [{ textAnnotations: annotations }] };
 }
 
+/** `OFFICE_OCR_READ`: `only` lets staff and students read, `staff` only staff; any other value switches reading off. */
+export function isOfficeReadingOn(environment) {
+    return ['only', 'staff'].includes(environment.OFFICE_OCR_READ) && Boolean(environment.OFFICE_OCR);
+}
+
+export function isStudentReadingOn(environment) {
+    return environment.OFFICE_OCR_READ === 'only' && isOfficeReadingOn(environment);
+}
+
+/** Runs one relay call with a time limit. A failing relay rejects; a silent one gives `lateValue`. */
+async function callWithLimit(call, limitMs, lateValue) {
+    let timer;
+    try {
+        const limit = new Promise((resolve) => { timer = setTimeout(() => resolve(lateValue), limitMs); });
+        return await Promise.race([call(), limit]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 /**
- * Reads one page on the office PC. Returns null when reading is off or the PC cannot answer; a page without text is an
- * empty result. `OFFICE_OCR_READ` must be `only`; any other value switches reading off.
- * Logs only the outcome and duration, never page content.
+ * Reads one page on the office PC and returns its checked text lines.
+ * Logs only the outcome and duration, never page content or a job id.
+ * @param {Uint8Array} imageBytes One page.
+ * @param {object} environment Worker bindings.
+ * @param {{limitMs?: number, priority?: 'staff'|'other', id?: string, source?: string}} [options] Without the last three the
+ * relay is called exactly as before, so an older relay keeps working for staff.
+ * @returns {Promise<{status: string, lines: Array<[string, number, number, number, number]>}>} `ok` with lines, `empty` for
+ * a page without text, `off` when reading is off, otherwise the reason there is no answer.
  */
-export async function readOnOfficePc(imageBytes, environment, { limitMs = READ_LIMIT_MS } = {}) {
-    if (environment.OFFICE_OCR_READ !== 'only' || !environment.OFFICE_OCR) return null;
+export async function readOfficePageLines(imageBytes, environment, { limitMs = READ_LIMIT_MS, ...options } = {}) {
+    if (!isOfficeReadingOn(environment)) return { status: 'off', lines: [] };
     const startedAt = Date.now();
     let status = 'failed';
     let lines = [];
-    let timer;
     try {
-        const limit = new Promise((resolve) => { timer = setTimeout(() => resolve({ status: 'timeout' }), limitMs); });
-        const result = await Promise.race([environment.OFFICE_OCR.read(imageBytes), limit]);
+        const relayArguments = Object.keys(options).length > 0 ? [imageBytes, options] : [imageBytes];
+        const result = await callWithLimit(() => environment.OFFICE_OCR.read(...relayArguments), limitMs, { status: 'timeout' });
         status = String(result?.status || 'failed');
         if (status === 'ok') {
             const isValid = Array.isArray(result.lines) && result.lines.length <= MAX_LINES && result.lines.every(isLine);
@@ -54,12 +79,48 @@ export async function readOnOfficePc(imageBytes, environment, { limitMs = READ_L
         }
     } catch {
         status = 'unreachable';
-    } finally {
-        clearTimeout(timer);
     }
     console.log(JSON.stringify({ event: 'office_ocr_read', status, duration_ms: Date.now() - startedAt }));
+    return { status, lines };
+}
+
+/**
+ * Reads one page for the staff tools. Returns null when reading is off or the PC cannot answer; a page without text is an
+ * empty result. Takes the options of `readOfficePageLines`.
+ */
+export async function readOnOfficePc(imageBytes, environment, options) {
+    const { status, lines } = await readOfficePageLines(imageBytes, environment, options);
     if (status === 'empty') return { responses: [{ textAnnotations: [] }] };
     return status === 'ok' ? toTextAnnotations(lines) : null;
+}
+
+/**
+ * Tells the relay that nobody waits for these pages any more. Never fails: an older relay has no `cancel`, and a page
+ * that is not cancelled simply runs out.
+ * @param {string[]} ids Job ids given to `readOfficePageLines`.
+ */
+export async function cancelOfficePages(ids, environment, { limitMs = STATUS_LIMIT_MS } = {}) {
+    if (!isOfficeReadingOn(environment)) return;
+    await Promise.allSettled(ids.map((id) => callWithLimit(() => environment.OFFICE_OCR.cancel(id), limitMs)));
+}
+
+/**
+ * Asks how long one more page would take.
+ * @param {{priority?: 'staff'|'other', source?: string}} options As for `readOfficePageLines`.
+ * @returns {Promise<{status: 'ok', pageMs: number, waitMs: number} | {status: 'off'|'offline'|'busy'|'unknown'}>} `unknown`
+ * when the relay gives no valid answer in time; an older relay has no `estimate`.
+ */
+export async function estimateOfficeRead(environment, options, { limitMs = STATUS_LIMIT_MS } = {}) {
+    if (!isOfficeReadingOn(environment)) return { status: 'off' };
+    try {
+        const result = await callWithLimit(() => environment.OFFICE_OCR.estimate(options), limitMs);
+        if (result?.status === 'offline' || result?.status === 'busy') return { status: result.status };
+        const isTime = (value) => Number.isFinite(value) && value >= 0 && value <= MAX_ESTIMATE_MS;
+        if (result?.status !== 'ok' || !isTime(result.pageMs) || !isTime(result.waitMs)) return { status: 'unknown' };
+        return { status: 'ok', pageMs: result.pageMs, waitMs: result.waitMs };
+    } catch {
+        return { status: 'unknown' };
+    }
 }
 
 function isReader(reader) {
@@ -74,16 +135,12 @@ function isReader(reader) {
  * @returns {Promise<Array<{name: string, state: string, last_seen_at: string|null}>|null>}
  */
 export async function readOfficeReaders(environment, { limitMs = STATUS_LIMIT_MS } = {}) {
-    if (environment.OFFICE_OCR_READ !== 'only' || !environment.OFFICE_OCR) return null;
-    let timer;
+    if (!isOfficeReadingOn(environment)) return null;
     try {
-        const limit = new Promise((resolve) => { timer = setTimeout(() => resolve(null), limitMs); });
-        const readers = await Promise.race([environment.OFFICE_OCR.status(), limit]);
+        const readers = await callWithLimit(() => environment.OFFICE_OCR.status(), limitMs, null);
         if (!Array.isArray(readers) || readers.length > MAX_READERS || !readers.every(isReader)) return null;
         return readers.map(({ name, state, last_seen_at }) => ({ name, state, last_seen_at }));
     } catch {
         return null;
-    } finally {
-        clearTimeout(timer);
     }
 }

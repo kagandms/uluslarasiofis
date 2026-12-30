@@ -1,5 +1,6 @@
 import { ApiError } from '../domain/errors.js';
-import { R2_CLASS_A_ACTIONS, R2_CLASS_B_ACTIONS, USAGE_METRICS } from './cloudflare-usage-limits.js';
+import { readBillingPeriod } from './cloudflare-billing-period.js';
+import { EMAIL_EXTRA_PRICE, R2_CLASS_A_ACTIONS, R2_CLASS_B_ACTIONS, UNBILLED_EMAIL_STATUSES, USAGE_METRICS } from './cloudflare-usage-limits.js';
 
 const ANALYTICS_ENDPOINT = 'https://api.cloudflare.com/client/v4/graphql';
 const CACHE_TTL_SECONDS = 300;
@@ -45,8 +46,18 @@ const R2_STORAGE_QUERY = `query R2Storage($accountTag: string!, $start: Time, $e
   } }
 }`;
 
+// Asks for numbers only, never for an address or a subject.
+const EMAIL_QUERY = `query EmailsSent($accountTag: string!, $start: Date!, $end: Date!) {
+  viewer { accounts(filter: { accountTag: $accountTag }) {
+    emailSendingAdaptiveGroups(limit: 10000, filter: { date_geq: $start, date_leq: $end }) {
+      count
+      dimensions { status isLastEvent isVerifiedRecipient }
+    }
+  } }
+}`;
+
 /**
- * Reads free-plan usage for Workers, D1 and R2 from Cloudflare analytics. Never touches D1.
+ * Reads free-plan usage for Workers, D1, R2 and sent mails from Cloudflare analytics. Never touches D1.
  * @param {object} options Worker environment, optional edge cache, and injectable fetch.
  * @returns {Promise<{date: string, month: string, retrievedAt: string, metrics: Array<object>}>} Usage snapshot in catalog order.
  * @throws {ApiError} When analytics credentials are missing.
@@ -73,12 +84,14 @@ export async function readCloudflareUsage({ environment, cache, fetcher = fetch 
     const monthStart = `${monthStartDate}T00:00:00Z`;
     const nowIso = now.toISOString();
     const storageStart = new Date(now.getTime() - 3 * 86_400_000).toISOString();
-    const [workers, d1Operations, d1Storage, r2Operations, r2Storage] = await Promise.allSettled([
+    const billingPeriod = readBillingPeriod(environment.CLOUDFLARE_BILLING_DAY, now);
+    const [workers, d1Operations, d1Storage, r2Operations, r2Storage, emails] = await Promise.allSettled([
         run(WORKERS_QUERY, { start: monthStart, end: nowIso }).then(parseWorkers),
         run(D1_OPERATIONS_QUERY, { startDate: monthStartDate, endDate: date }).then(parseD1Operations),
         run(D1_STORAGE_QUERY, { date }).then(parseD1Storage),
         run(R2_OPERATIONS_QUERY, { start: monthStart, end: nowIso }).then(parseR2Operations),
-        run(R2_STORAGE_QUERY, { start: storageStart, end: nowIso }).then(parseR2Storage)
+        run(R2_STORAGE_QUERY, { start: storageStart, end: nowIso }).then(parseR2Storage),
+        run(EMAIL_QUERY, { start: billingPeriod.start, end: date }).then(parseEmails)
     ]);
     const value = (result, pick) => (result.status === 'fulfilled' ? pick(result.value) : undefined);
     const results = {
@@ -89,7 +102,8 @@ export async function readCloudflareUsage({ environment, cache, fetcher = fetch 
         d1_total_bytes: value(d1Storage, (v) => ({ value: v.total })),
         r2_class_a: value(r2Operations, (v) => ({ value: v.classA })),
         r2_class_b: value(r2Operations, (v) => ({ value: v.classB })),
-        r2_storage_bytes: value(r2Storage, (v) => ({ value: v }))
+        r2_storage_bytes: value(r2Storage, (v) => ({ value: v })),
+        emails_sent: value(emails, (v) => ({ value: v }))
     };
     const snapshot = {
         date,
@@ -99,6 +113,10 @@ export async function readCloudflareUsage({ environment, cache, fetcher = fetch 
             const result = results[key];
             const entry = { key, value: result ? result.value : null, limit, period, status: result ? 'ok' : 'unavailable' };
             if (result?.detail?.length) entry.detail = result.detail;
+            if (key === 'emails_sent') {
+                Object.assign(entry, { period_start: billingPeriod.start, period_end: billingPeriod.end, is_billing_day_set: billingPeriod.isBillingDaySet });
+                if (result) entry.estimated_extra_usd = estimateEmailCost(result.value, limit);
+            }
             return entry;
         })
     };
@@ -187,6 +205,22 @@ function parseR2Storage(account) {
         if (!latest.has(bucket) || datetime > latest.get(bucket).datetime) latest.set(bucket, { datetime, bytes });
     }
     return [...latest.values()].reduce((total, entry) => total + entry.bytes, 0);
+}
+
+/** One mail has several events; only its last one is counted. Mails to the account's own verified addresses are free. */
+function parseEmails(account) {
+    return groupsOf(account, 'emailSendingAdaptiveGroups').reduce((total, group) => {
+        const count = safeCount(group?.count);
+        const { status, isLastEvent, isVerifiedRecipient } = group.dimensions ?? {};
+        if (typeof status !== 'string' || isLastEvent === undefined || isVerifiedRecipient === undefined) throw metricsUnavailable();
+        const isBilled = Number(isLastEvent) === 1 && Number(isVerifiedRecipient) !== 1 && !UNBILLED_EMAIL_STATUSES.includes(status.toLowerCase());
+        return isBilled ? total + count : total;
+    }, 0);
+}
+
+function estimateEmailCost(sent, included) {
+    const blocks = Math.ceil(Math.max(0, sent - included) / EMAIL_EXTRA_PRICE.blockSize);
+    return Math.round(blocks * EMAIL_EXTRA_PRICE.blockPriceUsd * 100) / 100;
 }
 
 function summarize(byDatabase) {

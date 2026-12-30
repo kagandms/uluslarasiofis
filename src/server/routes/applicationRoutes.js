@@ -6,7 +6,7 @@ import { requireApplicationSession } from '../auth/applicationAuth.js';
 import { constantTimeCompare, generateAccessCode, hashAccessCode, isValidAccessCodeFormat, isValidApplicationReference, normalizeApplicationReference, verifyAccessCode } from '../auth/applicationAccessCode.js';
 import { requireStaff } from '../auth/staffAuth.js';
 import { consumePublicRateLimit } from '../security/requestRateLimit.js';
-import { APPLICATION_CREATE_RATE_LIMIT } from '../security/application-rate-limits.js';
+import { APPLICATION_CREATE_RATE_LIMIT, CONTACT_ACKNOWLEDGEMENT_RATE_LIMIT } from '../security/application-rate-limits.js';
 import { createD1Repositories } from '../repositories/d1/index.js';
 import { normalizeStudentNumber } from '../repositories/d1/studentRepository.js';
 import { isValidPhoneNumber } from '../../shared/phoneNumber.js';
@@ -20,6 +20,7 @@ import { normalizeMailLanguage, resolveMailPortalUrl, sendDraftReferenceMail } f
 import { listApplicationDocumentPolicies } from '../domain/documentPolicy.js';
 import { createAuditEvent, createRepositories, enforceRateLimit, requireMethod, requireSameOrigin } from './shared.js';
 import { DEFAULT_APPLICATION_PRIVACY_NOTICE } from '../domain/applicationPrivacyNotice.js';
+import { createManualPrefillLog } from '../domain/residenceFormPrefillLog.js';
 
 const APPLICATION_SESSION_SECONDS = APPLICATION_OWNER_SESSION_DAYS * 24 * 60 * 60;
 const APPLICATION_TYPE_VALUES = new Set(['initial', 'renewal', 'transition']);
@@ -163,6 +164,31 @@ function readNewDraft(body) {
         throw new ApiError(400, 'VALIDATION_ERROR', 'Telefon numarası en fazla 15 rakam içerebilir.');
     }
     return { studentNumber, ...applicationType, studentEmail, studentPhone };
+}
+
+async function readOptionalSubmitPrefillLog(request) {
+    if (!request.body) return null;
+    const contentLength = request.headers.get('Content-Length');
+    if (contentLength !== null && Number(contentLength) === 0) return null;
+    try {
+        const body = await readJsonBody(request, 16_384);
+        return body.prefill_log ?? null;
+    } catch {
+        return null;
+    }
+}
+
+async function persistPrefillLogSafely(repositories, { applicationId, prefillLog, submitted = false, now }) {
+    if (!repositories?.prefillLogs) return;
+    try {
+        if (submitted) {
+            await repositories.prefillLogs.markSubmitted({ applicationId, prefillLog, now });
+        } else if (prefillLog !== undefined && prefillLog !== null) {
+            await repositories.prefillLogs.upsert({ applicationId, prefillLog, submitted: false, now });
+        }
+    } catch {
+        // Prefill logging is fail-open and must never block student draft or submission flows.
+    }
 }
 
 const TERM_ENTITLEMENT_USED_MESSAGE = 'Bu akademik dönem için başvuru hakkınızı zaten kullandınız.';
@@ -356,6 +382,14 @@ export async function createApplicationDraft(request, environment, requestId) {
     const repositories = createRepositories(environment);
     await enforceRateLimit(repositories, request, APPLICATION_CREATE_RATE_LIMIT);
     const { application, token, accessCode } = await persistDraftWithSession(repositories, draft, requestId);
+    const initialPrefillLog = Object.hasOwn(body, 'prefill_log')
+        ? body.prefill_log
+        : createManualPrefillLog();
+    await persistPrefillLogSafely(repositories, {
+        applicationId: application.id,
+        prefillLog: initialPrefillLog,
+        submitted: false
+    });
     return routeResult({
         application: createApplicationDto(application, environment),
         reference_number: application.reference_number,
@@ -430,12 +464,20 @@ async function updateCurrentApplicationFields(request, environment, requestId, {
             });
         }
     }
-    const otherKeys = Object.keys(body).filter((key) => !['lock_version', 'student_number'].includes(key));
+    const hasPrefillLog = Object.hasOwn(body, 'prefill_log') && body.prefill_log !== undefined && body.prefill_log !== null;
+    const otherKeys = Object.keys(body).filter((key) => !['lock_version', 'student_number', 'prefill_log'].includes(key));
     if (otherKeys.length === 0) {
-        if (!Object.hasOwn(body, 'student_number')) {
+        if (!Object.hasOwn(body, 'student_number') && !hasPrefillLog) {
             throw new ApiError(400, 'VALIDATION_ERROR', 'Güncellenecek başvuru bilgisi gerekli.');
         }
         const unchanged = renumberedApplication || currentApplication;
+        if (hasPrefillLog) {
+            await persistPrefillLogSafely(repositories, {
+                applicationId: session.application_id,
+                prefillLog: body.prefill_log,
+                submitted: false
+            });
+        }
         return { application: createApplicationDto(unchanged, environment) };
     }
     const changes = readDraftChanges(body, renumberedApplication || currentApplication, { allowIncomplete });
@@ -464,6 +506,13 @@ async function updateCurrentApplicationFields(request, environment, requestId, {
     await recordDraftUpdateAudit(repositories, {
         applicationId: session.application_id, requestId, changedFields: Object.keys(changes).sort().join(',')
     });
+    if (hasPrefillLog) {
+        await persistPrefillLogSafely(repositories, {
+            applicationId: session.application_id,
+            prefillLog: body.prefill_log,
+            submitted: false
+        });
+    }
     return { application: createApplicationDto(application, environment) };
 }
 
@@ -573,9 +622,7 @@ export async function acceptCurrentContactAcknowledgement(request, environment, 
     }
 
     const repositories = createRepositories(environment);
-    await enforceRateLimit(repositories, request, {
-        endpoint: 'contact-acknowledgement', maxRequests: 20, windowSeconds: 900
-    });
+    await enforceRateLimit(repositories, request, CONTACT_ACKNOWLEDGEMENT_RATE_LIMIT);
     const currentApplication = await repositories.applications.findById(session.application_id);
     if (!currentApplication) throw new ApiError(404, 'APPLICATION_NOT_FOUND', 'Başvuru bulunamadı.');
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(currentApplication.student_email || '')
@@ -699,6 +746,13 @@ export async function submitCurrentApplication(request, environment, requestId) 
         throw error;
     }
     if (!submitted) throw new ApiError(409, 'APPLICATION_NOT_SUBMITTABLE', 'Bu başvuru gönderim için uygun durumda değil.');
+    const prefillLog = await readOptionalSubmitPrefillLog(request);
+    await persistPrefillLogSafely(repositories, {
+        applicationId: session.application_id,
+        prefillLog,
+        submitted: true,
+        now: submittedAt
+    });
     return { application: createApplicationDto(submitted, environment) };
 }
 

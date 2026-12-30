@@ -1180,3 +1180,37 @@ test('preview with 500 students uses a constant number of queries (one per table
     assert.equal(syncQueries.filter((sql) => sql.includes('FROM applications')).length, 1);
     assert.equal(syncQueries.filter((sql) => sql.includes('FROM physical_intakes')).length, 1);
 });
+
+test('the bulk sync mails only the student whose application was forwarded, once, and nobody about an approval', async () => {
+    const { database, environment } = createEnvironment();
+    const mails = [];
+    Object.assign(environment, {
+        MIGRATION_MAIL_ENABLED: 'true', MAIL_SENDER_ADDRESS: 'bildirim@example.invalid', EMAIL: { async send(message) { mails.push(message); } }
+    });
+    const cookie = await seedStaff(environment, database);
+    await seedImport(database, { importId: 'imp-1' });
+    for (const [index, status] of ['sent_to_migration', 'under_review', 'under_review'].entries()) {
+        const number = `2600000000${index + 1}`;
+        const id = await seedOnlineApplication(database, { id: `app-${index}`, studentNumber: number, status });
+        await database.prepare('UPDATE applications SET student_email = ?, reference_number = ? WHERE id = ?')
+            .bind(`ogrenci${index}@example.invalid`, `ITU-26-7K9M4X${index + 2}`, id).run();
+        await seedAuditRow(database, {
+            applicationNumber: `2026-11-000000${index + 1}`, studentNumber: number,
+            ...(index === 2 ? { applicationStatus: 'Eksik Belge İstendi (son: 06.12.2026)', statusCategory: 'missing_documents', missingDeadline: '2026-12-06' } : {})
+        });
+    }
+    const preview = await (await worker.fetch(makeRequest('/api/staff/yoksis-document-audit/sync/preview', { cookie }), environment)).json();
+    const items = [...preview.changes, ...(preview.needsAttention ?? []), ...(preview.nameCheck ?? [])]
+        .map(({ record_kind, record_id, application_number, version }) => ({ record_kind, record_id, application_number, version }));
+    assert.equal(items.length, 3);
+    const tasks = [];
+    const apply = () => worker.fetch(makeRequest('/api/staff/yoksis-document-audit/sync/apply', { cookie, body: { import_id: 'imp-1', items } }),
+        environment, { waitUntil: (task) => tasks.push(task) });
+    assert.equal((await (await apply()).json()).applied.length, 3);
+    await apply();
+    await Promise.all(tasks);
+    assert.deepEqual(mails.map(({ to }) => to), ['ogrenci2@example.invalid']);
+    assert.match(mails[0].text, /forwarded[^]*ITU-26-7K9M4X4$/u);
+    const { queued } = await database.prepare('SELECT COUNT(*) AS queued FROM notification_outbox').first();
+    assert.equal(queued, 1, 'an approval is not even queued');
+});

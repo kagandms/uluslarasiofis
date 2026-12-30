@@ -25,6 +25,20 @@ export function readResidenceFormDate(text) {
 }
 
 /**
+ * Tells whether the form is too old, or nearly.
+ * @param {string|null} formDate ISO registration date; null is never reported.
+ * @param {Date} [now] Current instant.
+ * @returns {string[]} Message keys.
+ */
+export function checkResidenceFormAge(formDate, now = new Date()) {
+    if (!formDate) return [];
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul' }).format(now);
+    const elapsedDays = Math.round((Date.parse(today) - Date.parse(formDate)) / DAY_MS);
+    if (elapsedDays > RESIDENCE_FORM_VALID_DAYS) return ['residenceFormExpired'];
+    return elapsedDays >= NEAR_DEADLINE_DAYS ? ['residenceFormNearDeadline'] : [];
+}
+
+/**
  * Lists what the student should fix on the form before sending the application. Unreadable facts are never reported.
  * @param {{ pageCount?: number, text?: string }} facts Facts read from the PDF.
  * @param {Date} [now] Current instant.
@@ -33,14 +47,7 @@ export function readResidenceFormDate(text) {
 export function checkResidenceForm({ pageCount, text } = {}, now = new Date()) {
     const notices = [];
     if (Number.isInteger(pageCount) && pageCount > 0 && pageCount < RESIDENCE_FORM_PAGE_COUNT) notices.push('residenceFormPagesMissing');
-    const formDate = readResidenceFormDate(text);
-    if (formDate) {
-        const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul' }).format(now);
-        const elapsedDays = Math.round((Date.parse(today) - Date.parse(formDate)) / DAY_MS);
-        if (elapsedDays > RESIDENCE_FORM_VALID_DAYS) notices.push('residenceFormExpired');
-        else if (elapsedDays >= NEAR_DEADLINE_DAYS) notices.push('residenceFormNearDeadline');
-    }
-    return notices;
+    return [...notices, ...checkResidenceFormAge(readResidenceFormDate(text), now)];
 }
 
 /**

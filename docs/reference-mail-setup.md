@@ -83,9 +83,22 @@ Kod önce kapalı hâliyle yayınlanır. Yayın denetimi canlı ayarların `wran
 
 Kapatmak için `RESUBMISSION_MAIL_ENABLED` değerini `false` yapın ve `wrangler.jsonc` ile eşitleyin.
 
+## Göç İdaresi e-postası (Cloudflare)
+
+Durum (2026-12-29): `wrangler.jsonc` içinde yalnız `env.production` için açık yazılı; canlı değişken eklenmedi, kod yayınlanmadı, gerçek gönderim denenmedi. Migration gerekmez.
+
+- Başvuru `sent_to_migration` olunca "Başvurunuz Göç İdaresine iletildi" cümlesi ve başvuru numarası gider. Başka bilgi veya bağlantı yoktur. Diğer durumlarda e-posta gitmez; onayı Göç İdaresi kendisi bildirir (sahip kararı, 2026-12-29).
+- Her başvuruya bir kez gider. Bu duruma daha önce geçmiş kayda (denetim kaydına göre) ve geri alma işlemlerinde gönderilmez. Beklerken durum değiştiyse, örneğin başvuru onaylandıysa, e-posta atlanır.
+- Personelin tekli durum değişikliğinde ve toplu GöçNet/YÖKSİS eşitlemesinde çalışır. Fiziksel başvuruda e-posta adresi ve ITU kodu olmadığı için gönderilmez.
+- Kuyruk `notifications` / `notification_outbox` tablolarındadır (`is_manual = 0`); adres ve gövde saklanmaz. Sınır veya kesin ret sonrası 5 dakikalık zamanlanmış çalışma yeniden dener; belirsiz sonuç yinelenmez.
+- Günde en fazla 100 e-posta gider, kalanı bekler. Gmail yedeği kullanılmaz; böylece numara ve hatırlatma e-postalarının payına dokunmaz.
+- **Açmak için:** Bu ayarı içeren sürümün `preflight` adımından hemen önce, Cloudflare panelinde `goc` Worker'ına (**Settings > Variables and Secrets**) `MIGRATION_MAIL_ENABLED` adlı **Text** değişkenini `true` değeriyle ekleyin. Yayın denetimi canlı ayarların `wrangler.jsonc` ile aynı olmasını ister: değişken yokken bu sürüm, değişken varken ayarı içermeyen eski bir sürüm yayınlanamaz. O an canlı olan kod bu adı tanımaz, e-posta göndermez. Kapalıyken yapılan geçişler için sonradan e-posta gitmez.
+- **Kapatmak için:** Panelde değeri `false` yapın; gönderim o anda durur. Sonraki yayından önce `wrangler.jsonc` ile eşitleyin.
+
 ### Sınırlar
 
 - Workers Paid ayda 3.000 e-postayı içerir, sonrası 1.000 e-posta başına 0,35 ABD dolarıdır. Yeni hesaplarda günlük limit düşük başlar ve sayı belgede yazmaz; yaz döneminden önce **Settings > Limits > Request increase** ile artış istenebilir.
+- Gönderilen e-posta sayısı ve tahmini ek ücret yetkili ekranındaki Cloudflare kartında görünür; sayı Cloudflare'den gelir ve hiçbir e-postayı durdurmaz. Bkz. [Cloudflare kullanım kartı](cloudflare-usage-card.md).
 - Günlük limit dolduğunda kayıt `mail_not_sent` ve `E_DAILY_LIMIT_EXCEEDED` olarak Worker loglarında görünür.
 
 ## Teslim edilebilirlik ve spam kontrolü

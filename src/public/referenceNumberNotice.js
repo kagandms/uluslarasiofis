@@ -8,7 +8,7 @@ const NOTICE_MESSAGES = Object.freeze({
         steps: [
             'Bu ekranın görüntüsünü alın ya da numarayı kopyalayıp not edin.',
             'Numara aynı zamanda {email} adresine gönderildi. Birkaç dakika içinde gelmezse Spam klasörüne bakın.',
-            'Numarayı kaybederseniz başvurunuza devam etmek ve durumunu görmek için ofisle iletişime geçmeniz gerekebilir.'
+            'Numarayı kaybederseniz ana sayfadaki “Başvuru Numaramı Unuttum” bölümünden yeniden öğrenebilirsiniz.'
         ],
         copy: 'Numarayı kopyala', copied: 'Kopyalandı', confirm: 'Kaydettim, devam et', numberLabel: 'Başvuru numaranız'
     },
@@ -18,7 +18,7 @@ const NOTICE_MESSAGES = Object.freeze({
         steps: [
             'Take a screenshot of this screen, or copy the number and write it down.',
             'The number was also sent to {email}. If it does not arrive within a few minutes, check your Spam folder.',
-            'If you lose it, you may need to contact the office to continue your application or see its status.'
+            'If you lose it, you can get it again from the “I Forgot My Application Number” section on the home page.'
         ],
         copy: 'Copy number', copied: 'Copied', confirm: 'I saved it, continue', numberLabel: 'Your application number'
     },
@@ -28,7 +28,7 @@ const NOTICE_MESSAGES = Object.freeze({
         steps: [
             'Сделайте снимок этого экрана или скопируйте номер и запишите его.',
             'Номер также отправлен на адрес {email}. Если письмо не придёт в течение нескольких минут, проверьте папку «Спам».',
-            'Если вы потеряете номер, для продолжения заявки и просмотра её статуса может потребоваться обратиться в офис.'
+            'Если вы потеряете номер, его можно снова узнать на главной странице в разделе «Я забыл(а) номер заявки».'
         ],
         copy: 'Скопировать номер', copied: 'Скопировано', confirm: 'Я сохранил(а), продолжить', numberLabel: 'Номер вашей заявки'
     },
@@ -38,7 +38,7 @@ const NOTICE_MESSAGES = Object.freeze({
         steps: [
             'Bu ekranyň suratyny alyň ýa-da belgini göçürip ýazyp goýuň.',
             'Belgi şeýle hem {email} salgysyna iberildi. Birnäçe minudyň içinde gelmese, «Spam» bukjasyna serediň.',
-            'Belgini ýitirseňiz, arzaňyza dowam etmek we ýagdaýyny görmek üçin ofis bilen habarlaşmagyňyz gerek bolup biler.'
+            'Belgini ýitirseňiz, ony baş sahypadaky “Arza belgimi unutdym” bölüminden täzeden bilip bilersiňiz.'
         ],
         copy: 'Belgini göçür', copied: 'Göçürildi', confirm: 'Sakladym, dowam et', numberLabel: 'Arza belgiňiz'
     },
@@ -48,7 +48,7 @@ const NOTICE_MESSAGES = Object.freeze({
         steps: [
             'التقط لقطة شاشة لهذه الصفحة أو انسخ الرقم ودوّنه.',
             'أُرسل الرقم أيضاً إلى {email}. إذا لم يصل خلال دقائق فتحقق من مجلد الرسائل غير المرغوب فيها.',
-            'إذا فقدت الرقم فقد تحتاج إلى التواصل مع المكتب لمتابعة طلبك أو معرفة حالته.'
+            'إذا فقدت الرقم، يمكنك معرفته مجددًا من قسم «نسيت رقم الطلب» في الصفحة الرئيسية.'
         ],
         copy: 'نسخ الرقم', copied: 'تم النسخ', confirm: 'حفظته، متابعة', numberLabel: 'رقم طلبك'
     }

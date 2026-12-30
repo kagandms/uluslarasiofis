@@ -1,8 +1,39 @@
 # HANDOFF
 
-> Public repository: keep every entry public-safe (see `AGENTS.md` → redaction rule). Updated at the end of each session. Last update: 2026-12-16 · Antigravity (Gemini 4 Neon)
+> Public repository: keep every entry public-safe (see `AGENTS.md` → redaction rule). Updated at the end of each session. Last update: 2026-12-29 · Claude Code
 
 ## 1. Aktif Branch ve Son Commit
+- Branch: `agent/form-ile-doldurma-temiz` (yerel; push, PR ve canlı yayın yok). Eski yerel dal `agent/form-ile-doldurma` gönderilmez.
+- **Canlı sürümle birleştirme (2026-12-29, Claude):** `production` `1d128e2` merge commit ile alındı, metin çakışması yok. `test/officeControlWithStudentReading.test.js` bilgisayar yönetimi ile öğrenci okumasını birlikte deniyor. Migration, `wrangler.jsonc` ve secret listesi farkı yok. Yayında önce aktarıcı, sonra portal; ofis bilgisayarlarında güncelleme gerekmez.
+  - Testler: Node 3.775 (1 atlandı; yük altında takılan iki test tek başına geçti), Python 66 + 47 + 41 (4 atlandı), `build:production` ve `ci:local` temiz.
+  - Sıradaki: sahibin telefon denemesi, sonra PR onayı. `MIGRATION_MAIL_ENABLED` ve `CLOUDFLARE_BILLING_DAY` kararı sahipte.
+- Son yerel commit'ler:
+  - `14f71c0` `feat(ocr): cihaz içi kutu kesitiyle genişlik ve I/İ nokta doğrulaması`
+  - `1b94dd5` `feat(ocr): cihaz içi bulanık fotoğraf uyarısı ve 5 dil arayüz desteği`
+  - Baz commit: `ec0bbfb`
+- **Ofis bilgisayarı / aktarıcı değişikliği:** **Gerekmiyor.** Ek OCR isteği yok; tarayıcı ilk yanıttaki `page.cells` (etiket çapaları + aday dörtgenler) üzerinden orijinal fotoğraftan yalnızca ilgili kutuları kesip ölçüyor.
+- **Doğrulama (2026-12-28):**
+  - `npm test`: **3.678 pass, 0 fail, 1 skipped**; `npm run build:production`: temiz (810 ms).
+  - Görülmemiş 20 kişilik sentetik kör set (`yeni`, 40 sayfa, gerçek çevrimdışı motor):
+    - `first_name`: 4/20 → **19/20** doğru (`dots` 7→0, `empty` 9→1, `wrong` 0).
+    - `last_name`: 9/20 → **16/20** doğru (`dots` 4→0, `empty` 5→1, `wrong` 2→3; tek yeni yanlış hafif bulanık fotoğrafta OCR'ın `Ö→O` düşürmesi — aynı genişlik; `İ` noktası doğru).
+    - `student_email`: 16/20 → 16/20 (`wrong` 0); `dotCertain`: **36/36 (%100)**; yön tespiti: **37/37 (%100)**; `checkCells` medyan **22,7 ms** (maks 51,8 ms).
+  - Bulanıklık uyarısı (`PHOTO_QUALITY_LONG_EDGE = 1600`, eşik `0.277`; karanlık fotoğraflar motoru bozmadığı için `isDark` çıkarıldı): 73 kalibrasyon görüntüsünde **0 yanlış uyarı / 0 kaçırma**, 40 görülmemiş sayfada **0/36 yanlış uyarı** (medyan 18,1 ms).
+  - Gerçek headless Chrome (`127.0.0.1`): 5 dilde (`tr/en/ru/tk/ar`) `360×740` ve `390×844`'te 1 ve 2 uyarı ile **0 taşma**, `44px+` hedef, `Yine de devam et` ve okuma ortası `cancel` doğrulandı.
+- **Denetim ve düzeltme (2026-12-28, Claude):** Yukarıdaki `wrong` 2→3 artışı kapatıldı: `measureCell` artık Ö/Ü/Ğ/Ş/Ç işaretini de resimle karşılaştırıyor, uymayan ad boş kalıyor. Kural `son` setindeki yanlıştan sonra yazıldı; bağımsız sonuç, kuraldan sonra üretilen `bir` setidir (16 kişi, 128 değer, tarayıcıdan uçtan uca): 94→105 doğru, nokta 5→0, boş 28→23, yanlış 1→0. Bilinen bedel: ayar setinde 30 doğru adın 1'i gereksiz boş kaldı.
+  - Testler 3.679 geçti, 0 hata, 1 atlandı; `build:production` ve `ci:local` çıkış 0. Bulanıklık: net 70 sayfada 0 yanlış uyarı, hiç okunamayan 6 sayfanın 1'i kaçtı.
+- **Geri sayan süre ve kırpma (2026-12-29, Claude, `agent/form-kirpma`):** Fotoğraf okunurken kalan süre her saniye azalır, ilk sayfanın gerçek hızına göre düzelir, yukarı çıkmaz. Form fotoğrafları cihazda kırpılıp döndürülebilir (`src/public/photoCropDialog.js`); kırpılmış hâl okunur ve saklanır, orijinal yalnız tarayıcıda kalır. Yeni kütüphane yok.
+- **Okuma güveni (2026-12-29, Claude, aynı dal):** Ad, soyad ve e-posta yalnız fotoğraftan doğrulanınca dolar; numaralar yalnız çevresindeki etiketler harfiyen okunduysa. E-posta harf aralarından doğrulanır (`compareLetterGaps`): kıvrık kâğıtta 0/15 yerine 14/15 doluyor, bir harfi eksik veya fazla denenen 13.609 adresin hiçbiri geçmiyor. Motorun "rn"yi "m" okuması da ayrıca yakalanıyor (`hasExpectedJoins`); bilinen açık: "l" ile "i" ayırt edilmiyor, ekrandan çekimde e-posta daha sık boş kalıyor. Bulanıklık uyarısının eşiği yükseltildi.
+- **Kırpma ekranı (2026-12-29, Claude, aynı dal):** Sahibin isteğiyle Kapak Hazırla'daki sabit kutu (Cropper.js, ince ve 90° döndürme) döndü; dört köşeli düzleştirme kaldırıldı. Fotoğraf çekilince veya seçilince kendiliğinden açılır; kırpmadan da tek dokunuşla geçilir. Portal Worker'ı da değişir; aktarıcı ve ofis programları değişmez.
+- **Yumuşak geçişler (2026-12-28, Claude):** Örnek form, "Formum yok", "Başvuru öncesi bilgilendirme", yükleme seçenekleri ve form ekranları arası geçişler `src/public/softMotion.js` ile (açılış 300 ms, kapanış 240 ms, ekran 300 ms). Azaltılmış harekette, eski tarayıcıda ve arka planda anında son durum. Gerçek telefonda ve Safari'de denenmedi.
+- **Geri tuşu yukarıda (2026-12-28, Claude):** "Geri" artık adım başlığının yanında; alttaki kaldırıldı. Form adımlarında başlık satırı alanların hemen üstünde, sonraki adımlarda adım çubuğunun üstünde. Geri gitme ve kayıt kuralları değişmedi.
+- **Taslakta "Başka form yükle" (2026-12-28, Claude):** Taslağın ilk adımından yeni form okunur; "Devam et"e kadar sunucuya yazılmaz. Farklı öğrenci/pasaport numarasında önce uyarı çıkar. Belge, belgeler adımında yeni sürümle değişir; yükleme bitmeden adım geçilmez (işaret tarayıcıda tutulur, dosya tutulmaz). Sunucu değişmedi.
+- **Telefon denemesi düzeltmeleri (2026-12-28, Claude):** Yüklenmiş belge türü toplu yüklemede çıkmıyor; "Gönderim öncesi eksikler" maddeleri alana/karta götürüyor ve nedenini yazıyor (kısa sigorta yalnız uyarı); bildirim metni yalnız gerçekten gönderilen e-postayı anlatıyor. Testler 3.712 geçti, 0 hata, 1 atlandı.
+- **Göç İdaresi e-postası (2026-12-29, Claude):** Yalnız `sent_to_migration` için, başvuru başına bir kez, başvuru numaralı kısa e-posta (`migrationMailService.js`; migration yok). Onay e-postası sahibin kararıyla kaldırıldı. `MIGRATION_MAIL_ENABLED` `env.production` içinde açık yazılı; canlı değişkeni sahip `preflight`tan hemen önce ekler (`docs/reference-mail-setup.md`).
+- **E-posta sayısı kartta (2026-12-28, Claude):** Yetkili ekranındaki Cloudflare kartı, fatura döneminde gönderilen e-postayı Cloudflare ölçümünden gösterir; hiçbir e-postayı durdurmaz (`2983b76`daki kendi sayacımız kaldırıldı). Sahip: `CLOUDFLARE_BILLING_DAY` ayarlanmalı ve token'ın bu veri kümesini okuduğu canlıda görülmeli (`docs/cloudflare-usage-card.md`).
+- **Doğrulanmayanlar:** Gerçek öğrenci formu (yasak gereği kullanılmadı), gerçek fiziksel mobil kamera/donanım, `en`/`ru`/`tk`/`ar` yeni metinlerinin anadil gözden geçirmesi, push/PR (sahip onayında).
+
+## 1a. Önceki Kayıtlar (PR #108, #132, #133)
 - Branch: `agent/ofis-olcum-docs-evrak-pdf` (Draft PR #108, cut from `production` at `5d5c78d`, after PRs #102–#107 merged). Waiting for local owner verification before merge.
 - **Released 2026-12-11:** PR #100 (`68b7fa2`) and PR #101 (`27efa1f`, migration `0052`) are live. PRs #103–#107 are merged on `production` (`5d5c78d`).
 

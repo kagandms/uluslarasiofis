@@ -8,7 +8,9 @@ const LABELS = {
     d1_total_bytes: 'D1 toplam depolama',
     r2_class_a: 'R2 yazma/listeleme (A)',
     r2_class_b: 'R2 okuma (B)',
-    r2_storage_bytes: 'R2 depolama'
+    r2_storage_bytes: 'R2 depolama',
+    emails_sent: 'E-posta',
+    gmail_backup: 'Gmail yedeği'
 };
 const PERIOD_TEXT = { day: 'günlük', month: 'aylık', now: 'anlık' };
 const BYTE_UNITS = ['B', 'KB', 'MB', 'GB'];
@@ -53,7 +55,9 @@ export function initCloudflareUsageCard({ root = document, fetcher = fetch } = {
             const available = metric.status === 'ok' && Number.isFinite(metric.value) && metric.value >= 0;
             const percent = available ? metric.value / metric.limit * 100 : null;
             if (available && (!highest || percent > highest.percent)) highest = { metric, percent };
-            list.append(buildRow(root, metric, available, percent));
+            if (metric.key !== 'emails_sent') list.append(buildRow(root, metric, available, percent));
+            // The mail rows come first: they are the ones the office watches.
+            else list.prepend(buildMailRow(root, metric, available, percent, payload.mail), ...(payload.mail !== undefined ? [buildGmailRow(root, payload.mail)] : []));
         }
         if (summary) summary.textContent = highest ? `${labelOf(highest.metric)} ${formatPercent(highest.percent)}` : 'alınamıyor';
         if (stamp) stamp.textContent = payload.retrievedAt ? `Alınma: ${formatTime(payload.retrievedAt)}` : '';
@@ -131,6 +135,58 @@ function buildRow(root, metric, available, percent) {
         item.append(detail);
     }
     return item;
+}
+
+function appendDetail(root, item, lines) {
+    const detail = root.createElement('small');
+    detail.className = 'cf-usage-detail';
+    lines.filter(Boolean).forEach((text) => {
+        const line = root.createElement('span');
+        line.className = 'cf-usage-detail-line';
+        line.textContent = text;
+        detail.append(line);
+    });
+    item.append(detail);
+}
+
+/** Going over the free mails only costs a little, so this row informs and never turns red. */
+function buildMailRow(root, metric, available, percent, mail) {
+    const item = buildRow(root, metric, available, percent);
+    item.classList.remove('is-warning', 'is-danger');
+    item.dataset.metric = metric.key;
+    const [name, figures] = item.querySelectorAll('.cf-usage-row-head > span');
+    name.textContent = 'Bu dönem gönderilen e-posta';
+    figures.textContent = available ? `${formatCount(metric.value)} / ${formatCount(metric.limit)} ücretsiz` : 'alınamadı';
+    appendDetail(root, item, [
+        `${formatDay(metric.period_start)} – ${formatDay(metric.period_end)} (UTC)${metric.is_billing_day_set ? '' : ' · fatura günü ayarlanmadı'}`,
+        available && metric.estimated_extra_usd > 0 ? `Ücretsiz hak aşıldı, tahmini ek ücret: ${formatUsd(metric.estimated_extra_usd)} $ (vergi hariç)` : '',
+        mail ? `Sırada bekleyen Göç İdaresi e-postası: ${formatCount(mail.waiting)}` : 'Sırada bekleyen: alınamadı',
+        'Cloudflare ölçümüdür; faturada fark olabilir.'
+    ]);
+    return item;
+}
+
+function buildGmailRow(root, mail) {
+    const metric = { key: 'gmail_backup', value: mail?.gmail_sent, limit: mail?.gmail_limit || 1 };
+    const isAvailable = Boolean(mail) && Number.isFinite(mail.gmail_sent) && mail.gmail_limit > 0;
+    const item = buildRow(root, metric, isAvailable, isAvailable ? mail.gmail_sent / mail.gmail_limit * 100 : null);
+    item.dataset.metric = metric.key;
+    const [name, figures] = item.querySelectorAll('.cf-usage-row-head > span');
+    name.textContent = 'Gmail yedeği · son 24 saat';
+    figures.textContent = isAvailable ? `${formatCount(mail.gmail_sent)} / ${formatCount(mail.gmail_limit)}` : 'alınamadı';
+    return item;
+}
+
+function formatCount(value) {
+    return new Intl.NumberFormat('tr-TR').format(value);
+}
+
+function formatUsd(value) {
+    return new Intl.NumberFormat('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
+}
+
+function formatDay(isoDate) {
+    return /^\d{4}-\d{2}-\d{2}$/.test(isoDate || '') ? isoDate.split('-').reverse().join('.') : '?';
 }
 
 function formatPercent(percent) {

@@ -35,6 +35,20 @@ test('TOPI_SVG_SOURCE is byte-identical to design/mascot/topi/topi-cat.svg, <= 1
     }
 });
 
+// Chrome does not match `.mascot-cat .s` inside a <use> copy, so a colour class in <defs> is lost and the shape turns black.
+test('shapes drawn with <use> get their colour class from the <use>, not from <defs>', (context) => {
+    const doc = createDom(context);
+    const svg = createTopi(doc).querySelector('svg');
+    assert.equal(svg.querySelectorAll('defs [class]').length, 0);
+    const uses = [...svg.querySelectorAll('use')];
+    assert.ok(uses.length > 0);
+    for (const use of uses) {
+        const target = svg.querySelector(use.getAttribute('href'));
+        const hasOwnFill = target.hasAttribute('fill') || target.querySelector('[fill]');
+        assert.ok(hasOwnFill || /(?:^| )[CMOsk](?: |$)/.test(use.getAttribute('class') || ''), use.outerHTML);
+    }
+});
+
 test('TOPI_STATES is frozen and contains all 8 expected states', () => {
     assert.equal(Object.isFrozen(TOPI_STATES), true);
     assert.deepEqual(TOPI_STATES, [

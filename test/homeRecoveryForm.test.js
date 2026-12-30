@@ -460,7 +460,7 @@ test('wizard sends UI language on contact acknowledgement, omits language on dra
             }
         };
 
-        await initializeApplicationWizard(root, api);
+        await initializeApplicationWizard(root, api, { skipResidenceFormIntake: true });
         root.querySelector('[name="student_number"]').value = 'SYN-WIZ-1';
         root.querySelector('[name="first_name"]').value = 'Test';
         root.querySelector('[name="last_name"]').value = 'Student';

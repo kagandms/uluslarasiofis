@@ -162,6 +162,168 @@ export async function readBulkDocumentFileText(file, { loadPdfJs, maxPages = MAX
     }
 }
 
+/** Maps a PDF.js open failure to a read status; a worker script that did not load is not the file's fault. */
+function classifyPdfOpenError(error) {
+    if (error?.name === 'PasswordException') return 'encrypted';
+    return /worker/i.test(error?.message || '') ? 'unavailable' : 'corrupt';
+}
+
+function toPositionedItem(item, originX, originY) {
+    return {
+        str: item.str,
+        x: item.transform[4] - originX,
+        y: item.transform[5] - originY,
+        width: Number.isFinite(item.width) ? item.width : 0,
+        height: Math.hypot(item.transform[2], item.transform[3]) || item.height || 0
+    };
+}
+
+// A scan fills its sheet, also when it is stored in strips; a photo, logo or QR code on a real page stays far below.
+const PICTURE_AREA_RATIO = 0.6;
+const INVISIBLE_TEXT_MODE = 3;
+
+function multiplyMatrices([a, b, c, d, e, f], [a2, b2, c2, d2, e2, f2]) {
+    return [a * a2 + c * b2, b * a2 + d * b2, a * c2 + c * d2, b * c2 + d * d2, a * e2 + c * f2 + e, b * e2 + d * f2 + f];
+}
+
+/** Tells whether a page with text is a scan: one big picture, or text that is only there to be searched. */
+async function isPicturePage(page, { width, height }, OPS) {
+    const { fnArray, argsArray } = await page.getOperatorList();
+    const imageOperators = new Set([OPS.paintImageXObject, OPS.paintImageMaskXObject, OPS.paintInlineImageXObject]);
+    const saved = [];
+    let matrix = [1, 0, 0, 1, 0, 0];
+    let isTextInvisible = false;
+    let imageArea = 0;
+    let invisibleRuns = 0;
+    let visibleRuns = 0;
+    fnArray.forEach((operator, index) => {
+        const args = argsArray[index];
+        if (operator === OPS.save || operator === OPS.paintFormXObjectBegin) saved.push([matrix, isTextInvisible]);
+        if (operator === OPS.restore || operator === OPS.paintFormXObjectEnd) [matrix, isTextInvisible] = saved.pop() || [matrix, isTextInvisible];
+        if (operator === OPS.transform) matrix = multiplyMatrices(matrix, args);
+        if (operator === OPS.paintFormXObjectBegin && args?.[0]) matrix = multiplyMatrices(matrix, args[0]);
+        if (operator === OPS.setTextRenderingMode) isTextInvisible = args[0] === INVISIBLE_TEXT_MODE;
+        if (operator === OPS.showText && isTextInvisible) invisibleRuns += 1;
+        if (operator === OPS.showText && !isTextInvisible) visibleRuns += 1;
+        // An image is drawn into the unit square of the current matrix.
+        if (imageOperators.has(operator)) imageArea += Math.abs(matrix[0] * matrix[3] - matrix[1] * matrix[2]);
+    });
+    return imageArea >= width * height * PICTURE_AREA_RATIO || invisibleRuns > visibleRuns;
+}
+
+async function readPositionedPage(pdf, pageNumber, { OPS, needsPictureCheck }) {
+    const result = { pageNumber, width: 0, height: 0, text: '', items: [] };
+    let page = null;
+    try {
+        page = await pdf.getPage(pageNumber);
+        const [left = 0, bottom = 0, right = 0, top = 0] = page.view || [];
+        result.width = right - left;
+        result.height = top - bottom;
+        const items = (await page.getTextContent())?.items || [];
+        result.items = items
+            .filter((item) => typeof item?.str === 'string' && item.str.trim() && item.transform?.length >= 6)
+            .map((item) => toPositionedItem(item, left, bottom));
+        result.text = extractPageText(items);
+        if (needsPictureCheck?.(result)) {
+            // A page that cannot be judged counts as a picture: no student may be stopped by a guess.
+            result.isPicture = await isPicturePage(page, result, OPS).catch(() => true);
+        }
+    } catch {
+        // One unreadable page must not cost the student the other pages.
+        result.items = [];
+        result.text = '';
+    } finally {
+        page?.cleanup?.();
+    }
+    return result;
+}
+
+/**
+ * Reads PDF pages with the position of every text run (PDF user space from the page's lower left
+ * corner, y grows upwards). The whole read, including loading PDF.js, must finish within `timeoutMs`.
+ *
+ * @param {File} file
+ * @param {{ loadPdfJs?: () => Promise<object>, maxPages?: number, timeoutMs?: number, signal?: AbortSignal, onOpen?: () => void,
+ *   needsPictureCheck?: (page: object) => boolean }} [options]
+ *   `onOpen` is called once the file is open and its pages are about to be read. For a page that `needsPictureCheck`
+ *   picks, `isPicture` tells whether it is a scan with a text layer; the check costs time, so it is not run for all.
+ * @returns {Promise<{
+ *   status: 'ok'|'encrypted'|'corrupt'|'timeout'|'unavailable'|'aborted',
+ *   pageCount: number,
+ *   pages: Array<{ pageNumber: number, width: number, height: number, text: string, isPicture?: boolean,
+ *     items: Array<{ str: string, x: number, y: number, width: number, height: number }> }>
+ * }>}
+ */
+export async function readPdfPagesWithPositions(file, {
+    loadPdfJs = defaultLoadPdfJs,
+    maxPages = MAX_BULK_PDF_PAGES,
+    timeoutMs = 8000,
+    signal,
+    onOpen,
+    needsPictureCheck
+} = {}) {
+    const fail = (status) => ({ status, pageCount: 0, pages: [] });
+    if (signal?.aborted) return fail('aborted');
+    if (!isPdfFile(file) || typeof file.arrayBuffer !== 'function') return fail('corrupt');
+
+    let loadingTask = null;
+    let pdf = null;
+    let stopped = false;
+
+    async function read() {
+        let bytes;
+        try {
+            bytes = new Uint8Array(await file.arrayBuffer());
+        } catch {
+            return fail('corrupt');
+        }
+        if (bytes.byteLength === 0) return fail('corrupt');
+        let pdfjsLib = null;
+        try {
+            pdfjsLib = await loadPdfJs();
+        } catch {
+            return fail('unavailable');
+        }
+        if (typeof pdfjsLib?.getDocument !== 'function') return fail('unavailable');
+        if (stopped) return fail('aborted');
+        try {
+            const worker = getSharedPdfWorker(pdfjsLib);
+            loadingTask = pdfjsLib.getDocument(buildPdfJsDocumentOptions({
+                data: bytes,
+                ...(worker ? { worker } : {})
+            }));
+            pdf = await loadingTask.promise;
+        } catch (error) {
+            return fail(classifyPdfOpenError(error));
+        }
+        const pageCount = Number.isInteger(pdf?.numPages) ? pdf.numPages : 0;
+        if (pageCount === 0) return fail('corrupt');
+        if (!stopped) onOpen?.();
+        const pages = [];
+        for (let pageNumber = 1; pageNumber <= Math.min(maxPages, pageCount) && !stopped; pageNumber += 1) {
+            pages.push(await readPositionedPage(pdf, pageNumber, { OPS: pdfjsLib.OPS, needsPictureCheck }));
+        }
+        return { status: 'ok', pageCount, pages };
+    }
+
+    let timer = null;
+    let onAbort = null;
+    const interrupted = new Promise((resolve) => {
+        timer = setTimeout(() => resolve(fail('timeout')), timeoutMs);
+        onAbort = () => resolve(fail('aborted'));
+        signal?.addEventListener('abort', onAbort, { once: true });
+    });
+    try {
+        return await Promise.race([read(), interrupted]);
+    } finally {
+        stopped = true;
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+        // Not awaited: a hung document may never confirm its cleanup, and the student must not wait for it.
+        void destroyPdfResources(pdf, loadingTask);
+    }
+}
+
 /**
  * Renders small (~120px wide) thumbnail data URLs lazily for requested PDF pages,
  * releasing each page, temporary canvas, and PDF.js document immediately after use.
