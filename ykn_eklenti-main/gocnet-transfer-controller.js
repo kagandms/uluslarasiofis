@@ -712,9 +712,364 @@ function formatLookupFailureReason(rawReason) {
         : rawReason;
 }
 
-/** Runs a strictly read-only Başvuru Sorgula lookup and reads Başvuru Kayıt No and İşlem Kayıt No. */
-async function lookupGocnetRecord(rootDocument, applicationNumber, { signal, timeoutMs = GOCNET_QUERY_TIMEOUT_MS, requestId } = {}) {
-    if (!rootDocument || typeof applicationNumber !== 'string' || !/^20\d{2}-\d{2}-\d{5,8}$/.test(applicationNumber)) {
+const STUDENT_NUMBER_PATTERN = /^[A-Za-z0-9_-]{4,32}$/;
+const APPLICATION_NUMBER_PATTERN = /^20\d{2}-\d{2}-\d{5,8}$/;
+const DB_RECORD_LOADED_HEADER = 'sorgulama başarılı (db kaydı yüklendi)';
+
+function parseRecordDateScore(rawValue) {
+    const match = /^(\d{2})\.(\d{2})\.(\d{4})\b/.exec(String(rawValue || '').trim());
+    if (!match) return 0;
+    const day = Number(match[1]);
+    const month = Number(match[2]);
+    const year = Number(match[3]);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
+        return 0;
+    }
+    return year * 10000 + month * 100 + day;
+}
+
+function findHistorySection(rootDocument) {
+    const headings = [...rootDocument.querySelectorAll('h1, h2, h3, h4, h5, legend, .z-caption, .z-groupbox-legend')]
+        .filter((heading) => isVisible(heading)
+            && normalizeText(heading.textContent).replace(/^[^\p{L}\p{N}]+/u, '').startsWith('kayıtlı ikamet işlemleri listesi'));
+    if (headings.length !== 1) return { errorReason: `heading_count_${headings.length}` };
+    const hasHistoryHeaders = (list) => {
+        const headers = [...list.querySelectorAll('.z-listbox-header th')].map((cell) => normalizeText(cell.textContent));
+        return ['e-ikamet başvuru no', 'öğrenci no', 'göçnet kayıt no'].every((header) => headers.includes(header));
+    };
+    let section = headings[0];
+    let lists = [];
+    for (let depth = 0; section && depth < 8; section = section.parentElement, depth += 1) {
+        lists = [...section.querySelectorAll('.z-listbox')].filter(hasHistoryHeaders);
+        if (lists.length) break;
+    }
+    if (lists.length !== 1) return { errorReason: `list_count_${lists.length}` };
+    const headers = [...lists[0].querySelectorAll('.z-listbox-header th')].map((cell) => normalizeText(cell.textContent));
+    return { section, list: lists[0], headers };
+}
+
+function isDbRecordLoadedDialog(dialog) {
+    if (!dialog) return false;
+    const headerNode = findDialogHeaderNode(dialog);
+    const headerText = headerNode ? normalizeText(headerNode.textContent) : '';
+    if (headerText) return headerText === DB_RECORD_LOADED_HEADER;
+    return normalizeText(dialog.textContent).includes(DB_RECORD_LOADED_HEADER);
+}
+
+function dismissStudentRowDialog(rootDocument, applicationNumber) {
+    if (acknowledgeGocnetQuery(rootDocument, applicationNumber, ['student_data_filled', 'existing_record'])) {
+        return true;
+    }
+    if (!isExactSearchField(rootDocument, applicationNumber)) return false;
+    const dialogs = findVisibleQueryDialogs(rootDocument);
+    if (dialogs.length !== 1 || !isDbRecordLoadedDialog(dialogs[0]) || isErrorDialog(dialogs[0])) return false;
+    const button = findDialogTamamButton(dialogs[0]);
+    if (!button) return false;
+    button.click();
+    return true;
+}
+
+function waitForStudentRowLoadResult(rootDocument, applicationNumber, signal, timeoutMs = GOCNET_QUERY_TIMEOUT_MS) {
+    return new Promise((resolve) => {
+        const view = rootDocument?.defaultView;
+        const Observer = view?.MutationObserver;
+        if (!Observer || !rootDocument.documentElement) {
+            resolve({ state: 'unknown', reason: 'bad_input' });
+            return;
+        }
+        const setTimer = view?.setTimeout ? view.setTimeout.bind(view) : setTimeout;
+        const clearTimer = view?.clearTimeout ? view.clearTimeout.bind(view) : clearTimeout;
+        let settled = false;
+        const observer = new Observer(check);
+        const timer = setTimer(() => finish({ state: 'unknown', reason: 'form_result_timeout' }), timeoutMs);
+        const finish = (result) => {
+            if (settled) return;
+            settled = true;
+            observer.disconnect();
+            clearTimer(timer);
+            signal?.removeEventListener('abort', abort);
+            resolve(result);
+        };
+        const abort = () => finish({ state: 'unknown', reason: 'form_result_aborted' });
+        function check() {
+            const dialogs = findVisibleQueryDialogs(rootDocument);
+            const inputMatches = isExactSearchField(rootDocument, applicationNumber);
+            if (dialogs.length > 0) {
+                if (dialogs.length > 1) {
+                    finish({ state: 'unknown', reason: 'form_result_multiple_dialogs' });
+                    return;
+                }
+                const dialog = dialogs[0];
+                if (isErrorDialog(dialog)) {
+                    const header = readSanitizedDialogHeader(dialog);
+                    finish({ state: 'unknown', reason: header ? `result_unrecognised: ${header}` : 'result_unrecognised' });
+                    return;
+                }
+                const queryState = inputMatches ? readGocnetQueryResult(rootDocument, applicationNumber) : 'unknown';
+                if (queryState === 'existing_record' || queryState === 'student_data_filled') {
+                    finish({ state: 'loaded', hasDialog: true });
+                    return;
+                }
+                if (isDbRecordLoadedDialog(dialog)) {
+                    if (inputMatches) finish({ state: 'loaded', hasDialog: true });
+                    return;
+                }
+                if (!normalizeText(dialog.textContent)) return;
+                const header = readSanitizedDialogHeader(dialog);
+                finish({ state: 'unknown', reason: header ? `result_unrecognised: ${header}` : 'result_unrecognised' });
+                return;
+            }
+            if (inputMatches) {
+                const basvuruCount = findVisibleFieldLabels(rootDocument, 'Başvuru Kayıt No').length;
+                const rawBasvuru = basvuruCount === 1 ? findFieldValue(rootDocument, 'Başvuru Kayıt No') : null;
+                if (typeof rawBasvuru === 'string' && /^\d{1,12}$/.test(rawBasvuru.trim())) {
+                    finish({ state: 'loaded', hasDialog: false });
+                }
+            }
+        }
+        observer.observe(rootDocument.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
+        signal?.addEventListener('abort', abort, { once: true });
+        if (signal?.aborted) abort();
+        else check();
+    });
+}
+
+async function sendZkCommandWithTimeout(rootDocument, command, { signal, timeoutMs = GOCNET_QUERY_TIMEOUT_MS } = {}) {
+    if (typeof chrome === 'undefined' || typeof chrome.runtime?.sendMessage !== 'function') {
+        return { success: false, error: 'form_zk_widget_missing' };
+    }
+    const view = rootDocument?.defaultView;
+    const setTimer = view?.setTimeout ? view.setTimeout.bind(view) : setTimeout;
+    const clearTimer = view?.clearTimeout ? view.clearTimeout.bind(view) : clearTimeout;
+    let commandTimer = null;
+    let onAbort = null;
+    const abortPromise = new Promise((resolve) => {
+        if (signal?.aborted) {
+            resolve({ __aborted: true });
+            return;
+        }
+        onAbort = () => resolve({ __aborted: true });
+        signal?.addEventListener('abort', onAbort, { once: true });
+    });
+    const timeoutPromise = new Promise((resolve) => {
+        commandTimer = setTimer(() => resolve({ __timedOut: true }), timeoutMs);
+    });
+    try {
+        const commandPromise = Promise.resolve(chrome.runtime.sendMessage({
+            action: 'YOKSIS_ZK_COMMAND',
+            command
+        }));
+        commandPromise.catch(() => {});
+        const response = await Promise.race([commandPromise, timeoutPromise, abortPromise]);
+        if (response?.__aborted) return { success: false, error: 'form_result_aborted' };
+        if (response?.__timedOut) return { success: false, error: 'form_result_timeout' };
+        return response;
+    } catch {
+        return { success: false, error: signal?.aborted ? 'form_result_aborted' : 'form_command_failed' };
+    } finally {
+        if (commandTimer !== null) clearTimer(commandTimer);
+        if (onAbort) signal?.removeEventListener('abort', onAbort);
+    }
+}
+
+async function lookupGocnetRecordByStudent(rootDocument, studentNumber, { signal, timeoutMs = GOCNET_QUERY_TIMEOUT_MS, requestId } = {}) {
+    if (!rootDocument || typeof studentNumber !== 'string' || !STUDENT_NUMBER_PATTERN.test(studentNumber)) {
+        return { state: 'unknown', reason: 'bad_input' };
+    }
+    if (queryInProgress || transferContexts.size > 0) {
+        return { state: 'unknown', reason: 'busy' };
+    }
+    if (signal?.aborted) {
+        return { state: 'unknown', reason: 'form_result_aborted' };
+    }
+    if (hasVisibleDialog(rootDocument)) {
+        return { state: 'unknown', reason: 'form_dialog_already_open' };
+    }
+    if (typeof requestId !== 'string' || requestId.length < 1 || requestId.length > 128) {
+        return { state: 'unknown', reason: 'bad_input' };
+    }
+
+    queryInProgress = true;
+    lastReason = '';
+    const totalStartedAt = Date.now();
+    let queryMs = 0;
+    let readMs = 0;
+    let finalState = 'unknown';
+    try {
+        const queryStartedAt = Date.now();
+        let queryResponse;
+        try {
+            queryResponse = await sendZkCommandWithTimeout(
+                rootDocument,
+                { action: 'queryGocnetRecordsByStudent', studentNumber, requestId },
+                { signal, timeoutMs }
+            );
+        } finally {
+            queryMs = Math.max(0, Date.now() - queryStartedAt);
+        }
+        if (queryResponse?.success !== true || queryResponse.freshResponse !== true) {
+            const reason = queryResponse?.success === true
+                ? 'zk_command_stale'
+                : formatZkCommandFailureReason(queryResponse?.error);
+            finalState = 'unknown';
+            return { state: 'unknown', reason };
+        }
+
+        const sectionResult = findHistorySection(rootDocument);
+        if (sectionResult.errorReason) {
+            finalState = 'unknown';
+            return { state: 'unknown', reason: sectionResult.errorReason };
+        }
+        const { list, headers } = sectionResult;
+        const normalizedHeaders = headers.map((header) => normalizeIdentity(header));
+        const idIndex = normalizedHeaders.indexOf('id');
+        const appIndex = normalizedHeaders.indexOf('eikametbasvuruno');
+        const studentIndex = normalizedHeaders.indexOf('ogrencino');
+        const dateIndex = normalizedHeaders.indexOf('kayittarihi');
+        if (appIndex < 0) {
+            finalState = 'unknown';
+            return { state: 'unknown', reason: 'no_number_column' };
+        }
+        if (studentIndex < 0) {
+            finalState = 'unknown';
+            return { state: 'unknown', reason: 'no_student_column' };
+        }
+
+        const rows = [...list.querySelectorAll('.z-listbox-body tr.z-listitem')].filter(isVisible);
+        if (rows.length === 0) {
+            finalState = 'no_match';
+            return { state: 'no_match' };
+        }
+
+        const matches = [];
+        for (const row of rows) {
+            const cells = [...row.querySelectorAll('td')];
+            const rowStudent = (cells[studentIndex]?.textContent || '').trim();
+            const rowAppNo = (cells[appIndex]?.textContent || '').trim();
+            if (rowStudent !== studentNumber) {
+                finalState = 'unknown';
+                return { state: 'unknown', reason: 'row_mismatch' };
+            }
+            if (!APPLICATION_NUMBER_PATTERN.test(rowAppNo)) continue;
+            const dateScore = dateIndex >= 0 ? parseRecordDateScore(cells[dateIndex]?.textContent || '') : 0;
+            const rawId = idIndex >= 0 ? (cells[idIndex]?.textContent || '').trim() : '';
+            const numericId = /^\d+$/.test(rawId) ? Number(rawId) : -1;
+            matches.push({ eIkametNo: rowAppNo, dateScore, numericId });
+        }
+
+        if (matches.length === 0) {
+            finalState = 'unknown';
+            return { state: 'unknown', reason: 'row_mismatch' };
+        }
+
+        matches.sort((left, right) => {
+            if (right.dateScore !== left.dateScore) return right.dateScore - left.dateScore;
+            return right.numericId - left.numericId;
+        });
+        const multipleMatches = matches.length > 1;
+        const selectedRow = matches[0];
+
+        const view = rootDocument.defaultView;
+        const AbortCtor = view?.AbortController || globalThis.AbortController;
+        const waitController = AbortCtor ? new AbortCtor() : null;
+        const onParentAbort = () => waitController?.abort();
+        signal?.addEventListener('abort', onParentAbort, { once: true });
+        const loadPromise = waitForStudentRowLoadResult(
+            rootDocument,
+            selectedRow.eIkametNo,
+            waitController?.signal || signal,
+            timeoutMs
+        );
+        let selectResponse;
+        try {
+            selectResponse = await sendZkCommandWithTimeout(
+                rootDocument,
+                { action: 'selectGocnetRecordRow', studentNumber, applicationNumber: selectedRow.eIkametNo, requestId },
+                { signal, timeoutMs }
+            );
+            if (selectResponse?.success !== true) {
+                waitController?.abort();
+                await loadPromise.catch(() => {});
+                finalState = 'unknown';
+                return { state: 'unknown', reason: formatFormCommandFailureReason(selectResponse?.error) };
+            }
+            const loadOutcome = await loadPromise;
+            if (loadOutcome?.state !== 'loaded') {
+                finalState = 'unknown';
+                return { state: 'unknown', reason: loadOutcome?.reason || 'form_result_timeout' };
+            }
+        } finally {
+            signal?.removeEventListener('abort', onParentAbort);
+        }
+
+        if (!isExactSearchField(rootDocument, selectedRow.eIkametNo)) {
+            finalState = 'unknown';
+            return { state: 'unknown', reason: 'form_search_value_mismatch' };
+        }
+
+        const readStartedAt = Date.now();
+        try {
+            const basvuruCount = findVisibleFieldLabels(rootDocument, 'Başvuru Kayıt No').length;
+            const islemCount = findVisibleFieldLabels(rootDocument, 'Mevcut GöçNet İşlem Kayıt No').length;
+            const rawBasvuru = basvuruCount === 1 ? findFieldValue(rootDocument, 'Başvuru Kayıt No') : null;
+            const rawIslem = islemCount === 1 ? findFieldValue(rootDocument, 'Mevcut GöçNet İşlem Kayıt No') : null;
+            dismissStudentRowDialog(rootDocument, selectedRow.eIkametNo);
+
+            if (basvuruCount !== 1) {
+                finalState = 'unknown';
+                return { state: 'unknown', reason: basvuruCount > 1 ? 'ambiguous_fields' : 'basvuru_kayit_no_missing' };
+            }
+            if (islemCount > 1) {
+                finalState = 'unknown';
+                return { state: 'unknown', reason: 'ambiguous_fields' };
+            }
+            if (typeof rawBasvuru !== 'string' || !/^\d{1,12}$/.test(rawBasvuru.trim())) {
+                finalState = 'unknown';
+                return { state: 'unknown', reason: 'basvuru_kayit_no_invalid' };
+            }
+            const basvuruKayitNo = rawBasvuru.trim();
+            const islemKayitNo = parseIslemKayitNo(rawIslem);
+            finalState = 'found';
+            return {
+                state: 'found',
+                eIkametNo: selectedRow.eIkametNo,
+                basvuruKayitNo,
+                ...(islemKayitNo ? { islemKayitNo } : {}),
+                ...(multipleMatches ? { multipleMatches: true } : {})
+            };
+        } finally {
+            readMs = Math.max(0, Date.now() - readStartedAt);
+        }
+    } catch {
+        finalState = 'error';
+        return { state: 'unknown', reason: 'form_query_exception' };
+    } finally {
+        const totalMs = Math.max(0, Date.now() - totalStartedAt);
+        console?.info?.('[YKN][timing] gocnet lookup', {
+            queryMs,
+            readMs,
+            totalMs,
+            state: finalState
+        });
+        lastReason = '';
+        queryInProgress = false;
+    }
+}
+
+/** Runs a strictly read-only Başvuru Sorgula lookup (or student-number table lookup) and reads Başvuru Kayıt No and İşlem Kayıt No. */
+async function lookupGocnetRecord(rootDocument, applicationNumberOrTarget, options = {}) {
+    if (applicationNumberOrTarget && typeof applicationNumberOrTarget === 'object' && !Array.isArray(applicationNumberOrTarget)) {
+        const appNo = applicationNumberOrTarget.applicationNumber;
+        const studentNo = applicationNumberOrTarget.studentNumber;
+        if (studentNo !== undefined && appNo === undefined) {
+            return lookupGocnetRecordByStudent(rootDocument, studentNo, options);
+        }
+        return lookupGocnetRecord(rootDocument, appNo, options);
+    }
+    const applicationNumber = applicationNumberOrTarget;
+    const { signal, timeoutMs = GOCNET_QUERY_TIMEOUT_MS, requestId } = options;
+    if (!rootDocument || typeof applicationNumber !== 'string' || !APPLICATION_NUMBER_PATTERN.test(applicationNumber)) {
         return { state: 'unknown', reason: 'bad_input' };
     }
     if (queryInProgress || transferContexts.size > 0) {
@@ -1069,10 +1424,14 @@ globalThis.YoksisGocnetTransferController = Object.freeze({
 if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage
     && location.protocol === 'https:' && location.hostname === 'yoksis.yok.gov.tr' && window === window.top) {
     chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+        const hasValidAppNo = typeof request?.applicationNumber === 'string'
+            && APPLICATION_NUMBER_PATTERN.test(request.applicationNumber);
+        const hasValidStudentNo = typeof request?.studentNumber === 'string'
+            && STUDENT_NUMBER_PATTERN.test(request.studentNumber);
         if (sender.id !== chrome.runtime.id || sender.tab || typeof request?.requestId !== 'string' || request.requestId.length > 128
             || !Number.isInteger(request.portalTabId) || request.portalTabId < 0
-            || (request.applicationNumber !== undefined && (typeof request.applicationNumber !== 'string'
-                || !/^20\d{2}-\d{2}-\d{5,8}$/.test(request.applicationNumber)))) return false;
+            || (request.applicationNumber !== undefined && !hasValidAppNo)
+            || (request.studentNumber !== undefined && !hasValidStudentNo)) return false;
         if (request.action === 'YOKSIS_GOCNET_LOOKUP' && (queryInProgress || transferContexts.size > 0)) {
             sendResponse({ requestId: request.requestId, state: 'unknown', reason: 'busy' });
             return false;
@@ -1085,8 +1444,9 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage
             sendResponse({ requestId: request.requestId, state: 'unknown', reason: 'document_audit_active' });
             return false;
         }
-        if (request.action === 'YOKSIS_GOCNET_LOOKUP' && typeof request.applicationNumber === 'string') {
-            void lookupGocnetRecord(document, request.applicationNumber, {
+        if (request.action === 'YOKSIS_GOCNET_LOOKUP' && (hasValidAppNo || hasValidStudentNo)) {
+            const target = hasValidAppNo ? request.applicationNumber : { studentNumber: request.studentNumber };
+            void lookupGocnetRecord(document, target, {
                 requestId: request.requestId,
                 timeoutMs: GOCNET_LIVE_FORM_TIMEOUT_MS
             }).then((result) => sendResponse({ requestId: request.requestId, ...result }))

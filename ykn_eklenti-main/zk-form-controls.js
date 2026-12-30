@@ -707,14 +707,10 @@
         };
     }
 
-    async function queryGocnetRecords(options) {
-        if (!/^20\d{2}-\d{2}-\d{5,8}$/.test(options.applicationNumber || '')
-            || typeof options.requestId !== 'string' || options.requestId.length < 1 || options.requestId.length > 128) {
-            throw new Error('GöçNet sorgu isteği doğrulanamadı.');
-        }
-        await waitForIdle();
-        const documents = collectDocuments();
-        const targets = documents.map((targetDocument) => {
+    const STUDENT_NUMBER_PATTERN = /^[A-Za-z0-9_-]{4,32}$/;
+
+    function findGocnetHistorySections(documents) {
+        return documents.map((targetDocument) => {
             const headings = Array.from(targetDocument.querySelectorAll(GOCNET_HEADING_SELECTOR))
                 .filter((heading) => isVisible(heading)
                     && normalizeCompact(heading.textContent).startsWith('kayitliikametislemlerilistesi'));
@@ -729,6 +725,95 @@
                 if (lists.length) break;
             }
             if (lists.length !== 1) return null;
+            return { targetDocument, section, list: lists[0] };
+        }).filter(Boolean);
+    }
+
+    async function clearGocnetFilterInput(input, targetWindow) {
+        if (!input || !input.value) return;
+        const widget = findZkWidget(input, targetWindow);
+        if (widget?.setValue && widget?.fire) {
+            const observer = observeResponse(targetWindow);
+            try {
+                widget.setValue('');
+                widget.fire('onChange', { value: '' }, { toServer: true });
+                flushDeferredSelections(targetWindow);
+                await waitForResponse(observer);
+                await waitForIdle();
+            } finally { observer.dispose(); }
+        } else {
+            input.value = '';
+            if (targetWindow?.Event) {
+                input.dispatchEvent(new targetWindow.Event('input', { bubbles: true }));
+                input.dispatchEvent(new targetWindow.Event('change', { bubbles: true }));
+            }
+        }
+    }
+
+    async function uncheckGocnetFilterCheckbox(checkbox, targetWindow) {
+        if (!checkbox || !checkbox.checked) return;
+        const widget = findZkWidget(checkbox, targetWindow);
+        if (widget?.setChecked && widget?.fire) {
+            const observer = observeResponse(targetWindow);
+            try {
+                widget.setChecked(false);
+                checkbox.checked = false;
+                widget.fire('onCheck', { checked: false }, { toServer: true });
+                flushDeferredSelections(targetWindow);
+                await waitForResponse(observer);
+                await waitForIdle();
+            } finally { observer.dispose(); }
+        } else {
+            checkbox.checked = false;
+            if (targetWindow?.Event) {
+                checkbox.dispatchEvent(new targetWindow.Event('change', { bubbles: true }));
+            }
+        }
+    }
+
+    async function resetGocnetProcessFilter(select, targetWindow) {
+        if (!select) return;
+        const selectedText = select.options?.[select.selectedIndex]?.textContent || '';
+        if (normalizeCompact(selectedText) === 'tumu') return;
+        const options = Array.from(select.options || []);
+        const tumuOption = options.find((option) => !option.disabled && normalizeCompact(option.textContent) === 'tumu');
+        if (!tumuOption) return;
+        const widget = findZkWidget(select, targetWindow);
+        const previousIndex = select.selectedIndex;
+        tumuOption.selected = true;
+        select.selectedIndex = options.indexOf(tumuOption);
+        if (widget && (widget._doChange || widget.fire)) {
+            const observer = observeResponse(targetWindow);
+            try {
+                if (typeof widget._doChange === 'function') {
+                    widget._doChange();
+                } else if (typeof widget.fire === 'function') {
+                    widget.fire('onSelect', {
+                        items: tumuOption.id ? [tumuOption.id] : [],
+                        reference: tumuOption.id || null
+                    }, { toServer: true });
+                }
+                if (widget.getSelectedIndex?.() === previousIndex && typeof widget.fire === 'function' && tumuOption.id) {
+                    widget.fire('onSelect', { items: [tumuOption.id], reference: tumuOption.id }, { toServer: true });
+                }
+                flushDeferredSelections(targetWindow);
+                await waitForResponse(observer);
+                await waitForIdle();
+            } finally { observer.dispose(); }
+        } else if (targetWindow?.Event) {
+            select.dispatchEvent(new targetWindow.Event('input', { bubbles: true }));
+            select.dispatchEvent(new targetWindow.Event('change', { bubbles: true }));
+        }
+    }
+
+    async function queryGocnetRecords(options) {
+        if (!/^20\d{2}-\d{2}-\d{5,8}$/.test(options.applicationNumber || '')
+            || typeof options.requestId !== 'string' || options.requestId.length < 1 || options.requestId.length > 128) {
+            throw new Error('GöçNet sorgu isteği doğrulanamadı.');
+        }
+        await waitForIdle();
+        const documents = collectDocuments();
+        const targets = findGocnetHistorySections(documents).map(({ targetDocument, section, list }) => {
             const numbers = Array.from(section.querySelectorAll('input[placeholder="Tüm veya kısmi no..."]')).filter(isVisible);
             const students = Array.from(section.querySelectorAll('input[placeholder="Öğrenci no..."]')).filter(isVisible);
             const processFilters = Array.from(section.querySelectorAll('select')).filter(isVisible);
@@ -739,7 +824,7 @@
                 || buttons.length !== 1 || buttons[0].disabled) {
                 return null;
             }
-            return { targetDocument, list: lists[0], number: numbers[0], process: processFilters[0], button: buttons[0] };
+            return { targetDocument, list, number: numbers[0], process: processFilters[0], button: buttons[0] };
         }).filter(Boolean);
         if (targets.length !== 1) {
             const context = summarizeGocnetQueryContext(documents);
@@ -775,6 +860,180 @@
             await waitForIdle();
         } finally { queryObserver.dispose(); }
         return { success: true, freshResponse: queryObserver.hasResponse() };
+    }
+
+    async function queryGocnetRecordsByStudent(options) {
+        if (!STUDENT_NUMBER_PATTERN.test(options.studentNumber || '')
+            || typeof options.requestId !== 'string' || options.requestId.length < 1 || options.requestId.length > 128) {
+            throw new Error('bad_input');
+        }
+        await waitForIdle();
+        const documents = collectDocuments();
+        const targets = findGocnetHistorySections(documents).map(({ targetDocument, section, list }) => {
+            const numbers = Array.from(section.querySelectorAll('input[placeholder="Tüm veya kısmi no..."]')).filter(isVisible);
+            const students = Array.from(section.querySelectorAll('input[placeholder="Öğrenci no..."]')).filter(isVisible);
+            const names = Array.from(section.querySelectorAll('input[placeholder="Ad, soyad veya ikisi..."]')).filter(isVisible);
+            const checkboxes = Array.from(section.querySelectorAll('input[type="checkbox"]')).filter(isVisible);
+            const processFilters = Array.from(section.querySelectorAll('select')).filter(isVisible);
+            const rawButtons = Array.from(section.querySelectorAll('button.z-button, button, .z-button'))
+                .filter((button) => isVisible(button)
+                    && normalizeCompact(String(button.textContent || button.value || '').replace(/^[^\p{L}\p{N}]+/u, '')) === 'kayitlarilistele');
+            const buttons = rawButtons.filter((candidate) => !rawButtons.some((other) => other !== candidate && other.contains(candidate)));
+            if (numbers.length !== 1 || students.length !== 1 || buttons.length !== 1 || buttons[0].disabled) {
+                return null;
+            }
+            return {
+                targetDocument,
+                list,
+                number: numbers[0],
+                student: students[0],
+                name: names.length === 1 ? names[0] : null,
+                checkboxes,
+                process: processFilters.length === 1 ? processFilters[0] : null,
+                button: buttons[0]
+            };
+        }).filter(Boolean);
+        if (targets.length !== 1) {
+            const context = summarizeGocnetQueryContext(documents);
+            if (context.headingCount === 0) {
+                const reasonCode = context.hasScreenHeading ? 'history_section_missing' : 'not_on_gocnet_screen';
+                throw new Error(`${reasonCode} (${context.summary})`);
+            }
+            throw new Error(`GöçNet kayıt listesi belirsiz veya filtreleri kısıtlı. (${context.summary})`);
+        }
+        const target = targets[0];
+        const targetWindow = target.targetDocument.defaultView;
+        const studentWidget = findZkWidget(target.student, targetWindow);
+        const listButtonWidget = findZkWidget(target.button, targetWindow);
+        if (!studentWidget?.setValue || !studentWidget?.fire || !listButtonWidget?.fire
+            || target.student.readOnly || target.number.readOnly) {
+            throw new Error('GöçNet ZK filtreleri doğrulanamadı.');
+        }
+
+        await clearGocnetFilterInput(target.number, targetWindow);
+        if (target.number.value.trim() !== '') {
+            throw new Error('GöçNet başvuru numarası filtresi temizlenemedi.');
+        }
+        if (target.name) {
+            await clearGocnetFilterInput(target.name, targetWindow);
+        }
+        for (const checkbox of target.checkboxes) {
+            await uncheckGocnetFilterCheckbox(checkbox, targetWindow);
+        }
+        if (target.process) {
+            await resetGocnetProcessFilter(target.process, targetWindow);
+        }
+
+        const filterObserver = observeResponse(targetWindow);
+        try {
+            studentWidget.setValue(options.studentNumber);
+            studentWidget.fire('onChange', { value: options.studentNumber }, { toServer: true });
+            flushDeferredSelections(targetWindow);
+            await waitForResponse(filterObserver);
+            await waitForIdle();
+        } finally { filterObserver.dispose(); }
+        const widgetValue = typeof studentWidget.getValue === 'function' ? studentWidget.getValue() : options.studentNumber;
+        if (target.student.value !== options.studentNumber || widgetValue !== options.studentNumber) {
+            throw new Error('form_value_not_retained');
+        }
+        const queryObserver = observeResponse(targetWindow);
+        try {
+            listButtonWidget.fire('onClick', null, { toServer: true });
+            await waitForResponse(queryObserver);
+            await waitForIdle();
+        } finally { queryObserver.dispose(); }
+        return { success: true, freshResponse: queryObserver.hasResponse() };
+    }
+
+    async function selectGocnetRecordRow(options) {
+        if (!STUDENT_NUMBER_PATTERN.test(options.studentNumber || '')
+            || !/^20\d{2}-\d{2}-\d{5,8}$/.test(options.applicationNumber || '')
+            || typeof options.requestId !== 'string' || options.requestId.length < 1 || options.requestId.length > 128) {
+            throw new Error('bad_input');
+        }
+        await waitForIdle();
+        const documents = collectDocuments();
+        const sections = findGocnetHistorySections(documents);
+        if (sections.length !== 1) {
+            const context = summarizeGocnetQueryContext(documents);
+            if (context.headingCount === 0) {
+                const reasonCode = context.hasScreenHeading ? 'history_section_missing' : 'not_on_gocnet_screen';
+                throw new Error(`${reasonCode} (${context.summary})`);
+            }
+            throw new Error(`GöçNet kayıt listesi belirsiz. (${context.summary})`);
+        }
+        const { targetDocument, list } = sections[0];
+        const targetWindow = targetDocument.defaultView;
+        const headers = Array.from(list.querySelectorAll('.z-listbox-header th')).map((cell) => normalizeCompact(cell.textContent));
+        const studentIndex = headers.indexOf('ogrencino');
+        const appIndex = headers.indexOf('eikametbasvuruno');
+        if (studentIndex < 0 || appIndex < 0) {
+            throw new Error('GöçNet kayıt tablosu sütunları doğrulanamadı.');
+        }
+        const rows = Array.from(list.querySelectorAll('.z-listbox-body tr.z-listitem')).filter(isVisible);
+        const matchingRows = rows.filter((row) => {
+            const cells = Array.from(row.querySelectorAll('td'));
+            return (cells[studentIndex]?.textContent || '').trim() === options.studentNumber
+                && (cells[appIndex]?.textContent || '').trim() === options.applicationNumber;
+        });
+        if (matchingRows.length !== 1) {
+            throw new Error(matchingRows.length === 0 ? 'row_not_found' : 'row_ambiguous');
+        }
+        const rawButtons = Array.from(matchingRows[0].querySelectorAll('button.z-button, button, .z-button, input[type="button"]'))
+            .filter((button) => {
+                if (!isVisible(button)) return false;
+                const nestedDisabled = Array.from(button.querySelectorAll?.('button, input') || []).some((child) => child.disabled);
+                if (button.disabled || nestedDisabled) return false;
+                const label = normalizeCompact(String(button.textContent || button.value || '').replace(/^[^\p{L}\p{N}]+/u, ''));
+                return label === 'secyukle';
+            });
+        const buttons = rawButtons.filter((candidate) => !rawButtons.some((other) => other !== candidate && other.contains(candidate)));
+        if (buttons.length !== 1) {
+            throw new Error('row_select_button_missing');
+        }
+        const button = buttons[0];
+        const widget = findZkWidget(button, targetWindow);
+        const observer = observeResponse(targetWindow);
+        let dialogObserver = null;
+        let dialogAppeared = false;
+        let notifyWaiter = null;
+        const hasSignal = () => {
+            if (!dialogAppeared && hasVisibleFormDialog(targetDocument)) dialogAppeared = true;
+            return observer.hasResponse() || dialogAppeared;
+        };
+        try {
+            const Observer = targetWindow.MutationObserver;
+            if (Observer && targetDocument?.documentElement) {
+                dialogObserver = new Observer(() => {
+                    if (hasVisibleFormDialog(targetDocument)) {
+                        dialogAppeared = true;
+                        notifyWaiter?.();
+                    }
+                });
+                dialogObserver.observe(targetDocument.documentElement, {
+                    childList: true, subtree: true, attributes: true
+                });
+            }
+            if (widget?.fire) {
+                widget.fire('onClick', null, { toServer: true });
+            } else {
+                button.click();
+            }
+            if (hasVisibleFormDialog(targetDocument)) dialogAppeared = true;
+            await waitForResponse({
+                hasResponse: hasSignal,
+                subscribe: (onChange) => {
+                    notifyWaiter = onChange;
+                    return () => { notifyWaiter = null; };
+                }
+            }, 30_000, 'form_click_no_response');
+            await waitForIdle();
+        } finally {
+            notifyWaiter = null;
+            dialogObserver?.disconnect();
+            observer.dispose();
+        }
+        return { success: true, freshResponse: observer.hasResponse() || dialogAppeared };
     }
 
     const GOCNET_FORM_BUTTON_SELECTOR = 'button, .z-button, input[type="button"], input[type="submit"]';
@@ -1087,6 +1346,8 @@
     async function execute(options) {
         try {
             if (options.action === 'queryGocnetRecords') return await queryGocnetRecords(options);
+            if (options.action === 'queryGocnetRecordsByStudent') return await queryGocnetRecordsByStudent(options);
+            if (options.action === 'selectGocnetRecordRow') return await selectGocnetRecordRow(options);
             if (options.action === 'queryGocnetForm') return await queryGocnetForm(options);
             if (options.action === 'setGocnetPhone') return await setGocnetPhone(options);
             if (options.action === 'submitDocumentQuery') return await submitDocumentQuery(options);
@@ -1103,7 +1364,7 @@
             return { success: false, verified: false };
         } catch (error) {
             console.warn('[YKN] ZK operation could not be verified.', { action: options.action, errorName: error?.name || 'Error' });
-            return { success: false, verified: false, error: ['queryGocnetRecords', 'queryGocnetForm', 'submitDocumentQuery'].includes(options.action) && typeof error?.message === 'string'
+            return { success: false, verified: false, error: ['queryGocnetRecords', 'queryGocnetRecordsByStudent', 'selectGocnetRecordRow', 'queryGocnetForm', 'submitDocumentQuery'].includes(options.action) && typeof error?.message === 'string'
                 ? error.message.slice(0, 200) : 'YÖKSİS seçimi veya sunucu güncellemesi doğrulanamadı.' };
         }
     }

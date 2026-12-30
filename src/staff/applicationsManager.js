@@ -910,15 +910,18 @@ function createApplicationSummary(document, application, state = {}, handlers = 
         tebligatButton.dataset.action = 'print-tebligat';
         tebligatButton.textContent = 'Tebliğ/Tebligat Yazdır';
         tebligatButton.addEventListener('click', () => {
+            const studentNumber = String(application.student_number ?? '').trim();
+            const hasValidStudentNumber = /^[A-Za-z0-9_-]{4,32}$/u.test(studentNumber);
             openTebligatDialog(document, {
                 firstName: application.first_name,
                 lastName: application.last_name,
                 passportNumber: application.passport_number,
+                studentNumber: application.student_number,
                 birthDate: application.date_of_birth,
                 migrationGoDate: application.updated_at
             }, tebligatButton, {
                 ...tebligatEvents.dialogOptions,
-                ...(handlers.onReadEIkametNo
+                ...(handlers.onReadEIkametNo && !hasValidStudentNumber
                     ? { readEIkametNo: (signal) => handlers.onReadEIkametNo(application.id, signal) }
                     : {})
             });

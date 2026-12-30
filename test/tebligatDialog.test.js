@@ -400,3 +400,84 @@ test('requestExtensionAction handles REQUEST_FAILED and timeout cleanly', async 
     );
     assert.deepEqual(timedOutResult, { state: 'unknown' });
 });
+
+test('studentNumber auto-triggers lookup on open, fills eIkametNo/basvuru/islem, shows multipleMatches notice, and skips readEIkametNo', async (context) => {
+    const dom = createDialogDom(context);
+    const document = dom.window.document;
+    let ocrCalled = 0;
+    let nextReply = null;
+    const { postedMessages } = attachExtensionResponder(dom, (_data, sendReply) => {
+        nextReply = sendReply;
+    });
+
+    const dialog = openTebligatDialog(document, {
+        firstName: 'Test',
+        lastName: 'Student',
+        passportNumber: 'SYNTH001',
+        studentNumber: '99000000001',
+        birthDate: '2002-04-15'
+    }, null, {
+        readEIkametNo: async () => {
+            ocrCalled += 1;
+            return '2026-51-0000001';
+        }
+    });
+
+    const eIkametInput = dialog.querySelector('[name="e_ikamet_no"]');
+    const basvuruInput = dialog.querySelector('[name="basvuru_kayit_no"]');
+    const islemInput = dialog.querySelector('[name="islem_kayit_no"]');
+    const lookupButton = dialog.querySelector('[data-action="lookup-yoksis"]');
+    const status = dialog.querySelector('.tebligat-yoksis-status');
+
+    assert.equal(ocrCalled, 0);
+    assert.equal(dialog.querySelector('.tebligat-eikamet-status'), null);
+    assert.equal(lookupButton.disabled, true);
+    assert.equal(status.hidden, false);
+    assert.equal(status.textContent, "YÖKSİS'te öğrenci numarasıyla aranıyor… 1-2 dakika sürebilir.");
+
+    await waitUntil(() => nextReply !== null);
+    assert.equal(postedMessages.length, 1);
+    assert.deepEqual(postedMessages[0].payload.studentNumber, '99000000001');
+    assert.equal('applicationNumber' in postedMessages[0].payload, false);
+
+    const firstReply = nextReply;
+    nextReply = null;
+    firstReply({
+        success: true,
+        state: 'found',
+        eIkametNo: '2026-51-1234567',
+        basvuruKayitNo: '16323286',
+        islemKayitNo: '85797',
+        multipleMatches: true
+    });
+
+    await waitUntil(() => !lookupButton.disabled);
+    assert.equal(eIkametInput.value, '2026-51-1234567');
+    assert.equal(basvuruInput.value, '16323286');
+    assert.equal(islemInput.value, '85797');
+    assert.equal(status.textContent, "YÖKSİS'ten en güncel kayıt okundu (birden fazla kayıt vardı). Lütfen kontrol edin.");
+    assert.equal(ocrCalled, 0);
+
+    // Manual button click with valid eIkametNo uses applicationNumber
+    lookupButton.click();
+    await waitUntil(() => nextReply !== null);
+    assert.equal(postedMessages[1].payload.applicationNumber, '2026-51-1234567');
+    assert.equal('studentNumber' in postedMessages[1].payload, false);
+    const secondReply = nextReply;
+    nextReply = null;
+    secondReply({ success: true, state: 'no_match' });
+    await waitUntil(() => !lookupButton.disabled);
+    assert.equal(status.textContent, "YÖKSİS'te bu numarayla başvuru bulunamadı.");
+
+    // Manual button click with blank eIkametNo falls back to studentNumber
+    eIkametInput.value = '';
+    lookupButton.click();
+    await waitUntil(() => nextReply !== null);
+    assert.equal(postedMessages[2].payload.studentNumber, '99000000001');
+    assert.equal('applicationNumber' in postedMessages[2].payload, false);
+    const thirdReply = nextReply;
+    nextReply = null;
+    thirdReply({ success: true, state: 'no_match' });
+    await waitUntil(() => !lookupButton.disabled);
+    assert.equal(status.textContent, "YÖKSİS'te bu öğrenci numarasıyla başvuru bulunamadı.");
+});

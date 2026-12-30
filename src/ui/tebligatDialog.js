@@ -101,9 +101,11 @@ export function openTebligatDialog(document, record = {}, opener = null, options
     const firstName = String(record.firstName ?? record.first_name ?? '').trim();
     const lastName = String(record.lastName ?? record.last_name ?? '').trim();
     const passportNumber = String(record.passportNumber ?? record.passport_number ?? '').trim();
+    const studentNumber = String(record.studentNumber ?? record.student_number ?? '').trim();
+    const validStudentNumber = /^[A-Za-z0-9_-]{4,32}$/u.test(studentNumber) ? studentNumber : '';
     const initialBirthDate = normalizeBirthDateInput(record.birthDate ?? record.date_of_birth ?? '');
     const initialMigrationGoDate = toIstanbulIsoDate(record.migrationGoDate ?? record.migration_go_date ?? record.updatedAt ?? record.updated_at ?? '');
-    const readEIkametNo = typeof options?.readEIkametNo === 'function' ? options.readEIkametNo : null;
+    const readEIkametNo = !validStudentNumber && typeof options?.readEIkametNo === 'function' ? options.readEIkametNo : null;
     const returnFocusTo = opener || document.activeElement;
 
     const dialog = document.createElement('dialog');
@@ -341,27 +343,24 @@ export function openTebligatDialog(document, record = {}, opener = null, options
         }
     });
 
-    lookupButton.addEventListener('click', async () => {
+    const runYoksisLookup = async (payload) => {
         if (closed || isSubmitting || isLookupPending) return;
         errorMessage.hidden = true;
         errorMessage.textContent = '';
 
-        const applicationNumber = eIkametInput.value.trim();
-        if (!E_IKAMET_NUMBER_PATTERN.test(applicationNumber)) {
-            showError(eIkametFormatError(), eIkametInput);
-            return;
-        }
-
+        const byStudent = Boolean(payload?.studentNumber && !payload?.applicationNumber);
         isLookupPending = true;
         lookupButton.disabled = true;
-        yoksisStatus.textContent = "YÖKSİS'te aranıyor… 1-2 dakika sürebilir.";
+        yoksisStatus.textContent = byStudent
+            ? "YÖKSİS'te öğrenci numarasıyla aranıyor… 1-2 dakika sürebilir."
+            : "YÖKSİS'te aranıyor… 1-2 dakika sürebilir.";
         yoksisStatus.hidden = false;
 
         try {
             const response = await requestExtensionAction(
                 document.defaultView,
                 'LOOKUP_GOCNET_RECORD',
-                { applicationNumber },
+                payload,
                 LOOKUP_TIMEOUT_MS
             );
             if (closed || !dialog.isConnected) return;
@@ -373,16 +372,23 @@ export function openTebligatDialog(document, record = {}, opener = null, options
                     yoksisStatus.textContent = describeLookupFailure(response?.reason);
                     return;
                 }
+                const responseEIkamet = typeof response.eIkametNo === 'string' ? response.eIkametNo.trim() : '';
+                if (E_IKAMET_NUMBER_PATTERN.test(responseEIkamet) && (byStudent || !eIkametInput.value.trim())) {
+                    eIkametInput.value = responseEIkamet;
+                }
                 basvuruInput.value = basvuru;
-                if (YOKSIS_DIGITS_PATTERN.test(islem)) {
-                    islemInput.value = islem;
+                islemInput.value = YOKSIS_DIGITS_PATTERN.test(islem) ? islem : '';
+                if (response.multipleMatches === true) {
+                    yoksisStatus.textContent = "YÖKSİS'ten en güncel kayıt okundu (birden fazla kayıt vardı). Lütfen kontrol edin.";
+                } else if (YOKSIS_DIGITS_PATTERN.test(islem)) {
                     yoksisStatus.textContent = "YÖKSİS'ten okundu. Lütfen kontrol edin.";
                 } else {
-                    islemInput.value = '';
                     yoksisStatus.textContent = "Başvuru Kayıt No okundu; YÖKSİS'te işlem henüz başlatılmamış.";
                 }
             } else if (response?.state === 'no_match') {
-                yoksisStatus.textContent = "YÖKSİS'te bu numarayla başvuru bulunamadı.";
+                yoksisStatus.textContent = byStudent
+                    ? "YÖKSİS'te bu öğrenci numarasıyla başvuru bulunamadı."
+                    : "YÖKSİS'te bu numarayla başvuru bulunamadı.";
             } else {
                 yoksisStatus.textContent = describeLookupFailure(response?.reason);
             }
@@ -395,6 +401,23 @@ export function openTebligatDialog(document, record = {}, opener = null, options
                 lookupButton.disabled = false;
             }
         }
+    };
+
+    lookupButton.addEventListener('click', () => {
+        if (closed || isSubmitting || isLookupPending) return;
+        errorMessage.hidden = true;
+        errorMessage.textContent = '';
+
+        const applicationNumber = eIkametInput.value.trim();
+        if (E_IKAMET_NUMBER_PATTERN.test(applicationNumber)) {
+            void runYoksisLookup({ applicationNumber });
+            return;
+        }
+        if (validStudentNumber) {
+            void runYoksisLookup({ studentNumber: validStudentNumber });
+            return;
+        }
+        showError(eIkametFormatError(), eIkametInput);
     });
 
     form.addEventListener('submit', async (event) => {
@@ -471,7 +494,9 @@ export function openTebligatDialog(document, record = {}, opener = null, options
     else dialog.setAttribute('open', '');
     eIkametInput.focus();
 
-    if (readEIkametNo && readController) {
+    if (validStudentNumber) {
+        void runYoksisLookup({ studentNumber: validStudentNumber });
+    } else if (readEIkametNo && readController) {
         let readPromise;
         try {
             readPromise = Promise.resolve(readEIkametNo(readController.signal));

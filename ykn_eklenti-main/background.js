@@ -211,7 +211,9 @@ async function sendYoksisAuditCheck(tabId, scanId) {
 async function sendYoksisGocnetQueryCheck(tabId, request) {
     const message = request.action === 'YOKSIS_GOCNET_LOOKUP'
         ? { action: 'YOKSIS_GOCNET_LOOKUP', requestId: request.requestId,
-            portalTabId: request.portalTabId, applicationNumber: request.applicationNumber }
+            portalTabId: request.portalTabId,
+            ...(request.applicationNumber !== undefined ? { applicationNumber: request.applicationNumber } : {}),
+            ...(request.studentNumber !== undefined ? { studentNumber: request.studentNumber } : {}) }
         : { action: 'YOKSIS_GOCNET_QUERY', requestId: request.requestId,
             portalTabId: request.portalTabId, applicationNumber: request.applicationNumber,
             phase: request.phase || 'form', attemptId: request.attemptId };
@@ -2512,9 +2514,16 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         const isGocnetQuery = ['queryGocnetRecords', 'queryGocnetForm'].includes(command.action)
             && typeof command.applicationNumber === 'string' && /^20\d{2}-\d{2}-\d{5,8}$/.test(command.applicationNumber)
             && typeof command.requestId === 'string' && command.requestId.length > 0 && command.requestId.length <= 128;
+        const isGocnetStudentQuery = command.action === 'queryGocnetRecordsByStudent'
+            && typeof command.studentNumber === 'string' && /^[A-Za-z0-9_-]{4,32}$/.test(command.studentNumber)
+            && typeof command.requestId === 'string' && command.requestId.length > 0 && command.requestId.length <= 128;
+        const isGocnetRowSelect = command.action === 'selectGocnetRecordRow'
+            && typeof command.studentNumber === 'string' && /^[A-Za-z0-9_-]{4,32}$/.test(command.studentNumber)
+            && typeof command.applicationNumber === 'string' && /^20\d{2}-\d{2}-\d{5,8}$/.test(command.applicationNumber)
+            && typeof command.requestId === 'string' && command.requestId.length > 0 && command.requestId.length <= 128;
         const isGocnetPhoneCommand = command.action === 'setGocnetPhone' && /^\d{7,10}$/.test(command.phoneNational || '')
             && typeof command.requestId === 'string' && command.requestId.length > 0 && command.requestId.length <= 128;
-        const validCommand = isGocnetQuery || isGocnetPhoneCommand || isCountryCommand || command.action === 'waitForIdle' || (['selectRadio', 'verifyRadio'].includes(command.action)
+        const validCommand = isGocnetQuery || isGocnetStudentQuery || isGocnetRowSelect || isGocnetPhoneCommand || isCountryCommand || command.action === 'waitForIdle' || (['selectRadio', 'verifyRadio'].includes(command.action)
             && allowedValues.includes(command.value) && typeof command.requestId === 'string' && command.requestId.length > 0 && command.requestId.length <= 160);
         if (!isYoksisUrl(sender?.tab?.url || '') || sender.frameId !== 0 || !validCommand) {
             sendResponse({ success: false, verified: false, error: 'YÖKSİS komutu doğrulanamadı.' });
@@ -2630,7 +2639,8 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
                             sendYoksisGocnetQueryCheck(target.yoksisTabId, {
                                 action: 'YOKSIS_GOCNET_LOOKUP',
                                 requestId: request.requestId,
-                                applicationNumber: request.applicationNumber,
+                                ...(request.applicationNumber !== undefined ? { applicationNumber: request.applicationNumber } : {}),
+                                ...(request.studentNumber !== undefined ? { studentNumber: request.studentNumber } : {}),
                                 portalTabId: sender.tab.id
                             })),
                         130_000,
@@ -2652,13 +2662,18 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
                         }
                         const islemKayitNo = typeof result.islemKayitNo === 'string' && /^\d{1,12}$/.test(result.islemKayitNo)
                             ? result.islemKayitNo : null;
+                        const eIkametNo = typeof result.eIkametNo === 'string' && /^20\d{2}-\d{2}-\d{5,8}$/.test(result.eIkametNo)
+                            ? result.eIkametNo : null;
+                        const multipleMatches = result.multipleMatches === true;
                         finalState = 'found';
                         sendResponse({
                             success: true,
                             requestId: request.requestId,
                             state: 'found',
                             basvuruKayitNo,
-                            ...(islemKayitNo ? { islemKayitNo } : {})
+                            ...(islemKayitNo ? { islemKayitNo } : {}),
+                            ...(eIkametNo ? { eIkametNo } : {}),
+                            ...(multipleMatches ? { multipleMatches: true } : {})
                         });
                         return;
                     }
