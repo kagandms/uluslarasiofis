@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {
+    MANUAL_INQUIRY_FALLBACK_TEXTS,
+    hasEmptyInquiryDraftBody
+} from '../src/shared/inquiryManualFallback.js';
 import { INQUIRY_REPLY_TEXTS } from '../src/server/domain/inquiryReplyTexts.js';
 import {
+    INQUIRY_AUTO_AI_BATCH_LIMIT,
     INQUIRY_DRAFT_BATCH_LIMIT,
     INQUIRY_DRAFT_MAX_AGE_MS,
     comparePhones,
@@ -701,4 +706,123 @@ test('prepareInquiryDraft stays ambiguous when shared-phone hits remain multiple
     });
     assert.equal(second.reason, 'ambiguous_match');
     assert.equal(second.application_id, null);
+});
+
+test('prepareInquiryDraft auto-fills manual drafts with AI suggestion and falls back to 5-language safe text on error or missing AI', async () => {
+    const aiInputs = [];
+    const { repositories } = createFakeRepositories({
+        phoneHits: [
+            phoneRow('app-a', 'Ali', 'Yilmaz', 'submitted'),
+            phoneRow('app-b', 'Ali', 'Yilmaz', 'under_review')
+        ]
+    });
+
+    const aiFilled = await prepareInquiryDraft(
+        repositories,
+        null,
+        {
+            ...SHARED_PHONE_INQUIRY,
+            id: 'inq-manual-ai',
+            language: 'tr',
+            message: 'Evraklarım ne durumda?'
+        },
+        {
+            suggestAi: async (payload) => {
+                aiInputs.push(payload);
+                return 'Başvurunuzu inceleyebilmemiz için lütfen öğrenci numaranızı paylaşın.';
+            }
+        }
+    );
+
+    assert.equal(aiFilled.kind, 'manual');
+    assert.equal(aiFilled.reason, 'ambiguous_match');
+    assert.equal(hasEmptyInquiryDraftBody(aiFilled.text), false);
+    assert.ok(aiFilled.text.includes('Başvurunuzu inceleyebilmemiz için lütfen öğrenci numaranızı paylaşın.'));
+    assert.equal(aiInputs.length, 1);
+    assert.equal(aiInputs[0].applicationId, null);
+    assert.equal(aiInputs[0].language, 'tr');
+
+    const languageSamples = {
+        tr: 'Evraklarım ne durumda?',
+        en: 'Where is my residence permit application?',
+        ru: 'Когда будет готов мой вид на жительство?',
+        tk: 'Meniň arzam haçan taýýar bolar?',
+        ar: 'ما هي حالة طلب الإقامة الخاص بي؟'
+    };
+    for (const [lang, msg] of Object.entries(languageSamples)) {
+        const fallbackResult = await prepareInquiryDraft(
+            repositories,
+            null,
+            {
+                ...SHARED_PHONE_INQUIRY,
+                id: `inq-manual-fallback-${lang}`,
+                language: lang,
+                message: msg
+            },
+            {
+                suggestAi: async () => {
+                    throw new Error('Workers AI unavailable');
+                }
+            }
+        );
+        assert.equal(fallbackResult.kind, 'manual');
+        assert.equal(hasEmptyInquiryDraftBody(fallbackResult.text), false);
+        assert.ok(
+            fallbackResult.text.includes(MANUAL_INQUIRY_FALLBACK_TEXTS[lang]),
+            `expected ${lang} fallback body in manual draft`
+        );
+    }
+});
+
+test('ensureInquiryDrafts refreshes legacy empty manual drafts and caps automatic AI calls per batch', async () => {
+    const { repositories } = createFakeRepositories({
+        phoneHits: [
+            phoneRow('app-a', 'Ali', 'Yilmaz', 'submitted'),
+            phoneRow('app-b', 'Ali', 'Yilmaz', 'under_review')
+        ]
+    });
+    const nowMs = Date.parse('2026-12-31T10:00:00.000Z');
+    const freshIso = '2026-12-31T09:55:00.000Z';
+
+    const rows = [
+        {
+            ...SHARED_PHONE_INQUIRY,
+            id: 'inq-legacy-empty',
+            status: 'new',
+            reply_draft_kind: 'manual',
+            reply_draft_text: 'Merhaba,\n«Soru»\n\n\n\nAnlayışınız için teşekkür ederiz.',
+            reply_draft_generated_at: freshIso
+        },
+        {
+            ...SHARED_PHONE_INQUIRY,
+            id: 'inq-already-filled',
+            status: 'new',
+            reply_draft_kind: 'manual',
+            reply_draft_text: 'Merhaba,\n«Soru»\n\nHazır AI önerisi.\n\nAnlayışınız için teşekkür ederiz.',
+            reply_draft_generated_at: freshIso
+        },
+        ...Array.from({ length: INQUIRY_AUTO_AI_BATCH_LIMIT }, (_, index) => ({
+            ...SHARED_PHONE_INQUIRY,
+            id: `inq-manual-${index + 1}`,
+            status: 'new',
+            reply_draft_generated_at: null
+        }))
+    ];
+
+    let aiCallCount = 0;
+    const prepared = await ensureInquiryDrafts(repositories, null, rows, nowMs, {
+        suggestAi: async () => {
+            aiCallCount += 1;
+            return `AI önerisi #${aiCallCount}`;
+        }
+    });
+
+    assert.equal(prepared.has('inq-already-filled'), false, 'filled fresh manual draft is not regenerated');
+    assert.equal(prepared.has('inq-legacy-empty'), true, 'legacy empty manual draft is refreshed immediately');
+    assert.equal(aiCallCount, INQUIRY_AUTO_AI_BATCH_LIMIT, 'auto AI calls are capped per list batch');
+
+    const overflowDraft = prepared.get(`inq-manual-${INQUIRY_AUTO_AI_BATCH_LIMIT}`);
+    assert.ok(overflowDraft);
+    assert.equal(hasEmptyInquiryDraftBody(overflowDraft.text), false);
+    assert.ok(overflowDraft.text.includes(MANUAL_INQUIRY_FALLBACK_TEXTS.en));
 });

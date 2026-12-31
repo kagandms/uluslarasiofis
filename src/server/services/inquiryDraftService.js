@@ -1,5 +1,10 @@
 import { parseApplicationReference } from '../../shared/applicationReference.js';
 import { extractInquiryIdentifiers } from '../../shared/inquiryIdentifiers.js';
+import {
+    hasEmptyInquiryDraftBody,
+    pickManualInquiryFallbackText,
+    replaceInquiryDraftBody
+} from '../../shared/inquiryManualFallback.js';
 import { searchTokens } from '../../shared/searchFold.js';
 import { detectInquiryMessageLanguage } from '../domain/inquiryLanguage.js';
 import { buildInquiryReplyDraft } from '../domain/inquiryReplyDraft.js';
@@ -10,6 +15,8 @@ import { readPublicTrackingByReference } from '../routes/applicationTrackingRout
 export const INQUIRY_DRAFT_MAX_AGE_MS = 30 * 60 * 1000;
 // Tek liste isteğinde hazırlanacak en çok taslak sayısı (D1 okuma maliyetini sınırlar).
 export const INQUIRY_DRAFT_BATCH_LIMIT = 12;
+// Tek liste isteğinde boş kalan (manual) taslaklar için otomatik Topi (AI) çağrı üst sınırı.
+export const INQUIRY_AUTO_AI_BATCH_LIMIT = 4;
 
 function digitsOnly(value) {
     return String(value ?? '').replace(/\D/gu, '');
@@ -184,14 +191,17 @@ async function resolveByPerson(repositories, inquiry) {
 }
 
 /**
- * Bir soru için kurallara dayalı yanıt taslağı hazırlar ve kaydeder. Yapay zekâ kullanmaz.
+ * Bir soru için önce kurallara dayalı yanıt taslağı hazırlar ve kaydeder.
+ * Kural motoru gövde üretemezse (`manual`) isteğe bağlı Topi (AI) önerisini dener;
+ * AI yanıt vermezse veya kapalıysa 5 dilli güvenli yedek metni doğrudan taslağa yerleştirir.
  * Sıra: mesajdaki numaralar, telefon, ad-soyad. Hiçbiri bulunamazsa numara isteyen taslak çıkar.
  * @param {object} repositories `createRepositories` çıktısı.
  * @param {D1Database} database D1 bağlamı.
  * @param {{id: string, message: string, language: string, phone: string, first_name?: string, last_name?: string}} inquiry Soru satırı.
+ * @param {{suggestAi?: ((input: {message: string, language: string, applicationId: string|null, matchSource: string|null}) => Promise<string|null|undefined>)|null}} [options] İsteğe bağlı AI öneri sağlayıcısı.
  * @returns {Promise<{kind: string, reason: string, text: string, application_id: string|null, phone_match: string, match_source: string|null, generated_at: string}>} Kaydedilen taslak.
  */
-export async function prepareInquiryDraft(repositories, database, inquiry) {
+export async function prepareInquiryDraft(repositories, database, inquiry, options = {}) {
     const identifiers = extractInquiryIdentifiers(inquiry.message);
     const topic = classifyInquiryTopic(inquiry.message);
     const language = detectInquiryMessageLanguage(inquiry.message, inquiry.language);
@@ -205,12 +215,33 @@ export async function prepareInquiryDraft(repositories, database, inquiry) {
         identifiers,
         match: resolved.match
     });
+    let draftText = draft.text;
+    if (draft.kind === 'manual' && hasEmptyInquiryDraftBody(draftText)) {
+        let suggestedBody = null;
+        if (typeof options.suggestAi === 'function') {
+            try {
+                const candidate = await options.suggestAi({
+                    message: inquiry.message,
+                    language,
+                    applicationId: resolved.applicationId,
+                    matchSource: resolved.source
+                });
+                if (typeof candidate === 'string' && candidate.trim()) {
+                    suggestedBody = candidate.trim();
+                }
+            } catch {
+                // Otomatik AI önerisi alınamazsa güvenli 5 dilli sabit metne düşülür.
+            }
+        }
+        const body = suggestedBody ?? pickManualInquiryFallbackText(language);
+        draftText = replaceInquiryDraftBody(draftText, body);
+    }
     const nowIso = new Date().toISOString();
     await repositories.officeInquiries.saveReplyDraft({
         id: inquiry.id,
         kind: draft.kind,
         reason: draft.reason,
-        text: draft.text,
+        text: draftText,
         applicationId: resolved.applicationId,
         phoneMatch: resolved.phoneMatch,
         matchSource: resolved.source,
@@ -219,7 +250,7 @@ export async function prepareInquiryDraft(repositories, database, inquiry) {
     return {
         kind: draft.kind,
         reason: draft.reason,
-        text: draft.text,
+        text: draftText,
         application_id: resolved.applicationId ?? null,
         phone_match: resolved.phoneMatch,
         match_source: resolved.source,
@@ -228,22 +259,38 @@ export async function prepareInquiryDraft(repositories, database, inquiry) {
 }
 
 /**
- * Taslağı olmayan veya bayatlamış `new` sorular için sınırlı sayıda taslak hazırlar.
+ * Taslağı olmayan, bayatlamış veya gövdesi boş kalmış `manual` `new` sorular için sınırlı sayıda taslak hazırlar.
  * @param {object} repositories `createRepositories` çıktısı.
  * @param {D1Database} database D1 bağlamı.
  * @param {Array<object>} rows Soru satırları (liste çıktısı).
  * @param {number} [nowMs] Geçerli zaman (ms).
+ * @param {{suggestAi?: ((input: {message: string, language: string, applicationId: string|null, matchSource: string|null}) => Promise<string|null|undefined>)|null}} [options] İsteğe bağlı AI öneri sağlayıcısı.
  * @returns {Promise<Map<string, object>>} Soru kimliğine göre yeni hazırlanan taslaklar.
  */
-export async function ensureInquiryDrafts(repositories, database, rows, nowMs = Date.now()) {
+export async function ensureInquiryDrafts(repositories, database, rows, nowMs = Date.now(), options = {}) {
     const prepared = new Map();
+    const baseSuggestAi = typeof options.suggestAi === 'function' ? options.suggestAi : null;
+    let autoAiAttempts = 0;
+    const boundedSuggestAi = baseSuggestAi
+        ? async (payload) => {
+            if (autoAiAttempts >= INQUIRY_AUTO_AI_BATCH_LIMIT) return null;
+            autoAiAttempts += 1;
+            return baseSuggestAi(payload);
+        }
+        : null;
+
     for (const row of rows) {
         if (prepared.size >= INQUIRY_DRAFT_BATCH_LIMIT) break;
         if (row.status !== 'new') continue;
         const generatedMs = row.reply_draft_generated_at ? Date.parse(row.reply_draft_generated_at) : NaN;
-        if (Number.isFinite(generatedMs) && nowMs - generatedMs < INQUIRY_DRAFT_MAX_AGE_MS) continue;
+        const isFresh = Number.isFinite(generatedMs) && nowMs - generatedMs < INQUIRY_DRAFT_MAX_AGE_MS;
+        const isEmptyManual = row.reply_draft_kind === 'manual' && hasEmptyInquiryDraftBody(row.reply_draft_text);
+        if (isFresh && !isEmptyManual) continue;
         try {
-            prepared.set(row.id, await prepareInquiryDraft(repositories, database, row));
+            prepared.set(
+                row.id,
+                await prepareInquiryDraft(repositories, database, row, { suggestAi: boundedSuggestAi })
+            );
         } catch {
             // Taslak hazırlanamazsa liste yine açılır; soru elle yanıtlanır.
         }

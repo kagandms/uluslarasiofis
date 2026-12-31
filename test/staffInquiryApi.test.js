@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import {
+    MANUAL_INQUIRY_FALLBACK_TEXTS,
+    hasEmptyInquiryDraftBody
+} from '../src/shared/inquiryManualFallback.js';
 import { hashSessionToken } from '../src/server/auth/sessionToken.js';
 import { createD1Repositories } from '../src/server/repositories/d1/index.js';
 import worker from '../src/server/worker.js';
@@ -662,4 +666,87 @@ test('POST /api/staff/inquiries/:id/ai-suggestion passes only PII-free applicati
     for (const forbidden of ['GizliAd', 'GizliSoyad', '5559990011', 'gizli-facts@example.edu', '20260001', 'app-1']) {
         assert.equal(sent.includes(forbidden), false, `payload must not contain ${forbidden}`);
     }
+});
+
+test('GET /api/staff/inquiries auto-fills manual drafts with PII-free Topi AI and caches in D1, falling back to 5-language text when AI fails', async () => {
+    const { environment, database } = createEnvironment();
+    const reviewerCookie = await seedStaff(environment, database, {
+        id: 'reviewer-auto-ai',
+        username: 'reviewer-auto-ai',
+        displayName: 'Otomatik AI Görevli'
+    });
+    await seedInquiry(database, {
+        id: 'inq-auto-manual-ai',
+        firstName: 'GizliIsim',
+        lastName: 'GizliSoyisim',
+        phone: '+905551112233',
+        email: 'gizli-auto@example.edu',
+        message: 'Başvurumda 1 yıllık seçtim ama süre yanlış oldu, nasıl düzeltirim?',
+        language: 'tr'
+    });
+
+    const aiCalls = [];
+    const envWithAi = {
+        ...environment,
+        AI: {
+            async run(model, payload) {
+                aiCalls.push({ model, payload });
+                return { response: 'Süre düzeltmesi için lütfen öğrenci numaranızı paylaşın veya ofisimize uğrayın.' };
+            }
+        }
+    };
+
+    const firstRes = await worker.fetch(createRequest('/api/staff/inquiries?status=new', {
+        cookie: reviewerCookie
+    }), envWithAi);
+    assert.equal(firstRes.status, 200);
+    const firstPayload = await firstRes.json();
+    const item = firstPayload.items.find((entry) => entry.id === 'inq-auto-manual-ai');
+    assert.ok(item?.reply_draft);
+    assert.equal(item.reply_draft.kind, 'manual');
+    assert.equal(item.reply_draft.reason, 'needs_staff_topic');
+    assert.equal(hasEmptyInquiryDraftBody(item.reply_draft.text), false);
+    assert.ok(item.reply_draft.text.includes('Süre düzeltmesi için lütfen öğrenci numaranızı paylaşın veya ofisimize uğrayın.'));
+    assert.equal(aiCalls.length, 1);
+
+    const sent = JSON.stringify(aiCalls[0].payload);
+    for (const forbidden of ['GizliIsim', 'GizliSoyisim', '5551112233', 'gizli-auto@example.edu']) {
+        assert.equal(sent.includes(forbidden), false, `auto-AI payload must not contain ${forbidden}`);
+    }
+
+    // Second GET uses cached D1 draft and does not call Workers AI again.
+    const secondRes = await worker.fetch(createRequest('/api/staff/inquiries?status=new', {
+        cookie: reviewerCookie
+    }), envWithAi);
+    assert.equal(secondRes.status, 200);
+    assert.equal(aiCalls.length, 1);
+
+    // When AI fails on another manual inquiry, the safe localized fallback text fills the draft.
+    await seedInquiry(database, {
+        id: 'inq-auto-manual-fallback',
+        firstName: 'Test',
+        lastName: 'Student',
+        phone: '+905551112244',
+        email: null,
+        message: 'İkamet formunda süre yanlış girildi, nasıl değiştiririm?',
+        language: 'tr'
+    });
+    const envWithFailingAi = {
+        ...environment,
+        AI: {
+            async run() {
+                throw new Error('AI outage');
+            }
+        }
+    };
+    const fallbackRes = await worker.fetch(createRequest('/api/staff/inquiries?status=new', {
+        cookie: reviewerCookie
+    }), envWithFailingAi);
+    assert.equal(fallbackRes.status, 200);
+    const fallbackPayload = await fallbackRes.json();
+    const fallbackItem = fallbackPayload.items.find((entry) => entry.id === 'inq-auto-manual-fallback');
+    assert.ok(fallbackItem?.reply_draft);
+    assert.equal(fallbackItem.reply_draft.kind, 'manual');
+    assert.equal(hasEmptyInquiryDraftBody(fallbackItem.reply_draft.text), false);
+    assert.ok(fallbackItem.reply_draft.text.includes(MANUAL_INQUIRY_FALLBACK_TEXTS.tr));
 });
