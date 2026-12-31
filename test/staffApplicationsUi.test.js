@@ -1420,10 +1420,9 @@ test('online queue searches while typing and changes status immediately without 
             ['draft', 'Taslaklar'],
             ['under_review', 'İncelemede'],
             ['resubmission_required', 'Yeniden yükleme gerekli'],
-            ['approved', 'Onaylandı'],
             ['migration', 'Göç İdaresi İnceliyor'],
             ['migration_missing_documents', 'Göç: Eksik evrak'],
-            ['migration_approved', 'Göç İdaresi tarafından onayladı'],
+            ['migration_approved', 'Göç İdaresi tarafından onaylandı'],
             ['noted', 'Notu olanlar'],
             ['not_noted', 'Notu olmayanlar']
         ]
