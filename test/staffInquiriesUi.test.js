@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import test from 'node:test';
+import { MANUAL_INQUIRY_FALLBACK_TEXTS } from '../src/shared/inquiryManualFallback.js';
 import { mountInquiryManager } from '../src/staff/inquiryManager.js';
 import { initWorkspaceNavigation } from '../src/ui/workspaceNavigation.js';
 
@@ -807,7 +808,7 @@ test('reply draft suppresses phone-mismatch warning when matched by student numb
     );
 });
 
-test('AI suggestion button appears only on manual/partial drafts, renders labelled suggestion, and inserts into manual skeleton', async (context) => {
+test('AI suggestion replaces unmodified manual draft body directly and keeps secondary apply box for partial drafts', async (context) => {
     const { root } = createStaffDom(context);
     const items = [
         {
@@ -833,17 +834,147 @@ test('AI suggestion button appears only on manual/partial drafts, renders labell
                 match_source: 'phone',
                 generated_at: '2026-12-11T08:00:00.000Z'
             }
+        },
+        {
+            ...NEW_ITEMS[0],
+            id: 'inq-partial',
+            reply_draft: {
+                kind: 'partial',
+                reason: 'no_identifier',
+                text: 'Merhaba,\n«Soru»\n\nLütfen numaranızı paylaşın.\n\nTeşekkür ederiz.',
+                phone_match: 'unknown',
+                match_source: null,
+                generated_at: '2026-12-11T08:00:00.000Z'
+            }
         }
     ];
 
     const postUrls = [];
+    let manualSuggestionCount = 0;
     const controller = mountInquiryManager(root, {
         fetcher: async (url, options = {}) => {
             const method = options.method || 'GET';
             if (method === 'POST' && String(url).endsWith('/inq-manual/ai-suggestion')) {
                 postUrls.push(String(url));
+                manualSuggestionCount += 1;
                 return createJsonResponse({
-                    suggestion: 'Durumunuzun incelenmesi için ofisimize gelmenizi rica ederiz. <script>alert(1)</script>',
+                    suggestion: manualSuggestionCount === 1
+                        ? 'Durumunuzun incelenmesi için ofisimize gelmenizi rica ederiz. <script>alert(1)</script>'
+                        : 'İkinci Topi önerisi: öğrenci numaranızı paylaşabilirsiniz.',
+                    language: 'tr'
+                });
+            }
+            if (method === 'POST' && String(url).endsWith('/inq-partial/ai-suggestion')) {
+                postUrls.push(String(url));
+                return createJsonResponse({
+                    suggestion: 'Kısmi taslak için ek öneri. <script>alert(2)</script>',
+                    language: 'tr'
+                });
+            }
+            return createJsonResponse({ items, counts: { new: 3, answered: 0 } });
+        }
+    });
+    context.after(() => controller?.destroy());
+    await flushPromises();
+
+    const readyCard = root.querySelector('[data-inquiry-id="inq-ready"]');
+    const manualCard = root.querySelector('[data-inquiry-id="inq-manual"]');
+    const partialCard = root.querySelector('[data-inquiry-id="inq-partial"]');
+    assert.equal(readyCard.querySelector('[data-action="request-ai-suggestion"]'), null);
+    assert.equal(manualCard.querySelector('.staff-inquiry-draft-warning').textContent.includes('Topya'), false);
+    assert.match(manualCard.querySelector('.staff-inquiry-draft-warning').textContent, /Topi/);
+
+    const manualAiBtn = manualCard.querySelector('[data-action="request-ai-suggestion"]');
+    assert.ok(manualAiBtn);
+    manualAiBtn.click();
+    await flushPromises();
+
+    assert.equal(root.querySelector('script'), null);
+    assert.equal(root.querySelector('[data-inquiry-id="inq-manual"] [data-ai-suggestion-box="true"]'), null);
+    let manualTextarea = root.querySelector('[data-inquiry-id="inq-manual"] .staff-inquiry-draft-text');
+    assert.equal(
+        manualTextarea.value,
+        'Merhaba,\n«Soru»\n\nDurumunuzun incelenmesi için ofisimize gelmenizi rica ederiz. <script>alert(1)</script>\n\nTeşekkür ederiz.'
+    );
+    assert.equal(
+        root.querySelector('[data-inquiry-id="inq-manual"] [data-action="request-ai-suggestion"]').textContent,
+        'Yeni Topi önerisi al'
+    );
+
+    // Clicking "Yeni Topi önerisi al" again replaces the previous AI body cleanly without duplicating.
+    root.querySelector('[data-inquiry-id="inq-manual"] [data-action="request-ai-suggestion"]').click();
+    await flushPromises();
+    manualTextarea = root.querySelector('[data-inquiry-id="inq-manual"] .staff-inquiry-draft-text');
+    assert.equal(
+        manualTextarea.value,
+        'Merhaba,\n«Soru»\n\nİkinci Topi önerisi: öğrenci numaranızı paylaşabilirsiniz.\n\nTeşekkür ederiz.'
+    );
+
+    // Partial drafts still show the secondary suggestion box with "Taslağa ekle".
+    partialCard.querySelector('[data-action="request-ai-suggestion"]').click();
+    await flushPromises();
+    const partialAiBox = root.querySelector('[data-inquiry-id="inq-partial"] [data-ai-suggestion-box="true"]');
+    assert.ok(partialAiBox);
+    assert.match(partialAiBox.querySelector('.staff-inquiry-ai-badge').textContent, /Topi \(AI\) Önerisi/);
+    assert.equal(
+        partialAiBox.querySelector('.staff-inquiry-ai-text').textContent,
+        'Kısmi taslak için ek öneri. <script>alert(2)</script>'
+    );
+    partialAiBox.querySelector('[data-action="apply-ai-suggestion"]').click();
+    const partialTextarea = root.querySelector('[data-inquiry-id="inq-partial"] .staff-inquiry-draft-text');
+    assert.equal(
+        partialTextarea.value,
+        'Merhaba,\n«Soru»\n\nLütfen numaranızı paylaşın.\n\nKısmi taslak için ek öneri. <script>alert(2)</script>\n\nTeşekkür ederiz.'
+    );
+    assert.deepEqual(postUrls, [
+        '/api/staff/inquiries/inq-manual/ai-suggestion',
+        '/api/staff/inquiries/inq-manual/ai-suggestion',
+        '/api/staff/inquiries/inq-partial/ai-suggestion'
+    ]);
+});
+
+test('pre-filled manual fallback shows Yeni Topi önerisi al, replaces cleanly if untouched, and protects manual staff edits', async (context) => {
+    const { dom, root } = createStaffDom(context);
+    const fallbackDraft = `Merhaba,\n«Soru»\n\n${MANUAL_INQUIRY_FALLBACK_TEXTS.tr}\n\nTeşekkür ederiz.`;
+    const items = [
+        {
+            ...NEW_ITEMS[0],
+            id: 'inq-fallback-untouched',
+            reply_draft: {
+                kind: 'manual',
+                reason: 'ambiguous_match',
+                text: fallbackDraft,
+                phone_match: 'match',
+                match_source: 'phone',
+                generated_at: '2026-12-31T10:00:00.000Z'
+            }
+        },
+        {
+            ...NEW_ITEMS[1],
+            id: 'inq-manual-edited',
+            reply_draft: {
+                kind: 'manual',
+                reason: 'ambiguous_match',
+                text: 'Merhaba,\n«Soru»\n\nİlk otomatik Topi önerisi.\n\nTeşekkür ederiz.',
+                phone_match: 'match',
+                match_source: 'phone',
+                generated_at: '2026-12-31T10:00:00.000Z'
+            }
+        }
+    ];
+
+    const controller = mountInquiryManager(root, {
+        fetcher: async (url, options = {}) => {
+            const method = options.method || 'GET';
+            if (method === 'POST' && String(url).endsWith('/inq-fallback-untouched/ai-suggestion')) {
+                return createJsonResponse({
+                    suggestion: 'Yeni Topi önerisi geldi.',
+                    language: 'tr'
+                });
+            }
+            if (method === 'POST' && String(url).endsWith('/inq-manual-edited/ai-suggestion')) {
+                return createJsonResponse({
+                    suggestion: 'Personelin yazısını ezmemesi gereken öneri.',
                     language: 'tr'
                 });
             }
@@ -853,30 +984,46 @@ test('AI suggestion button appears only on manual/partial drafts, renders labell
     context.after(() => controller?.destroy());
     await flushPromises();
 
-    const readyCard = root.querySelector('[data-inquiry-id="inq-ready"]');
-    const manualCard = root.querySelector('[data-inquiry-id="inq-manual"]');
-    assert.equal(readyCard.querySelector('[data-action="request-ai-suggestion"]'), null);
-    const aiBtn = manualCard.querySelector('[data-action="request-ai-suggestion"]');
-    assert.ok(aiBtn);
-
-    aiBtn.click();
-    await flushPromises();
-
-    assert.deepEqual(postUrls, ['/api/staff/inquiries/inq-manual/ai-suggestion']);
-    assert.equal(root.querySelector('script'), null);
-    const aiBox = root.querySelector('[data-inquiry-id="inq-manual"] [data-ai-suggestion-box="true"]');
-    assert.ok(aiBox);
-    assert.match(aiBox.querySelector('.staff-inquiry-ai-badge').textContent, /Topi \(AI\) Önerisi/);
+    // 1) Fallback-filled manual draft displays fallback warning & "Yeni Topi önerisi al" immediately.
+    const untouchedCard = root.querySelector('[data-inquiry-id="inq-fallback-untouched"]');
+    assert.match(untouchedCard.querySelector('.staff-inquiry-draft-warning').textContent, /genel bir yönlendirme/);
     assert.equal(
-        aiBox.querySelector('.staff-inquiry-ai-text').textContent,
-        'Durumunuzun incelenmesi için ofisimize gelmenizi rica ederiz. <script>alert(1)</script>'
+        untouchedCard.querySelector('[data-action="request-ai-suggestion"]').textContent,
+        'Yeni Topi önerisi al'
+    );
+    untouchedCard.querySelector('[data-action="request-ai-suggestion"]').click();
+    await flushPromises();
+    const updatedUntouched = root.querySelector('[data-inquiry-id="inq-fallback-untouched"]');
+    assert.equal(
+        updatedUntouched.querySelector('.staff-inquiry-draft-text').value,
+        'Merhaba,\n«Soru»\n\nYeni Topi önerisi geldi.\n\nTeşekkür ederiz.'
+    );
+    assert.match(updatedUntouched.querySelector('.staff-inquiry-draft-warning').textContent, /kural dışı bir yanıt önerisi/);
+    assert.ok(
+        decodeURIComponent(updatedUntouched.querySelector('a.staff-inquiry-whatsapp').getAttribute('href'))
+            .includes('Yeni Topi önerisi geldi.')
     );
 
-    aiBox.querySelector('[data-action="apply-ai-suggestion"]').click();
-    const textarea = root.querySelector('[data-inquiry-id="inq-manual"] .staff-inquiry-draft-text');
+    // 2) Staff manually edits a pre-filled manual draft -> "Yeni Topi önerisi al" must NOT overwrite textarea.
+    const editedCard = root.querySelector('[data-inquiry-id="inq-manual-edited"]');
+    assert.match(editedCard.querySelector('.staff-inquiry-draft-warning').textContent, /kural dışı bir yanıt önerisi/);
+    const editedTextarea = editedCard.querySelector('.staff-inquiry-draft-text');
+    editedTextarea.value = 'Personelin özel olarak yazdığı metin.';
+    editedTextarea.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+
+    editedCard.querySelector('[data-action="request-ai-suggestion"]').click();
+    await flushPromises();
+
+    const editedCardAfter = root.querySelector('[data-inquiry-id="inq-manual-edited"]');
     assert.equal(
-        textarea.value,
-        'Merhaba,\n«Soru»\n\nDurumunuzun incelenmesi için ofisimize gelmenizi rica ederiz. <script>alert(1)</script>\n\nTeşekkür ederiz.'
+        editedCardAfter.querySelector('.staff-inquiry-draft-text').value,
+        'Personelin özel olarak yazdığı metin.'
+    );
+    const suggestionBox = editedCardAfter.querySelector('[data-ai-suggestion-box="true"]');
+    assert.ok(suggestionBox, 'edited manual draft falls back to secondary suggestion box instead of overwriting');
+    assert.equal(
+        suggestionBox.querySelector('.staff-inquiry-ai-text').textContent,
+        'Personelin yazısını ezmemesi gereken öneri.'
     );
 });
 

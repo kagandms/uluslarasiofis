@@ -18,6 +18,7 @@ import { readStudentDocumentStatus } from './applicationTrackingRoutes.js';
 import { createRepositories, requireMethod, requireSameOrigin } from './shared.js';
 
 const STAFF_ROLES = Object.freeze(['reviewer', 'admin']);
+const INQUIRY_AUTO_AI_TIMEOUT_MS = 6_000;
 
 /**
  * Yetkili personel için gelen soruları ve durum sayılarını listeler.
@@ -37,7 +38,25 @@ export async function listStaffInquiries(request, environment) {
         officeInquiries.list({ status, limit }),
         officeInquiries.countByStatus()
     ]);
-    const drafts = await ensureInquiryDrafts(repositories, environment.DB, rows);
+    const suggestAi = environment?.AI
+        ? async ({ message, language, applicationId, matchSource }) => {
+            const recordContext = await readInquiryRecordContext(repositories, environment.DB, {
+                reply_draft_application_id: applicationId,
+                reply_draft_match_source: matchSource
+            });
+            const result = await generateInquiryAiSuggestion(
+                environment,
+                {
+                    message,
+                    language,
+                    ...(recordContext ? { recordContext } : {})
+                },
+                { timeoutMs: INQUIRY_AUTO_AI_TIMEOUT_MS }
+            );
+            return result.suggestion;
+        }
+        : null;
+    const drafts = await ensureInquiryDrafts(repositories, environment.DB, rows, Date.now(), { suggestAi });
     return {
         items: rows.map((row) => {
             const draft = drafts.get(row.id);

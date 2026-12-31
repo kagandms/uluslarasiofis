@@ -18,10 +18,10 @@ When students submit questions through the home-page "Sorunuz mu var?" form, the
      - `partial`: Missing/unmatched identifier, or `other` topic where only generic status information could be filled.
      - `manual`: Ambiguous match, `duration_correction`, or terminal/special application status requiring staff judgment.
    - `migrationWithDate` formats the matched record's `updated_at` in `Europe/Istanbul` (`DD.MM.YYYY`) when the message asks for the forwarding date.
-6. **Optional Workers AI suggestion (`src/server/services/inquiryAiSuggestionService.js`):**
-   - Endpoint: `POST /api/staff/inquiries/:id/ai-suggestion` (staff-authenticated, `manual` and `partial` drafts only).
-   - Rules always run first. Only the question text and detected language are sent to Workers AI (`AI` binding) — zero personal or application record data is included.
-   - Displayed in a clearly labelled secondary UI block with a "Taslağa ekle" button; never auto-sent.
+6. **Workers AI suggestion & automatic fill for empty `manual` drafts (`src/server/services/inquiryAiSuggestionService.js`, `src/server/services/inquiryDraftService.js`, `src/shared/inquiryManualFallback.js`):**
+   - Rules always run first. Only the question text, detected language, and (when a single record matched) allowlisted PII-free status facts are sent to Workers AI (`AI` binding) — never names, contacts, or identifiers.
+   - When rules return `manual` (no deterministic reply body), `ensureInquiryDrafts` automatically requests a Topi (AI) suggestion (capped per list batch with a short timeout) and places it directly into the draft body, saving it in D1. If Workers AI is unavailable, times out, or returns empty, a safe 5-language fallback body (`MANUAL_INQUIRY_FALLBACK_TEXTS`) is inserted instead so the draft is never left blank.
+   - Endpoint: `POST /api/staff/inquiries/:id/ai-suggestion` (staff-authenticated, `manual` and `partial` drafts). On unmodified `manual` drafts, clicking "Yeni Topi önerisi al" replaces the draft body directly; if staff already edited the draft (or on `partial` drafts), the suggestion is rendered in the secondary block with a "Taslağa ekle" button so manual edits are never overwritten. Never auto-sent.
 
 ## Verification
 

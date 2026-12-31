@@ -114,10 +114,13 @@ export async function generateInquiryAiSuggestion(environment, { message, langua
     const factsBlock = facts ? `${buildRecordFactsBlock(facts)}\n\n` : '';
     const targetLanguage = detectInquiryMessageLanguage(cleanQuestion, language);
     const languageName = LANGUAGE_NAMES[targetLanguage] || 'Turkish';
+    const timeoutMs = Number.isFinite(Number(options.timeoutMs)) && Number(options.timeoutMs) > 0
+        ? Number(options.timeoutMs)
+        : AI_SUGGESTION_TIMEOUT_MS;
     const adapter = options.modelAdapter ?? createChatModel(environment, {
         model: STAFF_ASSISTANT_MODEL_DEFAULT,
         maxOutputTokens: AI_SUGGESTION_MAX_OUTPUT_TOKENS,
-        timeoutMs: AI_SUGGESTION_TIMEOUT_MS
+        timeoutMs
     });
 
     let response;

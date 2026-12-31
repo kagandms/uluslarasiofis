@@ -1,4 +1,10 @@
 import { formatApplicationTimestamp } from '../shared/application-timestamps.js';
+import {
+    extractInquiryDraftBody,
+    hasEmptyInquiryDraftBody,
+    isManualInquiryFallbackBody,
+    replaceInquiryDraftBody
+} from '../shared/inquiryManualFallback.js';
 import { buildInquiryDraft, buildWhatsAppHref } from './inquiryWhatsAppDraft.js';
 
 const STAFF_INQUIRIES_URL = '/api/staff/inquiries';
@@ -139,6 +145,8 @@ export function mountInquiryManager(rootElement, { fetcher } = {}) {
         orphanedNoteDraft: null,
         pendingIds: new Set(),
         replyEdits: new Map(),
+        userEditedReplyIds: new Set(),
+        manualDraftAiAppliedIds: new Set(),
         aiSuggestions: new Map(),
         aiSuggestionLoadingIds: new Set(),
         aiSuggestionErrors: new Map(),
@@ -210,10 +218,18 @@ export function mountInquiryManager(rootElement, { fetcher } = {}) {
                 { method: 'POST' }
             );
             if (typeof payload?.suggestion === 'string' && payload.suggestion.trim()) {
-                state.aiSuggestions.set(item.id, {
-                    suggestion: payload.suggestion.trim(),
-                    language: String(payload.language || item.language || 'tr')
-                });
+                const cleanSuggestion = payload.suggestion.trim();
+                if (item.reply_draft?.kind === 'manual' && !state.userEditedReplyIds.has(item.id)) {
+                    const updated = replaceInquiryDraftBody(currentReplyText(item), cleanSuggestion);
+                    state.replyEdits.set(item.id, updated);
+                    state.aiSuggestions.delete(item.id);
+                    state.manualDraftAiAppliedIds.add(item.id);
+                } else {
+                    state.aiSuggestions.set(item.id, {
+                        suggestion: cleanSuggestion,
+                        language: String(payload.language || item.language || 'tr')
+                    });
+                }
             } else {
                 state.aiSuggestionErrors.set(
                     item.id,
@@ -273,10 +289,25 @@ export function mountInquiryManager(rootElement, { fetcher } = {}) {
             block.append(source);
         }
 
-        if (draft.kind === 'manual') {
+        const replyText = currentReplyText(item);
+        const isManual = draft.kind === 'manual';
+        const hasEmptyManualBody = isManual && hasEmptyInquiryDraftBody(replyText);
+        const manualBody = isManual && !hasEmptyManualBody ? extractInquiryDraftBody(replyText) : '';
+        const isManualFallback = isManual
+            && !hasEmptyManualBody
+            && !state.manualDraftAiAppliedIds.has(item.id)
+            && isManualInquiryFallbackBody(manualBody);
+
+        if (isManual) {
             const warn = document.createElement('p');
             warn.className = 'staff-inquiry-draft-warning';
-            warn.textContent = 'Topya bu soru için güvenli bir yanıt hazırlayamadı. Yalnızca selamlama ve soru alıntısı var; devamını siz yazın.';
+            if (hasEmptyManualBody) {
+                warn.textContent = 'Topi bu soru için güvenli bir yanıt hazırlayamadı. Yalnızca selamlama ve soru alıntısı var; devamını siz yazın.';
+            } else if (isManualFallback) {
+                warn.textContent = 'Topi (AI) şu anda öneri üretemedi; genel bir yönlendirme taslağa eklendi. Göndermeden önce kontrol edin.';
+            } else {
+                warn.textContent = 'Topi bu soru için kural dışı bir yanıt önerisi hazırlayıp taslağa ekledi; göndermeden önce kontrol edin.';
+            }
             block.append(warn);
         }
         if (draft.phone_match === 'mismatch' && draft.match_source !== 'student_number') {
@@ -292,9 +323,10 @@ export function mountInquiryManager(rootElement, { fetcher } = {}) {
         textarea.maxLength = 4000;
         textarea.dataset.inquiryId = String(item.id || '');
         textarea.setAttribute('aria-label', 'WhatsApp yanıt taslağı');
-        textarea.value = currentReplyText(item);
+        textarea.value = replyText;
         textarea.addEventListener('input', () => {
             state.replyEdits.set(item.id, textarea.value);
+            state.userEditedReplyIds.add(item.id);
         });
         block.append(textarea);
 
@@ -331,6 +363,7 @@ export function mountInquiryManager(rootElement, { fetcher } = {}) {
         if (canRequestAi) {
             const aiLoading = state.aiSuggestionLoadingIds.has(item.id);
             const hasSuggestion = state.aiSuggestions.has(item.id);
+            const hasFilledManualDraft = isManual && !hasEmptyManualBody;
             const aiButton = document.createElement('button');
             aiButton.type = 'button';
             aiButton.className = 'btn btn-outline staff-inquiry-ai-btn';
@@ -339,7 +372,7 @@ export function mountInquiryManager(rootElement, { fetcher } = {}) {
             aiButton.disabled = aiLoading;
             aiButton.textContent = aiLoading
                 ? 'Topi önerisi hazırlanıyor…'
-                : (hasSuggestion ? 'Yeni Topi önerisi al' : 'Topi (AI) önerisi al');
+                : (hasSuggestion || hasFilledManualDraft ? 'Yeni Topi önerisi al' : 'Topi (AI) önerisi al');
             aiButton.addEventListener('click', () => {
                 void handleRequestAiSuggestion(item);
             });
@@ -497,7 +530,7 @@ export function mountInquiryManager(rootElement, { fetcher } = {}) {
             contacts.append(telLink);
         }
 
-        const draftText = item.reply_draft?.text || buildInquiryDraft({
+        const draftText = currentReplyText(item) || buildInquiryDraft({
             language: item.language,
             message: item.message
         });
