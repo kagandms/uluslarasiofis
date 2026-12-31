@@ -89,10 +89,10 @@ const DOCUMENT_STATE_LABELS = Object.freeze({
 });
 const STATUS_FILTERS = Object.freeze([
     ['all', 'Tüm durumlar'], ['draft', 'Taslaklar'], ['under_review', 'İncelemede'],
-    ['resubmission_required', 'Yeniden yükleme gerekli'], ['approved', 'Onaylandı'],
+    ['resubmission_required', 'Yeniden yükleme gerekli'],
     ['migration', 'Göç İdaresi İnceliyor'],
     ['migration_missing_documents', 'Göç: Eksik evrak'],
-    ['migration_approved', 'Göç İdaresi tarafından onayladı'],
+    ['migration_approved', 'Göç İdaresi tarafından onaylandı'],
     ['noted', 'Notu olanlar'], ['not_noted', 'Notu olmayanlar']
 ]);
 /** Açık önizleme bu süre dolunca kapanır; belge boş ekranda unutulmasın. */
